@@ -21,5 +21,10 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`carrot.md`](carrot.md): the Carrot protocol (event ticketing + staff
+  revenue split). It is the interface contract between the on-chain and
+  off-chain work lines (see [`docs/plan/`](../docs/plan/README.md)).
+- `vectors/` (added in Phase 0): sample values and their CBOR encoding,
+  asserted by both the Aiken tests and the off-chain encoders.
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+  generated project. It is removed together with the gift-card code in Phase 0.

@@ -1,0 +1,369 @@
+# Carrot protocol
+
+> **Status: interface contract v0.1 (Phase 0).** Sections 4–8 are the contract
+> the four work lines build against (see [`docs/plan/README.md`](../docs/plan/README.md)).
+> Changing them requires a PR reviewed by every line that consumes them.
+> Source of intent: [`docs/Carrot - Análisis y Diseño.md`](../docs/Carrot%20-%20An%C3%A1lisis%20y%20Dise%C3%B1o.md).
+> Deviations from that document are tagged **[D-n]** and justified in
+> [`docs/plan/README.md` § Decisiones](../docs/plan/README.md#decisiones-de-diseño-y-ambigüedades-del-documento).
+
+## 1. Overview
+
+Carrot is an event-ticketing and staff revenue-split protocol. An organizer
+creates an event on-chain; participants buy CIP-68 tickets whose payment is
+held in an escrow until a distribution date, when anyone can split it between
+the active staff (by percentage) and the organizer (the rest). Tickets live in
+a script, owned through their datum, so resale is only possible through the
+contract (capped price, royalties on the original price). Each ticket carries
+N vouchers (e.g. drinks) that are burned at the bar with the co-signature of an
+active staff member. Platform fees and the emergency pause live in a
+contracts-library **Settings** instance.
+
+## 2. Actors
+
+| Actor | Identified by | Powers |
+|---|---|---|
+| Platform admin | key credential of the Settings instance (`propose_auth`/`apply_auth`) | Launch the platform; propose/apply `PlatformConfig` (fees, `paused`). Never moves tickets or funds. |
+| Organizer | `EventDatum.organizer` (PKH) | Create event, mark staff absent, update vouchers, cancel (before `event_date`), close lots. Receives the remainder of the escrow. |
+| Staff | `StaffMember.pkh` | Co-signs voucher redemptions; scans QRs at the door (off-chain). Receives its percentage if active. |
+| Owner | `TicketDatum.owner` (PKH) | List/unlist, redeem vouchers, withdraw, burn, claim refund. |
+| Buyer | `buyer` in the redeemer | Buys a ticket (primary or resale). No signature required: a ticket can be bought for someone else. |
+| Anyone | — | `Distribute`, `Release`. |
+
+## 3. Naming (design document → code)
+
+The application is written in English. Datum and action names map as follows.
+
+| Document (ES) | Code (EN) | Document (ES) | Code (EN) |
+|---|---|---|---|
+| `ConfigPlataforma` | `PlatformConfig` | `DatumLote` / `AccionLote` | `LotDatum` / `LotAction` |
+| `Moneda` | `Currency` | `Comprar` / `CerrarLote` | `Buy` / `CloseLot` |
+| `Pago = Porcentaje` | `Payment = Percentage` | `DatumEscrow` / `AccionEscrow` | `EscrowDatum` / `EscrowAction` |
+| `MiembroStaff` | `StaffMember` | `Liberar` / `Reembolsar` | `Release` / `Refund` |
+| `EstadoEvento` | `EventStatus` | `DatumEntrada` / `AccionEntrada` | `TicketDatum` / `TicketAction` |
+| `EnVenta` / `Cancelado` / `Repartiendo` | `OnSale` / `Cancelled` / `Distributing` | `Publicar` / `Despublicar` | `List` / `Unlist` |
+| `DatumEvento` / `AccionEvento` | `EventDatum` / `EventAction` | `ComprarReventa` / `Canjear` / `Retirar` | `BuyResale` / `Redeem` / `Withdraw` |
+| `MarcarAusente` / `ActualizarVouchers` | `MarkAbsent` / `UpdateVouchers` | `AccionReferencia.Quemar` | `ReferenceAction.BurnReference` |
+| `Cancelar` / `Repartir` | `Cancel` / `Distribute` | `AccionMinteoEvento` + `AccionMinteo` | `MintAction` **[D-1]** |
+| `desde` / `hasta` / `vendidas` | `first` / `last` / `sold` | `CrearEvento` / `QuemarLote` | `CreateEvent` / `BurnLot` |
+| `dueño` / `publicada` | `owner` / `listed` | `MintearEntrada` / `CanjearVoucher` / `QuemarEntrada` | `MintTicket` / `RedeemVoucher` / `BurnTicket` |
+| `fecha_evento` / `fecha_reparto` | `event_date` / `distribution_date` | `cierre_reventa` / `fecha_retiro` | `resale_close` / `withdraw_from` |
+
+## 4. Assets
+
+### 4.1 One policy per event **[D-1]**
+
+Every event has its own minting policy `E = event_policy(seed, event_script, lot_script)`.
+`E` is also the event's identifier (`event_policy` in every datum). All the
+event's tokens live under `E`:
+
+| Token | Asset name | Quantity | Lives at |
+|---|---|---|---|
+| Event NFT | `"EVENT"` (`4556454e54`) | 1 | `event` script |
+| Lot token | `"LOT"` (`4c4f54`) | K in total, exactly 1 per lot UTxO | `lot` script |
+| User token (CIP-68 222) | `#000de140 ++ ascii(n)` | 1 per ticket | `tickets` script, later the owner's wallet |
+| Reference NFT (CIP-68 100) | `#000643b0 ++ ascii(n)` | 1 per ticket | `ticket_reference` script |
+| Voucher | `"VOUCHER"` (`564f5543484552`) | `vouchers_per_ticket` per ticket | next to the 222 |
+
+`ascii(n)` is the decimal representation of the ticket number without leading
+zeros (`n ≥ 1`), as ASCII bytes. Example: ticket 24 → 222 name
+`000de1403234`, 100 name `000643b03234` **[D-10]**.
+
+### 4.2 Platform Settings NFT
+
+The platform is one instance of contracts-library **Settings** (`settings_typed`
+variant, shipped precompiled in `@contracts-library/meshjs`, not in our
+blueprint). Its NFT (token name `settings`) identifies the Settings UTxO, whose
+`SettingsDatum.current` is a `PlatformSettings` (§5).
+
+## 5. Types (`on-chain/lib/carrot/types.ak`)
+
+```aiken
+use aiken/crypto.{VerificationKeyHash}
+use cardano/assets.{AssetName, PolicyId}
+
+pub type Bp = Int            // basis points, 10_000 = 100%
+pub type Lovelace = Int
+pub type PosixMs = Int       // POSIX time in milliseconds
+
+/// Empty policy and name = ADA. The MVP only accepts ADA.
+pub type Currency { policy: PolicyId, name: AssetName }
+
+/// Open sum type: fixed amounts or per-sale commissions can be added later.
+pub type Payment { Percentage { bp: Bp } }
+
+pub type StaffMember { pkh: VerificationKeyHash, payment: Payment, active: Bool }
+
+pub type EventStatus { OnSale  Cancelled  Distributing }
+
+pub type EventDatum {
+  organizer: VerificationKeyHash,
+  event_policy: PolicyId,
+  currency: Currency,
+  ticket_price: Int,              // >= 2_000_000 lovelace
+  max_resale_surcharge: Bp,       // resale cap over the original price
+  resale_fee: Bp,                 // royalty to the organizer, on the original price
+  max_tickets: Int,
+  lot_count: Int,                 // K
+  vouchers_per_ticket: Int,
+  staff: List<StaffMember>,       // <= 10, unique pkhs, sum(bp) <= 10_000
+  event_date: PosixMs,
+  distribution_date: PosixMs,
+  status: EventStatus,
+}
+
+pub type EventAction {
+  MarkAbsent { staff_pkh: VerificationKeyHash }
+  UpdateVouchers { amount: Int }
+  Cancel
+  Distribute
+}
+
+pub type LotDatum { event_policy: PolicyId, first: Int, last: Int, sold: Int }
+
+pub type LotAction { Buy { buyer: VerificationKeyHash }  CloseLot }
+
+pub type EscrowDatum {
+  event_policy: PolicyId,
+  buyer: VerificationKeyHash,     // primary buyer, informational
+  number: Int,                    // ticket the payment belongs to [D-2]
+  amount: Int,                    // informational; accounting uses the UTxO value [D-8]
+}
+
+pub type EscrowAction { Release  Refund }
+
+pub type TicketDatum {
+  event_policy: PolicyId,
+  number: Int,
+  owner: VerificationKeyHash,
+  organizer: VerificationKeyHash,
+  currency: Currency,
+  original_price: Int,
+  max_price: Int,
+  resale_fee: Bp,
+  resale_close: PosixMs,          // = event_date
+  withdraw_from: PosixMs,         // = distribution_date
+  listed: Option<Int>,            // price in currency units
+}
+
+pub type TicketAction {
+  List { price: Int }
+  Unlist
+  BuyResale { buyer: VerificationKeyHash }
+  Redeem { amount: Int }
+  Withdraw
+}
+
+pub type ReferenceAction { BurnReference }
+
+pub type MintAction { CreateEvent  BurnLot  MintTicket  RedeemVoucher  BurnTicket }
+
+pub type PlatformConfig {
+  platform_pkh: VerificationKeyHash,
+  fee_bp: Bp,
+  fee_fixed: Lovelace,
+  resale_fee_bp: Bp,
+  paused: Bool,
+}
+
+/// `SettingsDatum.current`. `settings_typed` only accepts `Constr(0, [_])`,
+/// hence the single-field wrapper.
+pub type PlatformSettings { config: PlatformConfig }
+
+/// CIP-68 reference datum (label 100).
+pub type Cip68Datum { metadata: Pairs<ByteArray, Data>, version: Int, extra: Data }
+```
+
+Encoding: every record is `Constr 0 [fields in declaration order]`. Sum types
+use the declaration order as constructor index (`OnSale`=0, `Cancelled`=1,
+`Distributing`=2; `CreateEvent`=0 … `BurnTicket`=4; `List`=0 … `Withdraw`=4;
+`Buy`=0, `CloseLot`=1; `Release`=0, `Refund`=1; `MarkAbsent`=0 … `Distribute`=3).
+`Option`: `Some(x)` = `Constr 0 [x]`, `None` = `Constr 1 []`. `Bool`:
+`False` = `Constr 0 []`, `True` = `Constr 1 []`.
+
+**Test vectors.** `spec/vectors/*.json` hold sample values and their CBOR hex.
+The on-chain side produces them (`aiken check`) and asserts them; the
+off-chain side asserts that its encoders produce the same bytes. A vector
+mismatch is a contract break.
+
+## 6. Scripts and parameters
+
+| Script (blueprint title prefix) | Purposes | Parameters | Redeemer |
+|---|---|---|---|
+| `ticket_reference.ticket_reference` | spend | — | `ReferenceAction` |
+| `escrow.escrow` | spend, withdraw, publish | — | `EscrowAction` |
+| `tickets.tickets` | spend | `settings_policy: PolicyId`, `settings_name: AssetName` | `TicketAction` |
+| `lot.lot` | spend | `settings_policy`, `settings_name`, `tickets_script: ScriptHash`, `reference_script: ScriptHash`, `escrow_script: ScriptHash` | `LotAction` |
+| `event.event` | spend | — | `EventAction` |
+| `event_policy.event_policy` | mint | `seed: OutputReference`, `event_script: ScriptHash`, `lot_script: ScriptHash` | `MintAction` |
+
+Parameters are applied off-chain in this order (no cycles): `ticket_reference`,
+`escrow`, `tickets`, `lot`, `event`, then `event_policy` once per event.
+
+**Canonical address** of a script `h`: payment credential `Script(h)`, no stake
+credential. Every output a validator *creates* must use the canonical address.
+
+The escrow script's stake credential must be registered once per deployment
+(withdraw-zero; its `publish` handler only accepts registration).
+
+## 7. Validator rules
+
+### 7.0 Conventions
+
+- `signed_by(pkh)`: `contracts_library/authorization.is_authorized(VerificationKey(pkh), …)`.
+- `paid_to(pkh)`: sum of the lovelace of all outputs whose **payment
+  credential** is `VerificationKey(pkh)` (any stake credential) **[D-12]**. When
+  a rule requires payments to several parties, requirements are aggregated per
+  PKH before comparing (`paid_to(p) ≥ Σ required(p)`). A required amount of 0
+  requires no output **[X-6]**.
+- `before(t)`: the validity range has a finite upper bound and lies entirely
+  before `t`. `after(t)`: finite lower bound and the range lies entirely at or
+  after `t`. Infinite bounds fail.
+- `event_ref(E)`: the reference input holding `E."EVENT"`, decoded as
+  `EventDatum`. Authentic by construction (the NFT is unique and never leaves
+  the `event` script).
+- `config()`: `PlatformSettings.config` read with
+  `contracts_library/settings/utils.get_settings_datum` from the reference
+  input holding the settings NFT given by the validator's parameters.
+- **Continuation** of a spent script UTxO: exactly one output at the same
+  address that holds the same authenticating token; inline datum; same
+  `reference_script`; lovelace not lower; non-ADA value as stated by the rule.
+- `ticket_price ≥ 2_000_000`, `MAX_STAFF = 10`, `MAX_LOTS = 20`, `BP = 10_000`.
+
+### 7.1 `event_policy` (mint)
+
+| Redeemer | Must hold |
+|---|---|
+| `CreateEvent` | `seed` is spent. `mint(E) = {EVENT: 1, LOT: K}` exactly. One output holds `EVENT`: canonical `event_script` address, no other `E` token, inline `EventDatum d` with: `d.event_policy = E`, `status = OnSale`, `currency = ADA`, `ticket_price ≥ 2 ADA`, `max_tickets ≥ 1`, `1 ≤ lot_count = K ≤ min(max_tickets, MAX_LOTS)`, `vouchers_per_ticket ≥ 0`, `0 ≤ resale_fee ≤ BP`, `max_resale_surcharge ≥ 0`, `len(staff) ≤ MAX_STAFF`, unique staff pkhs, every member `active`, every `bp ≥ 0` **[D-18]**, `Σ bp ≤ BP`, `event_date ≤ distribution_date`, `before(event_date)`; signed by `d.organizer`. Exactly K outputs hold one `LOT` each: canonical `lot_script` address, no other `E` token, `LotDatum{event_policy = E, sold = 0}`; taken **in output order** their ranges satisfy `first₀ = 1`, `firstᵢ₊₁ = lastᵢ + 1`, `firstᵢ ≤ lastᵢ`, `last_K = max_tickets`. |
+| `BurnLot` | Every `E` quantity in `mint` is negative and named `LOT`. (Conditions are enforced by `lot.CloseLot`.) |
+| `MintTicket` | Exactly one input holds `E.LOT` (so `lot.Buy` runs). `mint(E)` is exactly `{222(n): 1, 100(n): 1}` plus `{VOUCHER: v}` with `v ≥ 1` or no voucher entry, for a single `n`. (Number and `v` are checked by `lot.Buy`.) |
+| `RedeemVoucher` | `mint(E) = {VOUCHER: −q}` with `q > 0`, nothing else. |
+| `BurnTicket` | Every `E` quantity is negative; names are only `222(n)`, `100(n)`, `VOUCHER`; every `222(n)` is `−1` and is paired with `100(n)` at `−1`, and vice versa. |
+
+### 7.2 `event` (spend)
+
+Common: the spent input holds `d.event_policy."EVENT"`; continuation keeps
+`EVENT`, the same non-ADA value and `reference_script`; the continuation
+datum equals `d` except for the field each rule changes.
+
+| Redeemer | Must hold |
+|---|---|
+| `MarkAbsent{staff_pkh}` | `signed_by(d.organizer)`, `d.status = OnSale`, `before(d.distribution_date)`, `staff_pkh` is an active member; the new staff list is the same list, in the same order, with that member `active = False`. |
+| `UpdateVouchers{amount}` *(stretch)* | `signed_by(d.organizer)`, `d.status = OnSale`, `amount ≥ 0`; only `vouchers_per_ticket` changes. |
+| `Cancel` | `signed_by(d.organizer)`, `d.status = OnSale`, `before(d.event_date)` **[D-6]**; `status → Cancelled`. |
+| `Distribute` | `d.status = OnSale`, `after(d.distribution_date)`; `status → Distributing`. No signature. |
+
+### 7.3 `lot` (spend)
+
+Common: the spent input holds exactly one `d.event_policy."LOT"`;
+`ev = event_ref(d.event_policy)`.
+
+| Redeemer | Must hold |
+|---|---|
+| `Buy{buyer}` | `!config().paused`; `ev.status = OnSale`; the tx has exactly **one** input at `lot_script` **[X-9]**; `d.sold < d.last − d.first + 1`; let `n = d.first + d.sold`, `v = ev.vouchers_per_ticket`. Continuation: same value (lovelace not lower), datum `d` with `sold + 1`. `mint(E) = {222(n): 1, 100(n): 1} ∪ {VOUCHER: v if v > 0}`. **Ticket output** (the one holding `E.222(n)`): canonical `tickets_script` address, non-ADA value exactly `{E.222(n): 1, E.VOUCHER: v}`, no reference script, inline `TicketDatum` equal to `{event_policy: E, number: n, owner: buyer, organizer: ev.organizer, currency: ev.currency, original_price: ev.ticket_price, max_price: max_price(ev), resale_fee: ev.resale_fee, resale_close: ev.event_date, withdraw_from: ev.distribution_date, listed: None}`. **Reference output** (holding `E.100(n)`): canonical `reference_script` address, non-ADA value exactly `{E.100(n): 1}`, inline datum that decodes as `Cip68Datum` **[D-9]**. **Escrow output**: canonical `escrow_script` address, ADA only, lovelace `≥ ev.ticket_price`, inline `EscrowDatum{event_policy: E, buyer, number: n, amount: ev.ticket_price}`. **Platform fee**: `paid_to(config().platform_pkh) ≥ platform_fee(ev.ticket_price)`. |
+| `CloseLot` | `signed_by(ev.organizer)`; `d.sold = d.last − d.first + 1` **or** `after(ev.event_date)` **or** `ev.status = Cancelled`; `mint(E).LOT = −(number of inputs holding E.LOT)` and no output holds `E.LOT` (several lots may close in one tx) **[D-11]**. |
+
+### 7.4 `tickets` (spend)
+
+Common: the spent input holds `d.event_policy.222(d.number)`. Continuation =
+the single output holding that 222.
+
+| Redeemer | Must hold |
+|---|---|
+| `List{price}` | `signed_by(d.owner)`; `!config().paused`; `0 ≤ price ≤ d.max_price`; `before(d.resale_close)`; continuation with the same value and `d` with `listed = Some(price)`. Re-listing at a new price is allowed. |
+| `Unlist` | `signed_by(d.owner)`; `d.listed ≠ None`; continuation with the same value and `listed = None`. Never reads Settings. |
+| `BuyResale{buyer}` | `d.listed = Some(price)`; `before(d.resale_close)`; `!config().paused` **[D-5]**; exactly one input at the tickets script **[X-9]**; aggregated payments: `d.owner ← price`, `d.organizer ← original_price × resale_fee / BP` **[D-4]**, `config().platform_pkh ← original_price × config().resale_fee_bp / BP`; continuation with the same value and `d` with `owner = buyer`, `listed = None`. |
+| `Redeem{amount}` | `amount > 0`; `d.listed = None`; `signed_by(d.owner)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.distribution_date)`; some member `s` of `ev.staff` with `s.active`, `s.pkh ≠ d.owner`, `signed_by(s.pkh)` **[D-7]**; exactly one input at the tickets script; `mint(E) = {VOUCHER: −amount}`; continuation with the same datum and the input value minus `amount` vouchers. |
+| `Withdraw` | `signed_by(d.owner)`; `after(d.withdraw_from)` **or** `event_ref(E).status = Cancelled`; no output at the tickets address holds the 222 (the ticket leaves the contract). |
+
+### 7.5 `ticket_reference` (spend)
+
+`BurnReference`: the spent input holds exactly one token of some policy `P`
+whose name is `100(n)`; the same tx mints `P.100(n) = −1` and `P.222(n) = −1`.
+Any UTxO at this address without such a token can never be spent.
+
+### 7.6 `escrow` (spend, withdraw, publish)
+
+- **spend** (`EscrowDatum d`, `EscrowAction`):
+  - `Release`: the tx withdraws from the escrow's own stake credential
+    (`is_authorized(Script(own_hash), …)`), so the batch rule below runs once.
+  - `Refund` **[D-2]**: `event_ref(d.event_policy).status = Cancelled` and
+    some **other** input of the tx holds `d.event_policy.222(d.number)` (the
+    refund follows the ticket: from the wallet, or the ticket UTxO spent with
+    `Withdraw`). The tx builder (the ticket holder) chooses the outputs.
+- **withdraw** (`Release`): let `ins` = inputs whose payment credential is the
+  escrow script. `ins ≠ []`, all hold only ADA and an `EscrowDatum` with the
+  same `event_policy E`; `ev = event_ref(E)` with `ev.status = Distributing`;
+  `total = Σ lovelace(ins)`; for each active member `s`:
+  `share(s) = total × s.bp / BP`; `organizer_share = total − Σ share(s)`
+  (absent members and rounding go to the organizer **[D-3]**); aggregated per
+  PKH, `paid_to(p) ≥ Σ share(p)`.
+- **publish**: `contracts_library/withdraw_zero.accept_registration`.
+
+## 8. Shared formulas (identical on- and off-chain, covered by vectors)
+
+All operands are non-negative integers; `/` is floor division.
+
+| Name | Definition |
+|---|---|
+| `default_lot_count(max)` | `min(10, max)` |
+| `lot_ranges(max, K)` | `base = max / K`, `extra = max % K`; lot `i` (0-based) has `base + (i < extra ? 1 : 0)` tickets; `first₀ = 1`. E.g. `(25, 10)` → sizes `3,3,3,3,3,2,2,2,2,2`. |
+| `max_price(ev)` | `ticket_price × (BP + max_resale_surcharge) / BP` |
+| `platform_fee(price)` | `fee_fixed + price × fee_bp / BP` |
+| `resale_fees(t)` | organizer `original_price × resale_fee / BP`; platform `original_price × resale_fee_bp / BP` |
+| `release_shares(total, staff)` | active `s`: `total × s.bp / BP`; organizer: `total − Σ` |
+| `user_token_name(n)` / `reference_token_name(n)` | `000de140 ++ ascii(n)` / `000643b0 ++ ascii(n)` |
+| Buyer's management cost (off-chain only) | `platform_fee(price)` + min-UTxO of the ticket output + min-UTxO of the reference output (plus fee padding up to min-UTxO when needed) |
+
+## 9. Transactions
+
+| Tx | Spends (redeemer) | Reference inputs | Mint (`E`) | Outputs | Signers / validity |
+|---|---|---|---|---|---|
+| Launch platform | admin seed | — | Settings NFT | Settings UTxO (`PlatformSettings`) | admin |
+| Update platform | Settings (`Propose` → `Apply`) | — | — | Settings continuation | admin; `apply_delay` **[D-17]** |
+| Register escrow stake | — | — | — | registration certificate (escrow `publish`) | anyone, once |
+| Create event | seed | — | `EVENT +1`, `LOT +K` (`CreateEvent`) | event UTxO, K lot UTxOs (in range order) | organizer; `before(event_date)` |
+| Buy | lot (`Buy`) | event, Settings | `222 +1`, `100 +1`, `VOUCHER +v` (`MintTicket`) | lot continuation, ticket, reference, escrow, platform fee | buyer pays |
+| Mark absent / Update vouchers / Cancel | event | — | — | event continuation | organizer |
+| Distribute | event (`Distribute`) | — | — | event continuation | anyone; `after(distribution_date)` |
+| Release (batch of 20–40) | escrow UTxOs (`Release`) + withdraw-0 escrow (`Release`) | event | — | one payout per active staff PKH + organizer | anyone |
+| Close lots | lots (`CloseLot`) | event | `LOT −k` (`BurnLot`) | — | organizer |
+| List / Unlist | ticket | Settings (List only) | — | ticket continuation | owner |
+| Buy resale | ticket (`BuyResale`) | Settings | — | ticket continuation, seller, organizer, platform | buyer pays |
+| Redeem vouchers | ticket (`Redeem`) | event | `VOUCHER −q` (`RedeemVoucher`) | ticket continuation | owner + active staff |
+| Withdraw | ticket (`Withdraw`) | event (only if cancelled) | — | owner's wallet | owner |
+| Burn ticket | 100 UTxO (`BurnReference`) + 222 from wallet | — | `222 −1`, `100 −1`, `VOUCHER −r` (`BurnTicket`) | holder's wallet | holder |
+| Claim refund | escrow (`Refund`) + ticket (`Withdraw`) or 222 from wallet | event | optional `BurnTicket` | holder's wallet | holder |
+
+## 10. Invariants
+
+1. **Event uniqueness.** At most one `EVENT` per policy (seed is spent once).
+2. **Supply.** At most `max_tickets` tickets per event; numbers are unique (lot
+   ranges partition `1..max_tickets`; each lot counter only grows by one per sale).
+3. **Every ticket is paid.** Each `222` mint coincides with an escrow output
+   `≥ ticket_price` for that number and the platform fee.
+4. **Escrow exits.** Escrow value leaves only through `Release` (status
+   `Distributing`, shares per §8) or `Refund` (status `Cancelled`, by whoever
+   holds that ticket's 222).
+5. **The platform cannot move tickets or funds.** No rule is satisfied by
+   `platform_pkh`'s signature; Settings only gates `Buy`, `List`, `BuyResale`.
+6. **Pause/close safety.** No value-returning action (`Unlist`, `Withdraw`,
+   `Redeem`, `Release`, `Refund`, `CloseLot`, `BurnTicket`, `BurnReference`)
+   reads Settings, so pausing or closing Settings can never freeze user value.
+7. **Custody.** A 222 leaves the tickets script only through `Withdraw`
+   (owner, after `withdraw_from` or cancellation); ownership changes only
+   through a paid `BuyResale` before `resale_close`.
+8. **Immutable metadata.** A 100 token never moves; it is only burned together
+   with its 222.
+9. **Frozen staff.** Once `Distributing` (or `Cancelled`) the event datum has
+   no further transitions.
+10. **No stranded user value.** Ticket min-ADA is recoverable (`Withdraw` +
+    `BurnTicket`), lot min-ADA via `CloseLot`. Known exception: the event
+    UTxO's min-ADA **[D-19]**.
+
+## 11. Out of scope (MVP) and extension points
+
+Free events; currencies other than ADA (`Currency` already in the datums);
+fixed-amount or per-sale staff payments (`Payment` is a sum type); ticket
+tiers; early payouts with withheld reserves; investor tokens; closing the
+event UTxO (`CloseEvent`).
