@@ -1,25 +1,39 @@
+import { deserializeAddress } from "@meshsdk/core";
+import type { PlatformConfig } from "zanahoria-shared/domain";
+
 import { bundledBlueprint, hasBundledBlueprint } from "./carrot/blueprint.js";
+import { deployCarrot } from "./carrot/deploy.js";
 import {
+  CARROT_DEPLOYMENT_FILE,
   type CarrotEnv,
-  createSettingsFromEnv,
+  createPlatformFromEnv,
   createWalletFromEnv,
-  DEPLOYMENT_FILE,
-  loadDeployment,
+  loadCarrotDeployment,
   loadEnv,
   resolveNetwork,
-  saveDeployment,
+  saveCarrotDeployment,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings commands.
-// Degrades gracefully when the blueprint or environment variables are missing.
+// Runnable entry point for `just dev` / `npm start` and the Carrot platform &
+// deploy commands (L3.4). Degrades gracefully when the blueprint or env vars
+// are missing.
 //
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
+//   npm start                                                      # status
+//   npx tsx src/cli.ts deploy [applyDelayMs]                       # idempotent deploy
+//   npx tsx src/cli.ts platform                                    # read PlatformConfig
+//   npx tsx src/cli.ts platform-propose <feeBp> <feeFixed> <resaleFeeBp> <paused>
+//   npx tsx src/cli.ts platform-apply                              # apply pending proposal
+//   npx tsx src/cli.ts pause | unpause                             # toggle paused
+
+function formatConfig(c: PlatformConfig): string {
+  return (
+    `platformPkh=${c.platformPkh}, feeBp=${c.feeBp}, ` +
+    `feeFixed=${c.feeFixed} lovelace, resaleFeeBp=${c.resaleFeeBp}, paused=${c.paused}`
+  );
+}
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
@@ -43,19 +57,20 @@ async function printStatus(): Promise<void> {
     return;
   }
 
-  const deployment = loadDeployment();
+  const deployment = loadCarrotDeployment();
   if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
+    console.log(`Environment ready. No ${CARROT_DEPLOYMENT_FILE} yet; deploy with:`);
+    console.log("  just -f off-chain/Justfile deploy");
     return;
   }
-  const { settings } = await createSettingsFromEnv({ env: env.env, deployment });
+
+  const { platform } = await createPlatformFromEnv({ env: env.env, deployment });
   try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
+    const state = await platform.read();
+    console.log(`Platform (${deployment.network}): ${formatConfig(state.current)}`);
     if (state.pending) {
       const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
+      console.log(`  pending: ${formatConfig(state.pending.config)} (apply after ${at})`);
     }
   } catch (err) {
     console.log(err instanceof Error ? err.message : String(err));
@@ -73,79 +88,177 @@ function requireEnv(): CarrotEnv {
   return env.env;
 }
 
-async function connect() {
+async function connectPlatform() {
   const env = requireEnv();
-  const deployment = loadDeployment();
+  const deployment = loadCarrotDeployment();
   if (deployment === null) {
     throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
+      `No Carrot deployment (${CARROT_DEPLOYMENT_FILE} missing). Deploy first: ` +
+        "just -f off-chain/Justfile deploy",
     );
   }
-  return createSettingsFromEnv({ env, deployment });
+  return createPlatformFromEnv({ env, deployment });
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
+async function deploy(applyDelay: number): Promise<void> {
   const env = requireEnv();
   const { wallet, provider } = await createWalletFromEnv(env);
-
   const address = await wallet.getChangeAddress();
   if (await topupOnDevnet(provider, address, "10000")) {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
-  const { built, deployment } = await launchSettings({
+  const { pubKeyHash } = deserializeAddress(address);
+  if (!pubKeyHash) {
+    throw new Error("Wallet change address has no payment key hash.");
+  }
+
+  const existing = loadCarrotDeployment();
+  const network = await resolveNetwork(env, provider);
+  const deploymentNetwork = env.provider.kind === "yaci" ? "devnet" : env.network;
+
+  const defaultConfig: PlatformConfig = {
+    platformPkh: pubKeyHash,
+    feeBp: 250,
+    feeFixed: 0n,
+    resaleFeeBp: 100,
+    paused: false,
+  };
+
+  const { deployment, actionsTaken } = await deployCarrot({
     provider,
     wallet,
-    network: await resolveNetwork(env, provider),
+    network,
+    deploymentNetwork,
+    blueprint: bundledBlueprint,
+    config: defaultConfig,
     applyDelay,
+    existing,
+    hooks: {
+      waitForTx: (txHash) => waitForTx(provider, txHash, address),
+    },
   });
+
+  saveCarrotDeployment(deployment);
+
+  if (
+    !actionsTaken.launchedSettings &&
+    actionsTaken.deployedReferenceScripts.length === 0 &&
+    !actionsTaken.registeredEscrowStake
+  ) {
+    console.log(`Deployment already up to date (${CARROT_DEPLOYMENT_FILE}).`);
+    return;
+  }
+
+  console.log(`Carrot deployed to ${deployment.network} (${CARROT_DEPLOYMENT_FILE}):`);
+  if (actionsTaken.launchedSettings) {
+    console.log(`  Settings launched (seed: ${deployment.settings.seedUtxo.txHash}#${deployment.settings.seedUtxo.outputIndex})`);
+  }
+  if (actionsTaken.deployedReferenceScripts.length > 0) {
+    console.log(`  Reference scripts published: ${actionsTaken.deployedReferenceScripts.join(", ")}`);
+  }
+  if (actionsTaken.registeredEscrowStake) {
+    console.log("  Escrow stake credential registered.");
+  }
+}
+
+async function printPlatform(): Promise<void> {
+  const { platform } = await connectPlatform();
+  const state = await platform.read();
+  console.log(`Current: ${formatConfig(state.current)}`);
+  if (state.pending) {
+    const at = new Date(state.pending.applyAfter).toISOString();
+    console.log(`Pending: ${formatConfig(state.pending.config)} (apply after ${at})`);
+  } else {
+    console.log("Pending: none");
+  }
+}
+
+async function proposePlatform(args: string[]): Promise<void> {
+  if (args.length < 4) {
+    throw new Error("usage: platform-propose <feeBp> <feeFixed> <resaleFeeBp> <paused>");
+  }
+  const feeBp = Number(args[0]);
+  const feeFixed = BigInt(args[1]!);
+  const resaleFeeBp = Number(args[2]);
+  const paused = args[3] === "true";
+
+  const { platform, provider, wallet } = await connectPlatform();
+  const address = await wallet.getChangeAddress();
+  const current = await platform.getPlatformConfig();
+
+  const nextConfig: PlatformConfig = {
+    ...current,
+    feeBp,
+    feeFixed,
+    resaleFeeBp,
+    paused,
+  };
+  const proposal = await platform.proposeConfig(nextConfig);
+  await proposal.built.sign();
+  await proposal.built.submit();
+  await waitForTx(provider, proposal.built.txHash, address);
+
+  console.log(`Proposed: ${formatConfig(nextConfig)}`);
+  console.log(`  tx: ${proposal.built.txHash}`);
+  console.log(`  apply after: ${new Date(proposal.applyAfter).toISOString()}`);
+}
+
+async function applyPlatform(): Promise<void> {
+  const { platform, provider, wallet } = await connectPlatform();
+  const address = await wallet.getChangeAddress();
+  const state = await platform.read();
+  if (!state.pending) {
+    console.log("No pending platform config proposal to apply.");
+    return;
+  }
+
+  console.log(`Waiting until ${new Date(state.pending.applyAfter).toISOString()} to apply…`);
+  await waitUntil(provider, state.pending.applyAfter);
+
+  const built = await platform.applyConfig();
   await built.sign();
   await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
+  await waitForTx(provider, built.txHash, address);
 
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}.`);
+  console.log(`Applied: ${formatConfig(state.pending.config)}`);
+  console.log(`  tx: ${built.txHash}`);
 }
 
 async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
+  const { platform, provider, wallet } = await connectPlatform();
   const address = await wallet.getChangeAddress();
+  const state = await platform.read();
 
-  const state = await settings.read();
-  if (state.paused === paused && state.pending === null) {
-    console.log(`Already pause_protocol = ${paused}; nothing to do.`);
+  if (state.current.paused === paused && state.pending === null) {
+    console.log(`Already paused = ${paused}; nothing to do.`);
     return;
   }
 
   let applyAfter: number;
-  if (state.pending?.paused === paused) {
+  if (state.pending?.config.paused === paused) {
     applyAfter = state.pending.applyAfter;
-    console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
+    console.log(`paused = ${paused} is already proposed; applying it.`);
   } else {
-    const proposal = await settings.proposePaused(paused);
+    const nextConfig: PlatformConfig = { ...state.current, paused };
+    const proposal = await platform.proposeConfig(nextConfig);
     await proposal.built.sign();
     await proposal.built.submit();
-    const proposeTx = proposal.built.txHash;
-    console.log(`Proposed pause_protocol = ${paused}.`);
-    console.log(`  tx: ${proposeTx}`);
-    await waitForTx(provider, proposeTx, address);
+    console.log(`Proposed paused = ${paused}.`);
+    console.log(`  tx: ${proposal.built.txHash}`);
+    await waitForTx(provider, proposal.built.txHash, address);
     applyAfter = proposal.applyAfter;
   }
 
-  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
+  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply…`);
   await waitUntil(provider, applyAfter);
 
-  const apply = await settings.apply();
+  const apply = await platform.applyConfig();
   await apply.sign();
   await apply.submit();
-  const applyTx = apply.txHash;
-  await waitForTx(provider, applyTx, address);
-  console.log(`Applied: pause_protocol = ${paused}.`);
-  console.log(`  tx: ${applyTx}`);
+  await waitForTx(provider, apply.txHash, address);
+  console.log(`Applied: paused = ${paused}.`);
+  console.log(`  tx: ${apply.txHash}`);
 }
 
 async function main(): Promise<void> {
@@ -156,14 +269,23 @@ async function main(): Promise<void> {
     case "status":
       await printStatus();
       break;
-    case "settings-init": {
+    case "deploy": {
       const delay = Number(args[0] ?? "0");
       if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
+        throw new Error("usage: deploy [applyDelayMs]");
       }
-      await settingsInit(delay);
+      await deploy(delay);
       break;
     }
+    case "platform":
+      await printPlatform();
+      break;
+    case "platform-propose":
+      await proposePlatform(args);
+      break;
+    case "platform-apply":
+      await applyPlatform();
+      break;
     case "pause":
       await setPaused(true);
       break;
@@ -173,7 +295,7 @@ async function main(): Promise<void> {
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause",
+          "Use: status | deploy | platform | platform-propose | platform-apply | pause | unpause",
       );
   }
 }
