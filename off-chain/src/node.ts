@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  deserializeAddress,
   type KoiosProvider,
   MeshWallet,
   type NetworkInput,
@@ -216,6 +217,16 @@ export async function createWalletFromEnv(env: CarrotEnv): Promise<{
   });
   await wallet.init();
   return { wallet, provider };
+}
+
+/** Generate a fresh 24-word mnemonic (devnet/testing helper). */
+export function brewMnemonic(): string[] {
+  return MeshWallet.brew() as string[];
+}
+
+/** Extract the 28-byte payment pubKeyHash (hex) from a bech32 Cardano address. */
+export function addressPubKeyHash(address: string): string {
+  return deserializeAddress(address).pubKeyHash;
 }
 
 /**

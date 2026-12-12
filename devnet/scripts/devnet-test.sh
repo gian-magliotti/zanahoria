@@ -200,3 +200,9 @@ if [ -f "../backend/test/real-client.integration.test.ts" ] && [ -d "../backend/
   (cd ../backend && INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
     npx vitest run test/real-client.integration.test.ts)
 fi
+
+if [ -f "../web/test/chain-real.integration.test.ts" ] && [ -d "../web/node_modules" ]; then
+  echo "Running web L4.12 real-client integration tests against the devnet ..."
+  (cd ../web && INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    npx vitest run test/chain-real.integration.test.ts)
+fi

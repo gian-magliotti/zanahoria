@@ -5,10 +5,12 @@ import {
   type NetworkInput,
   output,
   spend,
+  toUtxo,
   TxBuilder,
   type TxPart,
   type TxWallet,
   type Utxo,
+  type UtxoInput,
   validity,
 } from "@meshsdk/core";
 import {
@@ -225,14 +227,15 @@ export async function buildCreateEventTx(input: {
   });
   const { utxos } = await builder.readPayer(input.wallet);
   const walletWithCollateral = input.wallet as TxWallet & {
-    getCollateral?: () => Promise<{ input: { txHash: string; outputIndex: number } }[]>;
+    getCollateral?: () => Promise<readonly UtxoInput[] | undefined>;
   };
-  const collateralRefs: OutRef[] = walletWithCollateral.getCollateral
-    ? (await walletWithCollateral.getCollateral()).map((c) => ({
-        txHash: c.input.txHash,
-        outputIndex: c.input.outputIndex,
-      }))
+  const rawCollateral = walletWithCollateral.getCollateral
+    ? ((await walletWithCollateral.getCollateral()) ?? [])
     : [];
+  const collateralRefs: OutRef[] = rawCollateral.map((c) => {
+    const u = toUtxo(c);
+    return { txHash: u.txHash, outputIndex: u.outputIndex };
+  });
   const seed = selectEventSeed(utxos, collateralRefs);
 
   const now = input.now ?? (await chainTime(input.provider));
