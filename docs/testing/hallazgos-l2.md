@@ -253,3 +253,79 @@ composición. Sin cambios de spec: el §7.6 ya describía lo implementado.
   (`refund_withdraw_and_burn_in_one_tx`) muestra que `Refund` + `Withdraw` +
   `BurnReference` + `BurnTicket` en una sola tx pasa, que es el flujo que L3
   tiene que ofrecer.
+
+## L2.8 (#28) · testing diferido (#25)
+
+Tests en `on-chain/lib/carrot/tests/escrow.ak` (39 unitarios y 2 property
+tests). Los fixtures públicos de `fixtures/escrow`, `fixtures/base` y
+`fixtures/event` alcanzan; los pocos builders locales (`payouts`,
+`release_with_third_escrow`, `staked`, `escrow_with_amount`) están en el mismo
+archivo. `aiken check`: 2894 → 3133 checks (main con L2.9).
+
+| Mutantes | Sobrevivientes | Equivalentes |
+|---|---|---|
+| 48 | 0 | 0 |
+
+Por función: `release_shares` 13, spend 4, withdraw 4, `validate_release` 8,
+`escrow_batch_total` 13, publish 6. Corridos con
+`aiken check -m carrot/escrow -m carrot/tests/escrow -m carrot/tests/composition`
+más los tests del wrapper (`-m "escrow.{withdraw_refund}"`, etc.: el módulo
+`validators/escrow` no se puede filtrar por nombre de módulo). Corridos antes y
+después del rebase sobre L2.9 (#30), con el mismo resultado.
+
+- **Sin bugs.** `release_shares`, `validate_release` y los handlers implementan
+  §7.6 y §8 tal cual. Spec: sin cambios.
+- **Mutantes que solo matan los tests nuevos (15 de 48).** Con la cobertura de
+  #28 sobrevivían:
+  - `foldr` → `foldl` (shares en orden inverso): `release_shares_keep_the_staff_order`
+    y el property. No es equivalente para el off-chain, que replica el orden.
+  - spend con `Script(escrow_script)` fijo en lugar del hash propio, y
+    withdraw con el hash fijo o aceptando una credencial de clave:
+    `spend_release_at_another_script_*`, `release_at_another_script_with_its_credential`,
+    `release_with_a_key_credential`.
+  - `event_ref` con `event_policy` fijo y la policy del batch fija:
+    `release_of_another_event`, `release_of_another_event_ignores_the_test_event`.
+  - Sin inputs del escrow tratado como total 0 (en vez de fallar):
+    `release_without_escrow_inputs`, `release_with_no_inputs`.
+  - `ins` por dirección completa (sin stake) en vez de credencial de pago:
+    `release_escrow_input_with_a_stake_credential_*`.
+  - D-8, total tomado del `amount` del datum: `release_total_is_the_lovelace_*`.
+  - Datum inline o hash aceptado: `release_escrow_input_without_datum`,
+    `release_escrow_input_with_a_datum_hash`.
+  - Opción a reducida a "rechazar inputs con datum":
+    `release_with_a_script_input_without_datum`,
+    `release_with_a_wallet_input_with_an_inline_datum`.
+  - publish aceptando la baja, registro + delegación, delegación a pool o
+    registro de DRep: `publish_rejects_*`.
+- **Negativos que fallaban por la razón equivocada.** La primera versión de
+  los tests de datum (sin datum, hash, datum ajeno) agregaba un tercer input
+  del escrow pero pagaba solo 2: el mutante que acepta un datum no inline
+  igual daba `False` por pagos cortos, y un test `fail` lo cuenta como pasado.
+  Ahora pagan los 3 inputs (`release_with_third_escrow`) y
+  `release_with_a_valid_third_escrow` muestra que con un datum válido pasa.
+- **Σ bp = 10 000 y staff de 0 %.** El organizador recibe 0 (o solo el resto
+  del redondeo) y no necesita salida; el miembro al 0 % aparece en `shares`
+  con 0 y tampoco necesita salida, sin bajar el requisito de nadie
+  (`release_full_staff_*`, `release_member_at_zero_percent*`).
+- **40 inputs.** `release_40_inputs_functional` corre los 40 spends y el
+  withdraw con 10 miembros al 5 % y el input de wallet del ejecutor;
+  `release_40_inputs_one_member_short` falla con 1 lovelace menos al último.
+- **Opción a (inputs de otros scripts).** Fallan: un input de tickets con el
+  222, uno de lot primero en la lista, otro script con la credencial de stake
+  del escrow, otro script sin datum y un "lookalike" (solo ADA y
+  `EscrowDatum` del mismo evento, en otra dirección de script). Pasan: inputs
+  de wallet con stake de script o con datum inline. Decide la credencial de
+  pago, nunca el stake ni el datum.
+- **Publish.** Solo `RegisterCredential`. Se rechazan la baja,
+  `RegisterAndDelegateCredential` (es una delegación, EC-L2-21), la
+  delegación a pool, a DRep y ambas, los certificados de DRep, de pool y del
+  comité. Nota: `accept_registration` acepta el registro de cualquier
+  credencial; el ledger solo corre `publish` del escrow para certificados
+  cuya credencial es el script, así que no es un problema.
+- **Property tests.** `prop_release_shares_conserve_the_total`: para staff de
+  0 a 10 miembros (0 a 1000 bp cada uno, así Σ bp ≤ 10 000) con `active`
+  aleatorio y totales hasta 10¹⁴, `Σ shares + organizer_share == total`,
+  `share ≥ 0`, `organizer_share ≥ 0`, una share por miembro activo y cada una
+  igual a `total × bp / BP`. `prop_release_exact_payouts`: 1 a 4 inputs de
+  lovelace aleatorio; los pagos exactos pasan y 1 lovelace menos al
+  organizador falla (si le toca algo).
