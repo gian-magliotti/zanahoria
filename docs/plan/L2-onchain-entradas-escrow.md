@@ -34,7 +34,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
   - `number_of(user_token_name(n)) == Some(n)`; `number_of` rechaza nombres con otro label, ceros a la izquierda (`"024"`), vacío o no dígitos.
   - Los nombres miden ≤ 32 bytes para todo n < 10^28.
   - Property: ida y vuelta para n ∈ [1, 10^9].
-  - Vectores en `spec/vectors/onchain-l2.json` (nombres de ejemplo y su hex).
+  - Vectores en `spec/vectors/token-names.json` (nombres de ejemplo y su hex), con la estructura `{ description, vectors: [{ name, value, hex?, cbor? }] }`.
 - **Green:** labels CIP-67 `#"000de140"` (222) y `#"000643b0"` (100); decimal ASCII con `aiken/primitive/string` o una conversión propia.
 - **Verificación:** `just test-on-chain`.
 - **PR:** "on-chain: CIP-68 token naming". Mergear el día 1 (L1.5 lo necesita).
