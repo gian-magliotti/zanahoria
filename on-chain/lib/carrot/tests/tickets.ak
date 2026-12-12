@@ -1,16 +1,20 @@
 //// Deferred tests of the tickets contract (issue #25): the coverage that the
-//// L2.7+ PRs left out (spec/carrot.md §7.4).
+//// L2.7+ PRs left out (spec/carrot.md §7.4): `Withdraw` (L2.7), `Withdraw` +
+//// `Refund` (L2.7/L2.9), `BuyResale` with the event (L2.10) and the
+//// `resale_fees` vectors.
 ////
 //// The fixtures of `carrot/tickets` are private, so the few builders needed
 //// here are copied below; the shared ones come from `carrot/fixtures/*`.
 //// Validator modules cannot be imported, so the wrapper is covered through
 //// `validate_tickets` (the function `validators/tickets.ak` delegates to).
 
+use aiken/fuzz
 use aiken/interval.{Finite, Interval, IntervalBound, NegativeInfinity}
 use cardano/address
 use cardano/assets.{Assets}
 use cardano/transaction.{InlineDatum, Input, Output, Transaction}
 use carrot/cip68
+use carrot/escrow.{validate_escrow_spend}
 use carrot/fixtures/base.{
   buyer, distribution_date, drink, event_date, event_policy, key_output,
   mock_input, mock_ref, mock_tx, organizer, other_policy, platform_pkh,
@@ -18,13 +22,16 @@ use carrot/fixtures/base.{
   signed_only_by, staff_a, stranger, tickets_script, with_event_ref, with_input,
   with_mint, with_output, with_settings, with_signer, with_validity,
 }
+use carrot/fixtures/escrow.{escrow_utxo, wallet_ticket_utxo} as escrow_fixtures
 use carrot/fixtures/event.{new_event}
 use carrot/ticket_mint.{validate_burn_ticket}
 use carrot/ticket_reference.{validate_burn_reference}
-use carrot/tickets.{validate_tickets, validate_withdraw}
+use carrot/tickets.{
+  resale_fees, validate_buy_resale, validate_tickets, validate_withdraw,
+}
 use carrot/types.{
-  Cancelled, Currency, Distributing, EventDatum, PlatformConfig, TicketDatum,
-  Withdraw,
+  Cancelled, Currency, Distributing, EscrowDatum, EventDatum, OnSale,
+  PlatformConfig, Refund, TicketDatum, Withdraw,
 }
 
 // ------------------------------------------------------------------ fixtures
@@ -683,5 +690,255 @@ test spend_withdraw_222_back_is_rejected() {
   !run_tickets(
     datum,
     late_withdraw_tx(datum) |> with_outputs([ticket_output(datum)]),
+  )
+}
+
+// ------------------------------------------------------- Withdraw + Refund
+// Pending item of #25, section L2.7: `Refund` (escrow) + `Withdraw` (tickets)
+// in the same tx, as a unit test, now that L2.9 exists.
+
+/// The escrow spend handler with `Refund` on `escrow`.
+fn escrow_refund_ok(escrow: Input, tx: Transaction) -> Bool {
+  expect InlineDatum(raw) = escrow.output.datum
+  expect datum: EscrowDatum = raw
+  validate_escrow_spend(datum, Refund, escrow.output_reference, tx)
+}
+
+/// Ticket 24, listed, withdrawn before `withdraw_from` with `event`
+/// referenced, next to the escrow of its primary sale (10 ADA to the owner).
+fn withdraw_and_refund_tx(
+  event: EventDatum,
+) -> (TicketDatum, Input, Transaction) {
+  let datum = sample_ticket(Some(11_000_000))
+  let escrow = escrow_utxo(event_policy, number, 10_000_000)
+  let tx = early_withdraw_tx(datum, event)
+    |> with_input(escrow)
+    |> with_output(key_output(buyer, 10_000_000))
+  (datum, escrow, tx)
+}
+
+/// The event is cancelled: the owner takes the ticket out (the listing ends
+/// with it) and claims the refund of its primary sale in one tx.
+test withdraw_and_refund_in_one_tx() {
+  let (datum, escrow, tx) = withdraw_and_refund_tx(cancelled_event())
+  run_withdraw(datum, tx) && escrow_refund_ok(escrow, tx)
+}
+
+/// The same tx with the event `OnSale`: neither passes.
+test withdraw_and_refund_event_on_sale() {
+  let (datum, escrow, tx) = withdraw_and_refund_tx(event_with(OnSale))
+  !run_withdraw(datum, tx) && !escrow_refund_ok(escrow, tx)
+}
+
+/// The event is cancelled but the 222 goes back to the tickets script: the
+/// refund alone passes (it only follows the 222, D-2); `Withdraw` stops this
+/// tx. With `Unlist`/`List` instead of `Withdraw` the refund passes and the
+/// ticket stays in the contract, but it can no longer be resold (L2.10).
+test withdraw_and_refund_222_back_at_the_script() {
+  let (datum, escrow, tx) = withdraw_and_refund_tx(cancelled_event())
+  let tx = tx
+    |> with_outputs([ticket_output(datum), key_output(buyer, 10_000_000)])
+  !run_withdraw(datum, tx) && escrow_refund_ok(escrow, tx)
+}
+
+// ------------------------------------------------------------------ BuyResale
+// spec/carrot.md §7.4 (BuyResale), L2.10 (#31): the event is `OnSale` and the
+// tx is before its `event_date`. Deferred list of #25, section L2.10.
+
+const seller: ByteArray =
+  #"07070707070707070707070707070707070707070707070707070707"
+
+/// Ticket 24 listed at 11 ADA by `seller`.
+fn listed_by_seller() -> TicketDatum {
+  TicketDatum { ..sample_ticket(Some(11_000_000)), owner: seller }
+}
+
+/// `datum` (input 0) bought by `buyer`: continuation, exact payments (the
+/// price to the owner, 5 % and 1 % of the 10 ADA `original_price` to the
+/// organizer and the platform), Settings, `event` referenced and a validity
+/// range of one hour that ends at `upper` (exclusive).
+fn buy_resale_tx(
+  datum: TicketDatum,
+  event: EventDatum,
+  upper: Int,
+) -> Transaction {
+  expect Some(price) = datum.listed
+  mock_tx()
+    |> with_input(mock_input(0, ticket_output(datum)))
+    |> with_output(
+        ticket_output(TicketDatum { ..datum, owner: buyer, listed: None }),
+      )
+    |> with_output(key_output(datum.owner, price))
+    |> with_output(key_output(datum.organizer, 500_000))
+    |> with_output(key_output(platform_pkh, 100_000))
+    |> with_validity(Some(upper - one_hour), Some(upper))
+    |> with_settings(sample_config())
+    |> with_event_ref(event)
+}
+
+fn run_buy_resale(datum: TicketDatum, tx: Transaction) -> Bool {
+  validate_buy_resale(
+    settings_policy,
+    settings_name,
+    datum,
+    buyer,
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// Sanity check of the builder: the plain resale passes.
+test buy_resale_builder_passes() {
+  let datum = listed_by_seller()
+  run_buy_resale(datum, buy_resale_tx(datum, event_with(OnSale), event_date))
+}
+
+/// The event `Cancelled` or `Distributing` with every other condition met.
+test buy_resale_event_not_on_sale() {
+  let datum = listed_by_seller()
+  and {
+    !run_buy_resale(
+      datum,
+      buy_resale_tx(datum, event_with(Cancelled), event_date - 1),
+    ),
+    !run_buy_resale(
+      datum,
+      buy_resale_tx(datum, event_with(Distributing), event_date - 1),
+    ),
+  }
+}
+
+/// A ticket of another event Q, with Q's event `OnSale` as the only reference:
+/// the event read is the one of `datum.event_policy`, not a fixed policy.
+test buy_resale_of_another_event() {
+  let datum = TicketDatum { ..listed_by_seller(), event_policy: other_policy }
+  let value = assets.from_lovelace(2_000_000)
+    |> assets.add(other_policy, cip68.user_token_name(number), 1)
+  let tx = mock_tx()
+    |> with_input(mock_input(0, script_output(tickets_script, value, datum)))
+    |> with_output(
+        script_output(
+          tickets_script,
+          value,
+          TicketDatum { ..datum, owner: buyer, listed: None },
+        ),
+      )
+    |> with_output(key_output(seller, 11_000_000))
+    |> with_output(key_output(organizer, 500_000))
+    |> with_output(key_output(platform_pkh, 100_000))
+    |> with_validity(Some(event_date - one_hour), Some(event_date))
+    |> with_settings(sample_config())
+    |> with_event_ref(
+        EventDatum { ..event_with(OnSale), event_policy: other_policy },
+      )
+  run_buy_resale(datum, tx)
+}
+
+/// Edges of both deadlines around `event_date` (±3 ms): the resale passes iff
+/// the (exclusive) upper bound is at or before the datum's `resale_close` and
+/// the event's own `event_date`.
+test prop_buy_resale_before_both_deadlines_edges(
+  (close, date, upper) via fuzz.tuple3(
+    fuzz.int_between(-3, 3),
+    fuzz.int_between(-3, 3),
+    fuzz.int_between(-3, 3),
+  ),
+) {
+  let datum = TicketDatum {
+    ..listed_by_seller(),
+    resale_close: event_date + close,
+  }
+  let event = EventDatum { ..event_with(OnSale), event_date: event_date + date }
+  let ok = upper <= close && upper <= date
+  fuzz.label_when(ok, @"passes", @"fails")
+  run_buy_resale(datum, buy_resale_tx(datum, event, event_date + upper)) == ok
+}
+
+/// The same rule with unrelated random dates (the datum of a re-deposited
+/// 222 can carry any `resale_close`, EC-L2-14).
+test prop_buy_resale_before_both_deadlines_random(
+  (close, date, upper) via fuzz.tuple3(
+    fuzz.int_between(0, 2_000_000_000_000),
+    fuzz.int_between(0, 2_000_000_000_000),
+    fuzz.int_between(0, 2_000_000_000_000),
+  ),
+) {
+  let datum = TicketDatum { ..listed_by_seller(), resale_close: close }
+  let event = EventDatum { ..event_with(OnSale), event_date: date }
+  let ok = upper <= close && upper <= date
+  fuzz.label_when(ok, @"passes", @"fails")
+  run_buy_resale(datum, buy_resale_tx(datum, event, upper)) == ok
+}
+
+// --- Composition: BuyResale + Refund of another ticket -----------------------
+
+/// `buyer` buys ticket 24 of event E (`OnSale`) and, in the same tx, claims
+/// the refund of ticket 9 of another event Q (cancelled) with the 222 from its
+/// wallet. Two events, two rules, and `Refund` asks for no payment, so no
+/// output is counted twice: both pass.
+test buy_resale_and_refund_of_another_event() {
+  let datum = listed_by_seller()
+  let escrow = escrow_utxo(other_policy, 9, 10_000_000)
+  let tx = buy_resale_tx(datum, event_with(OnSale), event_date - 1)
+    |> with_input(escrow)
+    |> with_input(wallet_ticket_utxo(500, other_policy, 9))
+    |> with_event_ref(
+        EventDatum { ..cancelled_event(), event_policy: other_policy },
+      )
+  run_buy_resale(datum, tx) && escrow_refund_ok(escrow, tx)
+}
+
+/// The same with ticket 9 of the **same** event E, cancelled: the refund of
+/// ticket 9 passes, the resale of ticket 24 does not (event not `OnSale`).
+test buy_resale_and_refund_of_another_ticket_same_event() {
+  let datum = listed_by_seller()
+  let escrow = escrow_utxo(event_policy, 9, 10_000_000)
+  let tx = buy_resale_tx(datum, cancelled_event(), event_date - 1)
+    |> with_input(escrow)
+    |> with_input(wallet_ticket_utxo(500, event_policy, 9))
+  !run_buy_resale(datum, tx) && escrow_refund_ok(escrow, tx)
+}
+
+// ------------------------------------------------------------------ vectors
+// Asserted against the resale_fees vectors of spec/vectors/formulas.json
+// (pending since L2.5): `[organizer, platform]`, both on `original_price`.
+
+fn resale_fees_of(
+  original_price: Int,
+  resale_fee: Int,
+  resale_fee_bp: Int,
+) -> (Int, Int) {
+  resale_fees(
+    TicketDatum { ..listed_by_seller(), original_price, resale_fee },
+    PlatformConfig { ..sample_config(), resale_fee_bp },
+  )
+}
+
+test vector_resale_fees_on_the_original_price() {
+  resale_fees_of(10_000_000, 500, 100) == (500_000, 100_000)
+}
+
+test vector_resale_fees_round_down() {
+  resale_fees_of(2_000_001, 333, 7) == (66_600, 1_400)
+}
+
+test vector_resale_fees_zero() {
+  resale_fees_of(10_000_000, 0, 0) == (0, 0)
+}
+
+test vector_resale_fees_full_percentage() {
+  resale_fees_of(2_000_000, 10_000, 0) == (2_000_000, 0)
+}
+
+test vector_resale_fees_round_to_zero() {
+  resale_fees_of(9_999, 1, 1) == (0, 0)
+}
+
+/// The listed (resale) price never enters the formula [D-4].
+test vector_resale_fees_ignore_the_listed_price() {
+  let config = sample_config()
+  resale_fees(TicketDatum { ..listed_by_seller(), listed: Some(1) }, config) == resale_fees(
+    TicketDatum { ..listed_by_seller(), listed: Some(12_000_000) },
+    config,
   )
 }

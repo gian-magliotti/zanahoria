@@ -1,14 +1,18 @@
-//// Invariant tests (spec/carrot.md §10, plan L2.10): invariants 3, 4, 6, 7,
-//// 8 and 10, each checked on whole transactions through the public rule
-//// functions and the shared fixtures. Reduced coverage (issue #25): one
-//// positive and the key negatives per invariant; the per-rule edge cases live
-//// next to each rule.
+//// Invariant tests (spec/carrot.md §10, plan L2.10): every invariant of §10,
+//// each checked on whole transactions through the public rule functions and
+//// the shared fixtures. The L2.10 PR covered 3, 4, 6, 7, 8 and 10 (one
+//// positive and the key negatives each); the deferred coverage of #25 adds 1,
+//// 2, 5 and 9, `CloseLot` for 6 and property tests for 3 and 4. The per-rule
+//// edge cases live next to each rule.
 
 use aiken/collection/list
+use aiken/fuzz
 use cardano/assets.{Assets}
 use cardano/transaction.{Input, Output, Transaction}
 use carrot/cip68.{reference_token_name, user_token_name}
 use carrot/escrow.{validate_escrow_spend, validate_release}
+use carrot/event.{validate_event} as event_rules
+use carrot/event_mint.{validate_burn_lot}
 use carrot/fixtures/base.{
   buyer, distribution_date, drink, escrow_script, event_date, event_policy,
   key_output, mock_input, mock_ref, mock_tx, organizer, reference_script,
@@ -20,7 +24,7 @@ use carrot/fixtures/escrow.{
   cancelled_event, distributing_event, escrow_batch, escrow_utxo, refund_tx,
   release_tx, wallet_ticket_utxo,
 } as escrow_fixtures
-use carrot/fixtures/event.{close_lots_tx, lot_input, new_event}
+use carrot/fixtures/event.{close_lots_tx, event_spend_tx, lot_input, new_event}
 use carrot/fixtures/lot as lot_fixtures
 use carrot/lot.{LotParams, validate_buy, validate_close_lot}
 use carrot/ticket_mint.{validate_burn_ticket, validate_mint_ticket}
@@ -483,6 +487,48 @@ test inv7_resale_after_resale_close_is_rejected() {
   !resale(11_000_000, event_date + 1)
 }
 
+/// The paid resale of `datum` (listed at 11 ADA by `buyer`) to `stranger`,
+/// valid in the hour that ends at `upper` (exclusive).
+fn resale_of(datum: TicketDatum, upper: Int) -> Bool {
+  let tx = mock_tx()
+    |> with_input(ticket_input(datum, 2))
+    |> with_output(
+        ticket_next(TicketDatum { ..datum, owner: stranger, listed: None }, 2),
+      )
+    |> with_output(key_output(buyer, 11_000_000))
+    |> with_output(key_output(organizer, 500_000))
+    |> with_output(key_output(base.platform_pkh, 100_000))
+    |> with_validity(Some(upper - 3_600_000), Some(upper))
+    |> with_settings(sample_config())
+    |> with_event_ref(event())
+  validate_buy_resale(
+    settings_policy,
+    settings_name,
+    datum,
+    stranger,
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// Deferred (#25, L2.10 mutation testing): a `resale_close` earlier than the
+/// event's date bounds the resale on its own.
+test inv7_resale_bounded_by_the_datum_resale_close() {
+  let close = event_date - 36_000_000
+  let datum = TicketDatum { ..ticket(Some(11_000_000)), resale_close: close }
+  resale_of(datum, close) && !resale_of(datum, close + 1)
+}
+
+/// ...and the event's `event_date` bounds it when the datum's `resale_close`
+/// is later (a re-deposited 222, EC-L2-14).
+test inv7_resale_bounded_by_the_event_date() {
+  let datum = TicketDatum {
+    ..ticket(Some(11_000_000)),
+    resale_close: distribution_date,
+  }
+  resale_of(datum, event_date) && !resale_of(datum, event_date + 1)
+}
+
 // --- Invariant 8: immutable metadata -------------------------------------------
 // A 100 token never moves; it is only burned together with its 222.
 
@@ -520,6 +566,22 @@ test inv8_burn_of_another_pair_is_rejected() {
     |> with_mint(
         assets.from_asset(event_policy, user_token_name(number + 1), -1)
           |> assets.add(event_policy, reference_token_name(number + 1), -1),
+      )
+  !validate_burn_reference(mock_ref(1), tx)
+}
+
+/// Deferred (#25, L2.10 mutation testing): burning only the 222 while the
+/// 100 moves to a wallet does not release the reference UTxO.
+test inv8_burn_222_only_and_move_the_100_is_rejected() {
+  let tx = mock_tx()
+    |> with_input(reference_input())
+    |> with_mint(assets.from_asset(event_policy, user_token_name(number), -1))
+    |> with_output(
+        Output {
+          ..key_output(stranger, 0),
+          value: assets.from_lovelace(1_500_000)
+            |> assets.add(event_policy, reference_token_name(number), 1),
+        },
       )
   !validate_burn_reference(mock_ref(1), tx)
 }
@@ -580,5 +642,266 @@ test inv10_lot_min_ada_is_recoverable() {
       mock_ref(21),
       tx,
     ),
+  }
+}
+
+// --- Deferred coverage (#25, L2.10) ------------------------------------------
+// Invariants 1, 2 and 9 are L1 rules with their own tests next to each rule
+// (`event_mint.invariant_1_*`, `lot.invariant_2_*`, `event.invariant_9_*`);
+// one representative of each is repeated here so that this file states every
+// invariant of §10. Invariant 5 gets the L2 rules that had no test yet
+// (`List`, `Unlist`, `BuyResale`, `Refund`, `Release`), invariant 6 states
+// `CloseLot` explicitly, and invariants 3 and 4 get property tests.
+
+// --- Invariant 1: event uniqueness --------------------------------------------
+
+/// `BurnLot` (the only other branch of `E` that touches `EVENT`'s policy
+/// besides `CreateEvent`) cannot mint a second `EVENT`.
+test inv1_burn_lot_cannot_mint_an_event_token() fail {
+  validate_burn_lot(
+    event_policy,
+    mock_tx()
+      |> with_mint(
+          assets.from_asset(event_policy, cip68.lot_token_name, -1)
+            |> assets.add(event_policy, cip68.event_token_name, 1),
+        ),
+  )
+}
+
+// --- Invariant 2: supply ------------------------------------------------------
+
+/// A sold-out lot `[1, 3]` sells nothing: the next number would be 4.
+test inv2_a_sold_out_lot_sells_nothing() {
+  !validate_buy(
+    lot_params(),
+    LotDatum { event_policy, first: 1, last: 3, sold: 3 },
+    buyer,
+    mock_ref(20),
+    lot_fixtures.buy_tx(primary_event(), 1, 3, 3),
+  )
+}
+
+// --- Invariant 5: the platform cannot move tickets or funds -------------------
+// Each L2 rule with `platform_pkh` as the only signer (and, where the rule
+// needs no signature, with the platform signing a tx that breaks the rule).
+
+test inv5_platform_cannot_list() {
+  let datum = ticket(None)
+  let tx = mock_tx()
+    |> with_input(ticket_input(datum, 2))
+    |> with_output(
+        ticket_next(TicketDatum { ..datum, listed: Some(5_000_000) }, 2),
+      )
+    |> with_signer(base.platform_pkh)
+    |> with_validity(None, Some(event_date - 1))
+    |> with_settings(sample_config())
+  !validate_list(
+    settings_policy,
+    settings_name,
+    datum,
+    5_000_000,
+    mock_ref(0),
+    tx,
+  )
+}
+
+test inv5_platform_cannot_unlist() {
+  let datum = ticket(Some(5_000_000))
+  let tx = mock_tx()
+    |> with_input(ticket_input(datum, 2))
+    |> with_output(ticket_next(ticket(None), 2))
+    |> with_signer(base.platform_pkh)
+  !validate_unlist(datum, mock_ref(0), tx)
+}
+
+/// `BuyResale` needs no signature: the platform's signature cannot stand in
+/// for the seller's payment.
+test inv5_platform_signature_does_not_pay_a_resale() {
+  let datum = ticket(Some(11_000_000))
+  let tx = mock_tx()
+    |> with_input(ticket_input(datum, 2))
+    |> with_output(
+        ticket_next(
+          TicketDatum { ..datum, owner: base.platform_pkh, listed: None },
+          2,
+        ),
+      )
+    |> with_output(key_output(organizer, 500_000))
+    |> with_output(key_output(base.platform_pkh, 100_000))
+    |> with_signer(base.platform_pkh)
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+    |> with_settings(sample_config())
+    |> with_event_ref(event())
+  !validate_buy_resale(
+    settings_policy,
+    settings_name,
+    datum,
+    base.platform_pkh,
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// `Refund` needs no signature: the platform signing does not replace the 222.
+test inv5_platform_cannot_refund_without_the_222() {
+  let tx = refund_tx(
+    [
+      escrow_utxo(event_policy, number, escrow_fixtures.price),
+      mock_input(1, key_output(base.platform_pkh, 5_000_000)),
+    ],
+    cancelled_event(),
+  )
+    |> with_output(key_output(base.platform_pkh, escrow_fixtures.price))
+    |> with_signer(base.platform_pkh)
+  !validate_escrow_spend(refund_datum(), Refund, mock_ref(124), tx)
+}
+
+/// `Release` needs no signature: the platform signing a release that pays it
+/// instead of the organizer fails.
+test inv5_platform_cannot_take_a_release() {
+  let tx = release_tx(
+    escrow_batch(2),
+    distributing_event([]),
+    [key_output(base.platform_pkh, 20_000_000)],
+  )
+    |> with_signer(base.platform_pkh)
+  !validate_release(escrow_script, tx)
+}
+
+// --- Invariant 6: CloseLot ----------------------------------------------------
+
+test inv6_close_lot_without_settings() {
+  let tx = close_lots_tx([lot_input(0, 1, 3, 3)], new_event(100, 1, []))
+  and {
+    without_settings_ref(tx),
+    validate_close_lot(
+      LotDatum { event_policy, first: 1, last: 3, sold: 3 },
+      mock_ref(20),
+      tx,
+    ),
+  }
+}
+
+// --- Invariant 9: frozen staff ------------------------------------------------
+
+/// Once `Distributing`, no event action applies (here `MarkAbsent`).
+test inv9_distributing_event_has_no_transitions() fail {
+  let old = EventDatum { ..event(), status: types.Distributing }
+  validate_event(
+    old,
+    types.MarkAbsent { staff_pkh: staff_a },
+    mock_ref(10),
+    event_spend_tx(
+      old,
+      EventDatum {
+        ..old,
+        staff: [
+          StaffMember {
+            pkh: staff_a,
+            payment: Percentage { bp: 1_000 },
+            active: False,
+          },
+        ],
+      },
+    ),
+  )
+}
+
+/// ...nor once `Cancelled` (here `UpdateVouchers`).
+test inv9_cancelled_event_has_no_transitions() fail {
+  let old = EventDatum { ..event(), status: types.Cancelled }
+  validate_event(
+    old,
+    types.UpdateVouchers { vouchers: [], amount: 0 },
+    mock_ref(10),
+    event_spend_tx(
+      old,
+      EventDatum { ..old, vouchers: [], vouchers_per_ticket: 0 },
+    ),
+  )
+}
+
+// --- Invariants 3 and 4 as properties -------------------------------------------
+
+/// Invariant 3 for any ticket price: the primary sale with the exact escrow
+/// and fee passes; one lovelace less in the escrow or in the platform fee
+/// fails.
+test prop_inv3_every_ticket_is_paid(
+  price via fuzz.int_between(2_000_000, 1_000_000_000_000),
+) {
+  let ev = EventDatum { ..primary_event(), ticket_price: price }
+  let tx = lot_fixtures.buy_tx(ev, 1, 3, 1)
+  let fee = lot_fixtures.sample_platform_fee(price)
+  let escrow = lot_fixtures.escrow_output(ev, 2)
+  and {
+    primary_sale(tx),
+    !primary_sale(
+      tx
+        |> replace_output(
+            3,
+            Output { ..escrow, value: assets.from_lovelace(price - 1) },
+          ),
+    ),
+    !primary_sale(
+      tx |> replace_output(4, key_output(base.platform_pkh, fee - 1)),
+    ),
+  }
+}
+
+/// Invariant 4, `Refund`: for any ticket number and event status, the escrow
+/// is refunded to whoever brings the 222 only when the event is `Cancelled`.
+test prop_inv4_refund_only_when_cancelled(
+  (n, status) via fuzz.both(
+    fuzz.int_between(1, 100_000),
+    fuzz.one_of([types.OnSale, types.Cancelled, types.Distributing]),
+  ),
+) {
+  let tx = refund_tx(
+    [
+      escrow_utxo(event_policy, n, escrow_fixtures.price),
+      wallet_ticket_utxo(1, event_policy, n),
+    ],
+    EventDatum { ..cancelled_event(), status },
+  )
+  validate_escrow_spend(
+    EscrowDatum { ..refund_datum(), number: n },
+    Refund,
+    mock_ref(100 + n),
+    tx,
+  ) == ( status == types.Cancelled )
+}
+
+/// Invariant 4, `Release`: for random escrow amounts and a staff member at a
+/// random percentage, the §8 shares pass and one lovelace less to either
+/// party fails (when they are owed something).
+test prop_inv4_release_pays_the_shares(
+  (lovelaces, bp) via fuzz.both(
+    fuzz.list_between(fuzz.int_between(2_000_000, 1_000_000_000), 1, 4),
+    fuzz.int_between(0, 10_000),
+  ),
+) {
+  let inputs = list.indexed_map(
+    lovelaces,
+    fn(i, l) { escrow_utxo(event_policy, i + 1, l) },
+  )
+  let total = list.foldl(lovelaces, 0, fn(l, acc) { acc + l })
+  let staff = [
+    StaffMember { pkh: staff_a, payment: Percentage { bp }, active: True },
+  ]
+  let share = total * bp / 10_000
+  let release = fn(to_staff, to_organizer) {
+    validate_release(
+      escrow_script,
+      release_tx(
+        inputs,
+        distributing_event(staff),
+        [key_output(staff_a, to_staff), key_output(organizer, to_organizer)],
+      ),
+    )
+  }
+  and {
+    release(share, total - share),
+    share == 0 || !release(share - 1, total - share),
+    total - share == 0 || !release(share, total - share - 1),
   }
 }

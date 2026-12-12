@@ -67,7 +67,7 @@ describe("Carrot shared formulas (spec §8, L3.5)", () => {
         name: string;
         formula: string;
         value: Record<string, number>;
-        expected: number;
+        expected: number | [number, number] | [string, number][];
       }[];
     };
 
@@ -77,7 +77,16 @@ describe("Carrot shared formulas (spec §8, L3.5)", () => {
           feeFixed: BigInt(vec.value.fee_fixed!),
           feeBp: vec.value.fee_bp!,
         });
-        expect(got, vec.name).toBe(BigInt(vec.expected));
+        expect(got, vec.name).toBe(BigInt(vec.expected as number));
+      } else if (vec.formula === "resale_fees") {
+        const { organizerFee, platformFee } = resaleFees(
+          BigInt(vec.value.original_price!),
+          vec.value.resale_fee!,
+          vec.value.resale_fee_bp!,
+        );
+        expect([organizerFee, platformFee], vec.name).toEqual(
+          (vec.expected as [number, number]).map(BigInt),
+        );
       } else if (vec.formula === "ticket_vouchers") {
         // L2.12: [code, quantity] per type, in ascending order of the code bytes.
         const value = vec.value as unknown as {

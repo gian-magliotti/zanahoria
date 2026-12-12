@@ -1,5 +1,5 @@
 {
-  "description": "Shared formulas of spec/carrot.md \u00a78, identical on- and off-chain. Each vector is { name, formula, value, expected }: value holds the inputs (spec names, snake_case), expected the result; integers are JSON numbers and / is floor division. lot_ranges returns [first, last] per lot in output order. ticket_vouchers (L2.12) takes the codes as hex and returns [code, quantity] per voucher type, in ascending order of the code bytes (the ledger order of the voucher names). L1 asserts them next to each formula, in on-chain/lib/carrot/platform.ak, event_mint.ak and lot.ak (ticket_vouchers too).",
+  "description": "Shared formulas of spec/carrot.md \u00a78, identical on- and off-chain. Each vector is { name, formula, value, expected }: value holds the inputs (spec names, snake_case), expected the result; integers are JSON numbers and / is floor division. lot_ranges returns [first, last] per lot in output order. ticket_vouchers (L2.12) takes the codes as hex and returns [code, quantity] per voucher type, in ascending order of the code bytes (the ledger order of the voucher names). resale_fees (L2.5) takes the ticket's original_price and resale_fee and the platform's resale_fee_bp and returns [organizer, platform], both on the original price (D-4). L1 asserts them next to each formula, in on-chain/lib/carrot/platform.ak, event_mint.ak and lot.ak (ticket_vouchers too); resale_fees is asserted in on-chain/lib/carrot/tests/tickets.ak.",
   "vectors": [
     {
       "name": "platform_fee_fixed_plus_percentage",
@@ -441,6 +441,71 @@
           "4d45524348",
           3
         ]
+      ]
+    },
+    {
+      "name": "resale_fees_on_the_original_price",
+      "formula": "resale_fees",
+      "value": {
+        "original_price": 10000000,
+        "resale_fee": 500,
+        "resale_fee_bp": 100
+      },
+      "expected": [
+        500000,
+        100000
+      ]
+    },
+    {
+      "name": "resale_fees_round_down",
+      "formula": "resale_fees",
+      "value": {
+        "original_price": 2000001,
+        "resale_fee": 333,
+        "resale_fee_bp": 7
+      },
+      "expected": [
+        66600,
+        1400
+      ]
+    },
+    {
+      "name": "resale_fees_zero",
+      "formula": "resale_fees",
+      "value": {
+        "original_price": 10000000,
+        "resale_fee": 0,
+        "resale_fee_bp": 0
+      },
+      "expected": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "resale_fees_full_percentage",
+      "formula": "resale_fees",
+      "value": {
+        "original_price": 2000000,
+        "resale_fee": 10000,
+        "resale_fee_bp": 0
+      },
+      "expected": [
+        2000000,
+        0
+      ]
+    },
+    {
+      "name": "resale_fees_round_to_zero",
+      "formula": "resale_fees",
+      "value": {
+        "original_price": 9999,
+        "resale_fee": 1,
+        "resale_fee_bp": 1
+      },
+      "expected": [
+        0,
+        0
       ]
     }
   ]
