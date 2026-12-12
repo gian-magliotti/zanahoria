@@ -3,16 +3,19 @@ import { type OutputPart, pubKeyAddress, serializeAddressObj, type UTxO } from "
 import { describe, expect, it } from "vitest";
 import {
   ADA_CURRENCY,
+  EVENT_TOKEN_NAME,
+  type EventDatum,
   InvalidEventStateError,
   type PlatformConfig,
   PlatformPausedError,
   ResalePriceExceedsCapError,
   type TicketDatum,
   TicketNotListedError,
+  ValidationError,
 } from "zanahoria-shared/domain";
 
 import type { Blueprint } from "../blueprint.js";
-import { encodeTicketDatum } from "../codec.js";
+import { encodeEventDatum, encodeTicketDatum } from "../codec.js";
 import { userTokenName } from "../formulas.js";
 import { BLUEPRINT_CONTRACT, resolveScripts } from "../scripts.js";
 import {
@@ -92,6 +95,38 @@ function makeTicketUtxo(t: TicketDatum): UTxO {
     },
   };
 }
+
+const ON_SALE_EVENT: EventDatum = {
+  organizer: PKH_ORG,
+  eventPolicy: POLICY_E,
+  currency: ADA_CURRENCY,
+  ticketPrice: 10_000_000n,
+  maxResaleSurcharge: 2_000,
+  resaleFee: 500,
+  maxTickets: 100,
+  lotCount: 10,
+  vouchersPerTicket: 1,
+  staff: [],
+  eventDate: RESALE_CLOSE,
+  distributionDate: RESALE_CLOSE + 86_400_000,
+  status: "OnSale",
+};
+
+function makeEventUtxo(e: EventDatum): UTxO {
+  return {
+    input: { txHash: "ee".repeat(32), outputIndex: 0 },
+    output: {
+      address: SCRIPTS.event.address,
+      amount: [
+        { unit: "lovelace", quantity: "2000000" },
+        { unit: e.eventPolicy + EVENT_TOKEN_NAME, quantity: "1" },
+      ],
+      plutusData: encodeEventDatum(e).cbor,
+    },
+  };
+}
+
+const EVENT_UTXO = makeEventUtxo(ON_SALE_EVENT);
 
 const SETTINGS_UTXO: UTxO = {
   input: { txHash: "ff".repeat(32), outputIndex: 0 },
@@ -183,6 +218,8 @@ describe("resale tx builders (L3.10)", () => {
       ticketUtxo: makeTicketUtxo(listed),
       settingsUtxo: SETTINGS_UTXO,
       config: BASE_CONFIG,
+      event: ON_SALE_EVENT,
+      eventUtxo: EVENT_UTXO,
       buyer: { pkh: PKH_BUYER },
       sellerAddress: KEY_ADDR_1,
       organizerAddress: KEY_ADDR_2,
@@ -199,6 +236,11 @@ describe("resale tx builders (L3.10)", () => {
     // ticket continuation + seller + organizer + platform = 4 outputs
     expect(outputs).toHaveLength(4);
 
+    // Settings and the event UTxO are reference inputs (L2.10: on-chain
+    // BuyResale requires the event OnSale).
+    const refs = res.parts.filter((p) => p.kind === "referenceInput");
+    expect(refs.map((p) => p.label)).toEqual(["settings", "event"]);
+
     // Price = 0 transfer omits seller payout output (X-6)
     const freeTransfer: TicketDatum = { ...BASE_TICKET, listed: 0n };
     const freeRes = buildBuyResaleParts({
@@ -206,6 +248,8 @@ describe("resale tx builders (L3.10)", () => {
       ticketUtxo: makeTicketUtxo(freeTransfer),
       settingsUtxo: SETTINGS_UTXO,
       config: BASE_CONFIG,
+      event: ON_SALE_EVENT,
+      eventUtxo: EVENT_UTXO,
       buyer: { pkh: PKH_BUYER },
       sellerAddress: KEY_ADDR_1,
       organizerAddress: KEY_ADDR_2,
@@ -223,6 +267,8 @@ describe("resale tx builders (L3.10)", () => {
         ticketUtxo: makeTicketUtxo(listed),
         settingsUtxo: SETTINGS_UTXO,
         config: { ...BASE_CONFIG, paused: true },
+        event: ON_SALE_EVENT,
+        eventUtxo: EVENT_UTXO,
         buyer: { pkh: PKH_BUYER },
         sellerAddress: KEY_ADDR_1,
         organizerAddress: KEY_ADDR_2,
@@ -231,5 +277,36 @@ describe("resale tx builders (L3.10)", () => {
         now: RESALE_CLOSE - 60_000,
       }),
     ).toThrow(PlatformPausedError);
+  });
+  it("buyResale is rejected unless the event is OnSale (L2.10)", () => {
+    const listed: TicketDatum = { ...BASE_TICKET, listed: 5_000_000n };
+    const build = (event: EventDatum) =>
+      buildBuyResaleParts({
+        ticket: listed,
+        ticketUtxo: makeTicketUtxo(listed),
+        settingsUtxo: SETTINGS_UTXO,
+        config: BASE_CONFIG,
+        event,
+        eventUtxo: makeEventUtxo(event),
+        buyer: { pkh: PKH_BUYER },
+        sellerAddress: KEY_ADDR_1,
+        organizerAddress: KEY_ADDR_2,
+        platformAddress: KEY_ADDR_3,
+        scripts: SCRIPTS,
+        now: RESALE_CLOSE - 60_000,
+      });
+    expect(() => build({ ...ON_SALE_EVENT, status: "Cancelled" })).toThrow(
+      InvalidEventStateError,
+    );
+    expect(() => build({ ...ON_SALE_EVENT, status: "Distributing" })).toThrow(
+      InvalidEventStateError,
+    );
+    expect(() => build({ ...ON_SALE_EVENT, eventPolicy: "bb".repeat(28) })).toThrow(
+      ValidationError,
+    );
+    // The event's own date bounds the resale (re-deposited datums, EC-L2-14).
+    expect(() => build({ ...ON_SALE_EVENT, eventDate: RESALE_CLOSE - 60_000 })).toThrow(
+      InvalidEventStateError,
+    );
   });
 });

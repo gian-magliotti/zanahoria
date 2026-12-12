@@ -329,3 +329,83 @@ después del rebase sobre L2.9 (#30), con el mismo resultado.
   igual a `total × bp / BP`. `prop_release_exact_payouts`: 1 a 4 inputs de
   lovelace aleatorio; los pagos exactos pasan y 1 lovelace menos al
   organizador falla (si le toca algo).
+
+## L2.10 (#31) · Endurecimiento
+
+Cobertura reducida (ver #25): sin property tests ni mutation testing. Los
+tests nuevos se confirmaron en rojo comentando la condición que cubren.
+
+### `BuyResale` exige el evento `OnSale` (corregido, opción (a) de L2.9)
+
+- **Fix.** `validate_buy_resale` lee `utils.event_ref(tx, E)` y exige
+  `status == OnSale`. Ya no se puede comprar una entrada publicada de un
+  evento cancelado por menos del reembolso y cobrarlo en la misma tx. Spec
+  §7.4 (fila `BuyResale`), §9 (la tx de reventa referencia el evento) y el
+  invariante 7 actualizados.
+- **Además, `before(ev.event_date)` (EC-L2-14, corregido).** Al revisar los
+  datums re-depositados apareció un hueco: después de `Withdraw` (pasado
+  `withdraw_from`) el evento puede seguir `OnSale` si nadie corrió
+  `Distribute`. El dueño podía re-depositar el 222 en `tickets` con un datum
+  falso (`resale_close` lejano, `original_price` y `resale_fee` en 0) y
+  venderlo sin regalía ni fee de plataforma. Con el plazo leído del evento
+  (autenticado), no del datum, un 222 re-depositado nunca se puede revender:
+  o pasó `event_date ≤ distribution_date`, o el evento está cancelado. Es
+  local (sin cambio de parámetros ni de blueprint) y para una entrada
+  legítima no cambia nada (`resale_close = event_date`). Se mantiene también
+  el chequeo contra `d.resale_close`.
+- **Efecto lateral cerrado.** Antes, el dueño podía cobrar el `Refund`
+  dejando la entrada en `tickets` (el input del ticket con `List`/`Unlist`
+  cuenta como "otro input con el 222") y después vender esa entrada ya
+  reembolsada. Ahora `BuyResale` con el evento cancelado falla.
+- **Tests.** En `carrot/tickets`: `buy_resale_event_on_sale`,
+  `buy_resale_event_cancelled`, `buy_resale_event_distributing`,
+  `buy_resale_without_event_ref` (fail), `buy_resale_event_ref_without_the_nft`
+  (fail), `buy_resale_fake_event_next_to_the_cancelled_one`,
+  `buy_resale_redeposited_datum_after_the_event` y
+  `buy_resale_upper_bound_at_the_event_date`. Regresión en composición:
+  `buy_resale_and_refund_with_the_event_cancelled_is_rejected` (el `Refund`
+  pasa solo; `BuyResale` lo frena). Los fixtures de reventa
+  (`resale_tx_paying`, `resale_tx` de composición y `spend_buy_resale` del
+  wrapper) agregan el evento `OnSale`; `without_settings`/`paused_settings`
+  ahora solo sacan el UTxO de Settings.
+- **Off-chain.** `buildBuyResaleParts` recibe `event` y `eventUtxo`, agrega
+  el evento como reference input, rechaza un evento que no esté `OnSale`, de
+  otra policy o con `eventDate` vencido, y acota la validez a
+  `eventDate - 1 s`. `buildBuyResaleTx` busca el UTxO del evento. Tests en
+  `resale.test.ts`. **Pendiente para L3:** el cliente mock (`mock.ts`,
+  `buyResale`) no chequea el estado del evento.
+- **Costo.** `tickets` pasa de 5 305 a 5 369 bytes (+64). `buy_resale_happy`
+  1 052 309 mem / 347 729 002 cpu.
+
+### Invariantes (`on-chain/lib/carrot/tests/invariants.ak`, 33 tests)
+
+| Inv. | Tests |
+|---|---|
+| 3 · toda entrada está pagada | `lot.Buy` + `MintTicket` pasan; escrow 1 lovelace corto, escrow de otro número, fee de plataforma 1 lovelace corta y `MintTicket` sin lot fallan |
+| 4 · salidas del escrow | `Release` solo con `Distributing` (con `OnSale`/`Cancelled` aborta; una parte corta falla); `Refund` solo con `Cancelled` y con el 222 de ese número |
+| 6 · pausa/cierre | `Unlist`, `Withdraw`, `Redeem`, `Release`, `Refund`, `BurnTicket` y `BurnReference` pasan en txs sin el ref de Settings (y el test lo afirma) |
+| 7 · custodia | `Withdraw` temprano o firmado por otro falla; `Unlist` no saca el 222; `List` no cambia el dueño; `BuyResale` pagado pasa, corto o después de `resale_close` falla |
+| 8 · metadata inmutable | El 100 no se mueve sin quemar, no se quema sin el 222 (ni por `ticket_reference` ni por `E`), ni con el par de otro número; con el 222 pasa |
+| 10 · sin valor varado | `Withdraw` + `BurnTicket` + `BurnReference` en una tx (después de `withdraw_from` y con el evento cancelado); `CloseLot` de dos lots |
+
+### Revisión de seguridad (checklist)
+
+| Punto | Resultado |
+|---|---|
+| Doble satisfacción dentro del script | `tickets`: X-9 (un input en tickets) en `BuyResale` y `Redeem`. `escrow`: cada `Refund` busca el 222 de su propio número; `Release` corre una vez (withdraw-zero). `ticket_reference`: cada spend exige la quema de su propio par. Sin hallazgos. |
+| Doble satisfacción entre validadores | `BuyResale` + `lot.Buy` (issue #1) y `Release` + cualquier script (L2.8) ya bloqueados. `BuyResale` + `Refund`: era el hallazgo de L2.9, corregido. `Refund`, `CloseLot`, `event.*` y Settings no exigen pagos, así que no hay salida que contar dos veces. Sin hallazgos nuevos. |
+| Valores sin acotar | Continuaciones de `tickets` con el valor no-ADA exacto y el mismo `reference_script`; el lovelace puede subir (es del dueño y vuelve con `Withdraw`). Salidas de `lot.Buy` con valor no-ADA exacto y sin script de referencia. **Excepción conocida (D-9):** el datum del 100 solo se valida como `Cip68Datum`, sin tope de tamaño; ver "decisiones sin resolver". |
+| `expect` sobre datos del atacante (DoS a terceros) | Todos los `expect` miran inputs, referencias o salidas que elige quien arma la tx. Basura en la dirección del escrow (con tokens o sin datum) solo hace fallar el `Release` que la incluya; L3 la descarta (EC-L2-17) y queda varada a costa de quien la mandó. Sin hallazgos. |
+| Datums re-depositados (EC-L2-14) | `Redeem` ya usaba el evento. `BuyResale` ahora usa `ev.status` y `ev.event_date`: un 222 re-depositado no se puede revender (corregido arriba). `List`/`Unlist`/`Withdraw` sobre un datum falso solo afectan al propio dueño. |
+
+### Decisiones de diseño sin resolver
+
+- **Tamaño del datum del 100 (D-9).** Quien compra arma el `Cip68Datum` del
+  100; el validador no acota su tamaño. Un comprador puede inflarlo (paga él
+  el min-ADA), y quien queme la entrada más tarde (por ejemplo, después de
+  una reventa) paga la fee de ese input grande. Opciones: (a) aceptarlo
+  (D-9: la autenticidad no sale de la metadata); (b) acotar el tamaño
+  serializado en `lot.Buy` (cambia `lot`, fuera de este paso); (c) fijar el
+  datum on-chain a partir del evento.
+- **`List` con el evento cancelado.** Sigue permitido (no lee el evento).
+  Ya no tiene efecto, porque `BuyResale` falla; L3/L4 deberían ocultarlo.
