@@ -109,6 +109,11 @@ pub fn with_signer(tx: Transaction, pkh: VerificationKeyHash) -> Transaction {
   Transaction { ..tx, extra_signatories: [pkh, ..tx.extra_signatories] }
 }
 
+/// Replaces every signature of `tx` with `pkh`'s.
+pub fn signed_only_by(tx: Transaction, pkh: VerificationKeyHash) -> Transaction {
+  Transaction { ..tx, extra_signatories: [pkh] }
+}
+
 /// Validity range `[lower, upper)`, the shape the ledger gives Plutus scripts;
 /// `None` leaves that side infinite.
 pub fn with_validity(

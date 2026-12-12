@@ -13,8 +13,8 @@ use cardano/transaction.{
 }
 use carrot/cip68.{event_token_name, lot_token_name}
 use carrot/fixtures/base.{
-  event_date, event_policy, event_script, long_pkh, lot_script, other_policy,
-  short_pkh, stranger, with_validity,
+  event_date, event_policy, event_script, long_pkh, lot_script, mock_tx,
+  other_policy, platform_pkh, short_pkh, signed_only_by, stranger, with_validity,
 }
 use carrot/fixtures/event.{
   create_event_tx, event_output, lot_output, new_event, one_hour, seed,
@@ -797,4 +797,28 @@ test vector_lot_ranges_20_lots() {
 
 test vector_lot_ranges_one_ticket() {
   lot_ranges(1, 1) == [(1, 1)]
+}
+
+// ------------------------------------------------------------ invariants
+// spec/carrot.md §10. 1: one EVENT per policy; 5: the platform cannot act
+// for the organizer.
+
+fn burn_lot_with_event(event_quantity: Int) -> Transaction {
+  Transaction {
+    ..mock_tx(),
+    mint: assets.from_asset(event_policy, lot_token_name, -1)
+      |> assets.add(event_policy, event_token_name, event_quantity),
+  }
+}
+
+test invariant_1_burn_lot_cannot_mint_an_event_token() fail {
+  validate_burn_lot(event_policy, burn_lot_with_event(1))
+}
+
+test invariant_1_burn_lot_cannot_burn_the_event_token() fail {
+  validate_burn_lot(event_policy, burn_lot_with_event(-1))
+}
+
+test invariant_5_platform_cannot_create_an_event_for_the_organizer() fail {
+  run(default_tx() |> signed_only_by(platform_pkh))
 }
