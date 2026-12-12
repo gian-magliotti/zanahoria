@@ -7,7 +7,8 @@ use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use carrot/fixtures/base
 use carrot/fixtures/event as fixtures
-use carrot/lot as rules
+use carrot/fixtures/lot as sale
+use carrot/lot.{LotParams} as rules
 use carrot/types.{Buy, CloseLot, LotAction, LotDatum}
 
 validator lot(
@@ -25,7 +26,20 @@ validator lot(
   ) {
     expect Some(lot_datum) = datum
     when redeemer is {
-      Buy { .. } -> fail @"not implemented"
+      Buy { buyer } ->
+        rules.validate_buy(
+          LotParams {
+            settings_policy,
+            settings_name,
+            tickets_script,
+            reference_script,
+            escrow_script,
+          },
+          lot_datum,
+          buyer,
+          own_ref,
+          tx,
+        )
       CloseLot -> rules.validate_close_lot(lot_datum, own_ref, tx)
     }
   }
@@ -74,5 +88,21 @@ test spend_lot_without_datum_fails() fail {
     CloseLot,
     base.mock_ref(20),
     fixtures.close_lots_tx([fixtures.lot_input(0, 1, 3, 1)], event),
+  )
+}
+
+test buy_through_the_validator() {
+  lot.spend(
+    base.settings_policy,
+    base.settings_name,
+    base.tickets_script,
+    base.reference_script,
+    base.escrow_script,
+    Some(
+      LotDatum { event_policy: base.event_policy, first: 1, last: 3, sold: 1 },
+    ),
+    Buy { buyer: base.buyer },
+    base.mock_ref(20),
+    sale.buy_tx(fixtures.new_event(25, 10, []), 1, 3, 1),
   )
 }
