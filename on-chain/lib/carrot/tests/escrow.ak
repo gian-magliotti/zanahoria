@@ -864,6 +864,17 @@ test refund_cancelled_event_of_another_policy_and_own_on_sale() {
   !refund_of(tx, escrow_of(7))
 }
 
+/// The escrow of another event Q, Q cancelled and its 222: the policy comes
+/// from the escrow's datum, both for the event and for the 222.
+test refund_of_another_event() {
+  let escrow = escrow_utxo(other_policy, 7, price)
+  let tx = refund_tx(
+    [escrow, wallet_ticket_utxo(500, other_policy, 7)],
+    EventDatum { ..cancelled_event(), event_policy: other_policy },
+  )
+  refund_of(tx, escrow)
+}
+
 /// ...and with that other event as the only reference input there is no event
 /// of `datum.event_policy` at all.
 test refund_only_a_cancelled_event_of_another_policy() fail {
