@@ -53,8 +53,8 @@ de spec) y qué test lo cubre.
 - **Consecuencia de X-9.** `BuyResale` no puede combinarse con ningún otro
   input de tickets en la misma tx (por ejemplo, el `Unlist` de otra entrada).
   Lo documenta `buy_resale_with_unlist_of_another_ticket_is_rejected`.
-- **Pendiente:** no hay vectores de `resale_fees` en
-  `spec/vectors/formulas.json`.
+- **Vectores de `resale_fees`** en `spec/vectors/formulas.json`, verificados
+  en Aiken y TypeScript en el trabajo diferido de #25.
 
 ## L2.6 · tickets `Redeem` (canje de vouchers)
 
@@ -494,3 +494,35 @@ El peor caso usa alrededor del 9 % de la memoria máxima de una tx (14 M).
   y, si falta con `vouchersPerTicket > 0`, el off-chain usa `["GENERAL"]`
   (`DEFAULT_VOUCHER_CODE`). Queda hasta que L3/L4 permitan elegir los
   códigos.
+
+
+## #25 · Cobertura diferida de L2.9, L2.10 y L2.12
+
+Se aplicó un mutante por vez en copias descartables de `on-chain/`. Se
+ejecutaron las suites filtradas con `aiken check -m carrot/<módulo> -m
+carrot/tests/<módulo>` y se restauró el archivo original entre ejecuciones.
+Para los invariantes se usó el filtro `carrot/tests/invariants`.
+
+| Alcance | Mutantes | Detectados | Equivalentes |
+|---|---:|---:|---:|
+| L2.9 · Refund y su wrapper | 18 | 18 | 0 |
+| L2.10 · BuyResale | 14 | 14 | 0 |
+| L2.10 · Invariantes | 30 | 30 | 0 |
+| L2.12 · vouchers, Buy, mint, Redeem y UpdateVouchers | 67 | 63 | 4 |
+| **Total** | **129** | **125** | **4** |
+
+- **Fechas de reventa independientes.** Las pruebas que usaban la misma fecha
+  en el evento y en el datum no distinguían la ausencia de una de las dos
+  cotas. `inv7_resale_bounded_by_the_datum_resale_close` y
+  `inv7_resale_bounded_by_the_event_date` hicieron fallar ambos mutantes.
+- **Quema del par CIP-68.** `inv8_burn_222_only_and_move_the_100_is_rejected`
+  distingue la ausencia del chequeo de quema del 100. El mutante sobrevivió
+  a la primera pasada sobre la suite de invariantes.
+- **Refund del escrow del mismo número.** Se documenta con
+  `refund_forged_escrow_of_the_same_number_is_a_donation` que el tenedor del
+  222 puede cobrar un escrow adicional financiado para esa entrada.
+- **L2.12.** Cuatro mutantes equivalentes dejan pasar el cero en un chequeo
+  aislado. `MintTicket` con `q >= 0`, `RedeemVoucher` y `BurnTicket` con
+  `q <= 0` conservan el comportamiento porque el ledger omite entradas de
+  mint con cantidad cero. `Redeem` con `amount >= 0` sigue exigiendo un
+  mint exacto con una entrada de cantidad cero, que no existe en el ledger.
