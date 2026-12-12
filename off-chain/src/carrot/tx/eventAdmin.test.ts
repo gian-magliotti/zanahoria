@@ -1,5 +1,12 @@
 import { SETTINGS_TOKEN_NAME, settingsTypedScript } from "@contracts-library/meshjs";
-import type { GuardPart, MintPart, OutputPart, UTxO, ValidityPart } from "@meshsdk/core";
+import {
+  type GuardPart,
+  type MintPart,
+  type OutputPart,
+  toMeshUtxo,
+  type UTxO,
+  type ValidityPart,
+} from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 import {
   ADA_CURRENCY,
@@ -20,6 +27,7 @@ import {
   buildDistributeParts,
   buildMarkAbsentParts,
   buildUpdateVouchersParts,
+  MAX_CLOSE_LOTS_PER_TX,
 } from "./eventAdmin.js";
 
 const SAMPLE_V3_CODE = settingsTypedScript({
@@ -199,6 +207,39 @@ describe("eventAdmin tx builders (L3.9)", () => {
     expect(res.parts.some((p): p is ValidityPart => p.kind === "validity")).toBe(true);
   });
 
+  it("keeps the event UTxO's reference script on the continuation without preserveScriptRefCode (L2.11 preprod)", () => {
+    // The event UTxO as CreateEvent leaves it: the event policy as reference script.
+    const withRef = toMeshUtxo({
+      txHash: "ee".repeat(32),
+      outputIndex: 0,
+      address: SCRIPTS.event.address,
+      value: { lovelace: 30_000_000n, [POLICY_E + EVENT_TOKEN_NAME]: 1n },
+      datum: { type: "inline", data: { type: "CBOR", content: encodeEventDatum(BASE_EVENT).cbor } },
+      script: { type: "plutus", version: "V3", code: POLICY.code, hash: POLICY_E },
+    } as Parameters<typeof toMeshUtxo>[0]);
+    const continuation = (preserveScriptRefCode?: string) =>
+      buildMarkAbsentParts({
+        event: BASE_EVENT,
+        eventUtxo: withRef,
+        staffPkh: PKH_STAFF_2,
+        scripts: SCRIPTS,
+        now: EVENT_DATE - 60_000,
+        preserveScriptRefCode,
+      }).parts.find((p): p is OutputPart => p.kind === "output")!.output;
+
+    expect(continuation().script_ref).toBeDefined();
+    expect(continuation().script_ref).toEqual(continuation(POLICY.code).script_ref);
+    // Without a reference script there is none to keep.
+    const plain = buildMarkAbsentParts({
+      event: BASE_EVENT,
+      eventUtxo: makeEventUtxo(BASE_EVENT),
+      staffPkh: PKH_STAFF_2,
+      scripts: SCRIPTS,
+      now: EVENT_DATE - 60_000,
+    }).parts.find((p): p is OutputPart => p.kind === "output")!.output;
+    expect(plain.script_ref).toBeUndefined();
+  });
+
   it("closeLots burns multiple LOT tokens in one tx (D-11) and rejects when no lot is closable", () => {
     const openLot1 = makeLot({ eventPolicy: POLICY_E, first: 1, last: 5, sold: 2 }, 0);
     const openLot2 = makeLot({ eventPolicy: POLICY_E, first: 6, last: 10, sold: 1 }, 1);
@@ -252,5 +293,36 @@ describe("eventAdmin tx builders (L3.9)", () => {
     });
     const out = res.parts.find((p): p is OutputPart => p.kind === "output");
     expect(out?.output.script_ref).toBe(`8203${POLICY.code}`);
+  });
+
+  it("closes up to the batch limit and reports the remaining eligible lots", () => {
+    const lots = Array.from({ length: 20 }, (_, i) =>
+      makeLot({ eventPolicy: POLICY_E, first: i * 2 + 1, last: i * 2 + 2, sold: 2 }, i),
+    );
+    const base = {
+      event: BASE_EVENT,
+      eventUtxo: makeEventUtxo(BASE_EVENT),
+      scripts: SCRIPTS,
+      eventPolicyCode: POLICY.code,
+      now: EVENT_DATE + 1_000,
+    };
+
+    const first = buildCloseLotsParts({ ...base, lots });
+    expect(MAX_CLOSE_LOTS_PER_TX).toBe(16);
+    expect(first.closedCount).toBe(MAX_CLOSE_LOTS_PER_TX);
+    expect(first.remainingCount).toBe(20 - MAX_CLOSE_LOTS_PER_TX);
+    expect(first.parts.filter((p) => p.kind === "spend")).toHaveLength(MAX_CLOSE_LOTS_PER_TX);
+    const mint = first.parts.find((p): p is MintPart => p.kind === "mint");
+    expect(mint?.assets[LOT_TOKEN_NAME]).toBe(String(-MAX_CLOSE_LOTS_PER_TX));
+
+    // The next call (the closed lots are gone from the chain) closes the rest.
+    const second = buildCloseLotsParts({ ...base, lots: lots.slice(MAX_CLOSE_LOTS_PER_TX) });
+    expect(second.closedCount).toBe(20 - MAX_CLOSE_LOTS_PER_TX);
+    expect(second.remainingCount).toBe(0);
+
+    const custom = buildCloseLotsParts({ ...base, lots, maxLots: 5 });
+    expect(custom.closedCount).toBe(5);
+    expect(custom.remainingCount).toBe(15);
+    expect(() => buildCloseLotsParts({ ...base, lots, maxLots: 0 })).toThrow(ValidationError);
   });
 });

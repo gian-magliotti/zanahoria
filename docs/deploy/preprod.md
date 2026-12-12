@@ -51,5 +51,27 @@ Explorador: `https://preprod.cardanoscan.io/transaction/<tx>`.
 
 ## Riesgos para quien use esta wallet
 
-- **Los reference scripts están en una dirección de wallet que se puede gastar.** Si esta wallet paga otras txs (por ejemplo, en las pruebas M2 y M3), la coin selection puede gastarlos y borrarlos. Hay dos opciones: excluirlos de la coin selection o moverlos a una dirección que nunca se pueda gastar (always-fail). El UTxO del `lot` descartado (`273c9d42…#1`, ≈23,4 tADA) sí se puede gastar para recuperar el tADA.
+- **Los reference scripts están en una dirección de wallet que se puede gastar.** El SDK los excluye de la selección de fondos y de collateral desde #36, y publica futuros reference scripts en una dirección always-fail. El deploy histórico sigue en la wallet. La recuperación de ≈23,4 tADA del `lot` descartado (`273c9d42…#1`) queda para #25.
 - **Cada cambio en un validador cambia su hash** y obliga a redeployar (ver #25).
+
+## L2.11 · Runner de M2 y M3
+
+Desde la raíz, con el mnemonic de prueba en el `.env` ignorado de
+`off-chain/` y el deploy registrado en `carrot.deployment.json`:
+
+```bash
+CARDANO_NETWORK=preprod CARROT_PREPROD_E2E=1 just -f off-chain/Justfile e2e-preprod
+```
+
+El runner financia cuentas separadas para organizador, compradores, staff y
+ejecutor. Usa la wallet de deploy solo para el fondeo, con selección explícita
+de entradas sin scripts. Guarda los hashes y las mediciones de Koios en
+`off-chain/e2e-preprod.state.json`. Para empezar desde cero, archivá ese
+archivo o indicá otro con `CARROT_E2E_STATE`. Una corrida abre eventos nuevos
+y consume tADA de preprod.
+
+El cierre de lotes usa hasta 16 entradas por transacción. El organizador
+confirma cada tanda antes de construir la próxima desde los lotes restantes.
+En el ensayo anterior, el cierre único de 20 lotes consumió 14 791 862
+unidades de memoria y 4 641 247 853 pasos. En la época 331 de preprod, los
+límites son 17 500 000 de memoria, 10 000 000 000 pasos y 16 384 bytes.
