@@ -9,7 +9,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Conventions
 
-- One document per protocol or feature (e.g. `giftcard.md`). Add new ones next
+- One document per protocol or feature (e.g. `carrot.md`). Add new ones next
   to it and list them below.
 - Each document describes **actors**, **assets**, **validators** (parameters,
   datum, redeemer, and the rules they enforce), **transactions** (inputs,
@@ -42,5 +42,3 @@ against: if the code and the spec disagree, one of them is wrong.
   integers are JSON numbers. A formula vector is
   `{ "name", "formula", "value", "expected" }`: `value` holds the inputs with
   the spec names and `expected` the result (`/` is floor division).
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. It is removed together with the gift-card code in Phase 0.

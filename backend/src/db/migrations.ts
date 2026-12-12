@@ -139,4 +139,19 @@ CREATE INDEX staff_invites_creator_idx ON staff_invites (created_by_pkh);
 DROP TABLE IF EXISTS staff_invites;
 `,
   },
+  {
+    // Event photos live in Postgres: Render's free disk is wiped on restart.
+    id: "0004_event_images",
+    up: `
+CREATE TABLE event_images (
+  event_policy text PRIMARY KEY REFERENCES events (event_policy) ON DELETE CASCADE,
+  content_type text NOT NULL,
+  data text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+    down: `
+DROP TABLE IF EXISTS event_images;
+`,
+  },
 ];

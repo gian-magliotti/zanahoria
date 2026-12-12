@@ -10,6 +10,7 @@ import { ApiError, http } from "@/lib/api";
 import { ada, date, errorText, pct } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { clearQueue, isOffline, pushQueue, type QueuedScan, readQueue } from "@/lib/offline-queue";
+import { CHAIN_MODE } from "@/lib/config";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
@@ -39,6 +40,7 @@ function StaffApp() {
   const [manual, setManual] = useState("");
   const [queue, setQueue] = useState<QueuedScan[]>([]);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"door" | "bar" | null>(null);
   const sync = useAction();
 
   useEffect(() => setQueue(readQueue(policy)), [policy]);
@@ -77,32 +79,37 @@ function StaffApp() {
   if (!me.data) return <Notice kind="error">{me.error ?? "You are not staff of this event."}</Notice>;
   const s = me.data;
 
+  const tab = mode ?? (/bar|voucher/i.test(s.role ?? "") ? "bar" : "door");
+
   return (
-    <div className="stack" style={{ gap: 24 }}>
+    <div className="stack" style={{ gap: 20 }}>
       <div>
         <StatusBadge status={s.status} /> {!s.active && <span className="badge bad">You are marked absent</span>}
         <h1 style={{ margin: "8px 0 0" }}>{ev.data?.name ?? "Event"}</h1>
-        <p className="muted">
+        <p className="muted" style={{ margin: "4px 0 0" }}>
           {s.displayName ?? "Staff"} · {s.role ?? "staff"} · {date(s.eventDate)}
         </p>
       </div>
-      <div className="stats">
-        <Stat label="Your share" value={pct(s.bp)} />
-        <Stat label="You'd get now" value={ada(s.expectedShare)} />
-        <Stat label="Sold" value={`${s.soldCount}/${s.maxTickets}`} />
-        <Stat label="Paid from" value={date(s.distributionDate).split(",")[0]} />
+
+      <div className="tabs" role="tablist" aria-label="Scanner">
+        <button role="tab" aria-selected={tab === "door"} className={`tab ${tab === "door" ? "on" : ""}`} onClick={() => setMode("door")}>
+          Entry · tickets
+        </button>
+        <button role="tab" aria-selected={tab === "bar"} className={`tab ${tab === "bar" ? "on" : ""}`} onClick={() => setMode("bar")}>
+          Vouchers
+        </button>
       </div>
 
-      <div className="split">
-        <section className="card stack">
+      {tab === "door" ? (
+        <section className="card stack scanner-card">
           <div className="row">
             <FlowIcon kind="validator" />
             <TitleWithInfo
               as="h2"
-              title="Door"
+              title="Entry"
               items={[
                 { term: "Scan", text: "Point the camera at the guest's entry QR. Green means let them in; the same ticket is refused if it comes back, at any door." },
-                { term: "Manual code", text: "If the camera can't read it, paste the code shown under the guest's QR." },
+                
                 { term: "No internet", text: "Scans are kept on this phone and sent when the connection comes back." },
               ]}
             />
@@ -118,13 +125,17 @@ function StaffApp() {
                 </div>
               )}
               <Scanner id="door-scanner" onScan={(t) => void scan(t)} paused={busy} />
-              <label>
-                Manual code
-                <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Paste the code under the QR" />
-              </label>
-              <button className="btn mustard" disabled={!manual || busy} onClick={() => void scan(manual)}>
-                Check in
-              </button>
+              {CHAIN_MODE === "mock" && (
+                <details className="manual-entry">
+                  <summary>Testing without a camera?</summary>
+                  <div className="stack" style={{ marginTop: 10 }}>
+                    <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Paste the code under the QR" aria-label="Ticket code" />
+                    <button className="btn small" disabled={!manual || busy} onClick={() => void scan(manual)}>
+                      Check in
+                    </button>
+                  </div>
+                </details>
+              )}
               {queue.length > 0 && (
                 <Notice kind="warn">
                   {queue.length} scan(s) waiting to sync.{" "}
@@ -139,12 +150,13 @@ function StaffApp() {
           )}
         </section>
 
-        <section className="card stack">
+      ) : (
+        <section className="card stack scanner-card">
           <div className="row">
             <FlowIcon kind="split" />
             <TitleWithInfo
               as="h2"
-              title="Bar"
+              title="Vouchers"
               items={[
                 { term: "Scan", text: "Scan the voucher QR on the guest's phone (or paste its code). The guest approves on their phone." },
                 { term: "Confirm", text: "When the request shows as approved, confirm it: the voucher is used up and you can serve them." },
@@ -153,7 +165,17 @@ function StaffApp() {
           </div>
           {s.active ? <Redemptions policy={policy} onSubmit={wallet.submit} /> : <Notice kind="warn">Absent staff cannot confirm vouchers.</Notice>}
         </section>
-      </div>
+      )}
+
+      <details className="card">
+        <summary style={{ cursor: "pointer", fontWeight: 800, textTransform: "uppercase" }}>Your pay and sales</summary>
+        <div className="stats" style={{ marginTop: 14 }}>
+          <Stat label="Your share" value={pct(s.bp)} />
+          <Stat label="You'd get now" value={ada(s.expectedShare)} />
+          <Stat label="Sold" value={`${s.soldCount}/${s.maxTickets}`} />
+          <Stat label="Paid from" value={date(s.distributionDate).split(",")[0]} />
+        </div>
+      </details>
     </div>
   );
 }
@@ -167,7 +189,7 @@ const REDEEM_ERRORS: Record<string, string> = {
 
 /**
  * Bar: scan the guest's voucher code → the guest approves on their phone →
- * this app co-signs and submits on its own (the scan was the bartender's OK).
+ * this app co-signs and submits on its own (the scan was the staff's OK).
  */
 function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: string, o?: { partial?: boolean }) => Promise<string> }) {
   const list = useLoad(() => http.pendingRedemptions(policy), [policy], { pollMs: 2_000 });
@@ -224,13 +246,17 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
         </div>
       )}
       <Scanner id="bar-scanner" onScan={(t) => void scan(t)} paused={busy} />
-      <label>
-        Manual code
-        <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Paste the guest's voucher code" />
-      </label>
-      <button className="btn mustard" disabled={!manual || busy} onClick={() => void scan(manual)}>
-        Redeem
-      </button>
+      {CHAIN_MODE === "mock" && (
+        <details className="manual-entry">
+          <summary>Testing without a camera?</summary>
+          <div className="stack" style={{ marginTop: 10 }}>
+            <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Paste the guest's voucher code" aria-label="Voucher code" />
+            <button className="btn small" disabled={!manual || busy} onClick={() => void scan(manual)}>
+              Redeem
+            </button>
+          </div>
+        </details>
+      )}
       <Notice kind="error">{act.error}</Notice>
       {rows.length > 0 && (
         <div className="stack">

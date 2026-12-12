@@ -10,14 +10,15 @@ use cardano/transaction.{
 use carrot/cip68.{event_token_name, lot_token_name}
 use carrot/fixtures/base.{
   distribution_date, event_date, event_policy, event_script, lot_script,
-  mock_ref, other_policy, stranger, with_validity,
+  mock_ref, other_policy, platform_pkh, sample_config, signed_only_by, stranger,
+  with_settings, with_validity,
 }
 use carrot/fixtures/event.{
   event_input, event_output, event_spend_tx, new_event, one_hour, staff_list,
 } as fixtures
 use carrot/types.{
   Cancel, Cancelled, Distribute, Distributing, EventAction, EventDatum,
-  MarkAbsent, OnSale, Percentage, StaffMember, UpdateVouchers,
+  MarkAbsent, OnSale, Percentage, PlatformConfig, StaffMember, UpdateVouchers,
 }
 use carrot/utils
 
@@ -580,4 +581,46 @@ test continuity_spending_a_lot_token_utxo_fails() fail {
     },
   }
   run(on_sale(), Cancel, Transaction { ..cancel_tx(), inputs: [lot_like] })
+}
+
+// ------------------------------------------------------------ invariants
+// spec/carrot.md §10. 5: the platform cannot act for the organizer; 6: a
+// paused platform does not block the event; 9: no transition after OnSale.
+
+test invariant_5_platform_cannot_cancel() fail {
+  run(on_sale(), Cancel, cancel_tx() |> signed_only_by(platform_pkh))
+}
+
+test invariant_5_platform_cannot_mark_staff_absent() fail {
+  run(
+    on_sale(),
+    MarkAbsent { staff_pkh: member(1).pkh },
+    mark_absent_tx() |> signed_only_by(platform_pkh),
+  )
+}
+
+test invariant_5_platform_cannot_update_vouchers() fail {
+  run(
+    on_sale(),
+    UpdateVouchers { amount: 5 },
+    update_vouchers_tx(5) |> signed_only_by(platform_pkh),
+  )
+}
+
+test invariant_6_cancel_works_while_paused() {
+  run(
+    on_sale(),
+    Cancel,
+    cancel_tx()
+      |> with_settings(PlatformConfig { ..sample_config(), paused: True }),
+  )
+}
+
+test invariant_9_update_vouchers_when_distributing_fails() fail {
+  let old = EventDatum { ..on_sale(), status: Distributing }
+  run(
+    old,
+    UpdateVouchers { amount: 5 },
+    event_spend_tx(old, EventDatum { ..old, vouchers_per_ticket: 5 }),
+  )
 }

@@ -4,6 +4,7 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { chain } from "@/lib/chain";
+import { CHAIN_MODE } from "@/lib/config";
 import { errorText } from "@/lib/format";
 import { useWallet } from "@/lib/wallet";
 
@@ -76,12 +77,14 @@ export function TicketQr({
       <span className="small muted">
         Renews in {left}s. {hint}
       </span>
-      <details className="small">
-        <summary>Can&apos;t scan? Code for manual entry</summary>
-        <code className="mono" style={{ display: "block", marginTop: 6 }}>
-          {payload}
-        </code>
-      </details>
+      {CHAIN_MODE === "mock" && (
+        <details className="small manual-entry">
+          <summary>Testing without a camera? Copy the code</summary>
+          <code className="mono" style={{ display: "block", marginTop: 6, wordBreak: "break-all" }}>
+            {payload}
+          </code>
+        </details>
+      )}
     </div>
   );
 }
