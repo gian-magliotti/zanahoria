@@ -7,16 +7,21 @@
 
 use aiken/collection/list
 use cardano/assets.{AssetName, PolicyId}
-use cardano/transaction.{OutputReference, Transaction}
+use cardano/transaction.{Output, OutputReference, Transaction}
 use carrot/cip68
 use carrot/fixtures/base.{
   buyer, distribution_date, event_date, event_policy, key_output, mock_input,
   mock_ref, mock_tx, organizer, platform_pkh, sample_config, script_output,
-  settings_name, settings_policy, stranger, tickets_script, with_input,
-  with_output, with_settings, with_signer, with_validity,
+  settings_name, settings_policy, staff_a, stranger, tickets_script,
+  with_event_ref, with_input, with_mint, with_output, with_settings, with_signer,
+  with_validity,
 }
+use carrot/fixtures/event.{new_event}
 use carrot/tickets.{validate_tickets} as ticket_rules
-use carrot/types.{BuyResale, Currency, TicketAction, TicketDatum, Unlist}
+use carrot/types.{
+  BuyResale, Currency, Percentage, Redeem, StaffMember, TicketAction,
+  TicketDatum, Unlist, Withdraw,
+}
 
 validator tickets(settings_policy: PolicyId, settings_name: AssetName) {
   spend(
@@ -112,11 +117,65 @@ test spend_buy_resale() {
       ],
     ),
   }
+    |> with_event_ref(new_event(100, 1, []))
   tickets.spend(
     settings_policy,
     settings_name,
     Some(datum),
     BuyResale { buyer },
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// The owner and the active staff member `staff_a` burn 1 of 2 vouchers of
+/// ticket 7, before the event's `distribution_date`, without Settings.
+test spend_redeem() {
+  let datum = sample_ticket(None)
+  let value = fn(v) {
+    assets.from_lovelace(2_000_000)
+      |> assets.add(event_policy, cip68.user_token_name(7), 1)
+      |> assets.add(event_policy, cip68.voucher_token_name, v)
+  }
+  let event = new_event(
+    100,
+    1,
+    [StaffMember { pkh: staff_a, payment: Percentage { bp: 0 }, active: True }],
+  )
+  let tx = mock_tx()
+    |> with_input(mock_input(0, script_output(tickets_script, value(2), datum)))
+    |> with_output(script_output(tickets_script, value(1), datum))
+    |> with_mint(assets.from_asset(event_policy, cip68.voucher_token_name, -1))
+    |> with_event_ref(event)
+    |> with_signer(staff_a)
+    |> with_signer(buyer)
+    |> with_validity(None, Some(distribution_date - 1))
+  tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(datum),
+    Redeem { amount: 1 },
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// The owner withdraws ticket 7 to their wallet after `withdraw_from`, without
+/// an event reference nor Settings.
+test spend_withdraw() {
+  let datum = sample_ticket(Some(5_000_000))
+  let value = assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(7), 1)
+  let tx = mock_tx()
+    |> with_input(mock_input(0, script_output(tickets_script, value, datum)))
+    |> with_output(Output { ..key_output(buyer, 0), value })
+    |> with_signer(buyer)
+    |> with_validity(Some(distribution_date), None)
+  tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(datum),
+    Withdraw,
     mock_ref(0),
     tx,
   )

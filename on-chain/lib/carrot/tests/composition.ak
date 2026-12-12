@@ -14,20 +14,33 @@ use cardano/transaction.{
 use carrot/cip68.{
   lot_token_name, reference_token_name, user_token_name, voucher_token_name,
 }
-use carrot/fixtures/base.{
-  buyer, distribution_date, escrow_script, event_date, mock_ref, platform_pkh,
-  reference_script, sample_config, settings_name, settings_policy, stranger,
-  tickets_script, with_settings, with_signer, with_validity,
+use carrot/escrow.{
+  release_shares, validate_escrow_spend, validate_escrow_withdraw,
 }
-use carrot/fixtures/event.{new_event}
+use carrot/fixtures/base.{
+  buyer, distribution_date, escrow_script, event_date, event_script, mock_ref,
+  platform_pkh, reference_script, sample_config, settings_name, settings_policy,
+  staff_a, stranger, tickets_script, with_event_ref, with_reference_input,
+  with_settings, with_signer, with_validity,
+}
+use carrot/fixtures/escrow.{
+  distributing_event, escrow_batch, escrow_utxo, release_tx,
+} as escrow_fixtures
+use carrot/fixtures/event.{new_event, staff_list}
 use carrot/fixtures/lot as lot_fixtures
 use carrot/lot.{LotParams, validate_buy}
 use carrot/ticket_mint.{
   validate_burn_ticket, validate_mint_ticket, validate_redeem_voucher,
 }
 use carrot/ticket_reference.{validate_burn_reference}
-use carrot/tickets.{validate_buy_resale, validate_list, validate_unlist}
-use carrot/types.{Currency, LotDatum, PlatformConfig, TicketDatum}
+use carrot/tickets.{
+  validate_buy_resale, validate_list, validate_redeem, validate_unlist,
+  validate_withdraw,
+}
+use carrot/types.{
+  Cancelled, Currency, EscrowDatum, EventDatum, LotDatum, Percentage,
+  PlatformConfig, Refund, Release, StaffMember, TicketDatum,
+}
 
 const policy_e: PolicyId =
   #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
@@ -514,6 +527,7 @@ fn resale_tx(inputs: List<Input>, outputs: List<Output>) -> Transaction {
   Transaction { ..placeholder, inputs, outputs }
     |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
     |> with_settings(sample_config())
+    |> with_event_ref(new_event(100, 1, []))
 }
 
 fn buy_ok(index: Int, n: Int, price: Int, t: Transaction) -> Bool {
@@ -684,5 +698,508 @@ test buy_resale_with_a_primary_sale_is_rejected() {
     lot_buy(primary),
     buy_ok(5, 24, 11_000_000, t),
     !lot_buy(t),
+  }
+}
+
+// --- Voucher redemption: Redeem (tickets) + RedeemVoucher (E) ------------------
+// The owner (`buyer`) and the active staff member `staff_a` sign, in the hour
+// before `distribution_date`, with the `OnSale` event as a reference input.
+// The tx runs `tickets.Redeem` for the ticket and `E` as `RedeemVoucher`.
+
+fn door_event() -> EventDatum {
+  new_event(
+    100,
+    1,
+    [
+      StaffMember {
+        pkh: staff_a,
+        payment: Percentage { bp: 1_000 },
+        active: True,
+      },
+    ],
+  )
+}
+
+/// Ticket `n` (unlisted unless `listed`) holding `v` vouchers.
+fn voucher_utxo(index: Int, n: Int, listed: Option<Int>, v: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: ticket_output(ticket_value(n, v), ticket_datum(n, listed)),
+  }
+}
+
+fn door_tx(inputs: List<Input>, outputs: List<Output>, burn: Int) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs,
+    outputs,
+    mint: mint_of([(policy_e, voucher_token_name, -burn)]),
+  }
+    |> with_event_ref(door_event())
+    |> with_signer(staff_a)
+    |> with_signer(buyer)
+    |> with_validity(
+        Some(distribution_date - 3_600_000),
+        Some(distribution_date - 1),
+      )
+}
+
+fn redeem_ok(
+  index: Int,
+  n: Int,
+  listed: Option<Int>,
+  amount: Int,
+  t: Transaction,
+) -> Bool {
+  validate_redeem(ticket_datum(n, listed), amount, out_ref(index), t)
+}
+
+/// Both scripts of a redemption pass: 2 of 3 vouchers burnt.
+test redeem_runs_tickets_and_policy() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, None, 3)],
+    [ticket_next_with(24, None, 1)],
+    2,
+  )
+  and {
+    redeem_ok(0, 24, None, 2, t),
+    validate_redeem_voucher(policy_e, t),
+  }
+}
+
+/// Continuation of ticket `n` holding `v` vouchers.
+fn ticket_next_with(n: Int, listed: Option<Int>, v: Int) -> Output {
+  ticket_output(ticket_value(n, v), ticket_datum(n, listed))
+}
+
+/// EC-L2-12: two tickets, a single aggregated burn of 2. `E` accepts the
+/// burn and each `Redeem` alone would see `{VOUCHER: -2}` with its
+/// continuation emptied; the other 2 vouchers go to a wallet. Both spends
+/// are rejected (one ticket per tx).
+test redeem_two_tickets_one_aggregated_burn_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 1, None, 2), voucher_utxo(1, 2, None, 2)],
+    [
+      ticket_next_with(1, None, 0),
+      ticket_next_with(2, None, 0),
+      Output {
+        address: from_verification_key(buyer),
+        value: ada(2_000_000) |> assets.add(policy_e, voucher_token_name, 2),
+        datum: NoDatum,
+        reference_script: None,
+      },
+    ],
+    2,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 1, None, 2, t),
+    !redeem_ok(1, 2, None, 2, t),
+  }
+}
+
+/// EC-L2-12: one ticket per tx even when both burns are complete.
+test redeem_two_tickets_both_burnt_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 1, None, 2), voucher_utxo(1, 2, None, 2)],
+    [ticket_next_with(1, None, 0), ticket_next_with(2, None, 0)],
+    4,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 1, None, 4, t),
+    !redeem_ok(1, 2, None, 4, t),
+  }
+}
+
+/// `Redeem` next to an `Unlist` of another ticket: one input at the tickets
+/// script, so the redemption is rejected.
+test redeem_with_unlist_of_another_ticket_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, None, 3), ticket_utxo(1, 25, Some(9_000_000))],
+    [ticket_next_with(24, None, 1), ticket_next(25, None)],
+    2,
+  )
+  and {
+    unlist_ok(1, 25, 9_000_000, t),
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, None, 2, t),
+  }
+}
+
+/// EC-L2-11: a staff member redeems their own ticket alone. `E` accepts the
+/// burn; `tickets` does not.
+test redeem_staff_own_ticket_is_rejected() {
+  let datum = TicketDatum { ..ticket_datum(24, None), owner: staff_a }
+  let t = Transaction {
+    ..door_tx(
+      [
+        Input {
+          output_reference: out_ref(0),
+          output: ticket_output(ticket_value(24, 3), datum),
+        },
+      ],
+      [ticket_output(ticket_value(24, 1), datum)],
+      2,
+    ),
+    extra_signatories: [staff_a],
+  }
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !validate_redeem(datum, 2, out_ref(0), t),
+  }
+}
+
+/// EC-L2-10: a listed ticket cannot be redeemed (a buyer would get it
+/// without vouchers). `E` accepts the burn; `tickets` does not.
+test redeem_listed_ticket_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, Some(9_000_000), 3)],
+    [ticket_next_with(24, Some(9_000_000), 1)],
+    2,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, Some(9_000_000), 2, t),
+  }
+}
+
+/// A fake event: an `OnSale` datum at the event address without `E.EVENT`
+/// (the real event is not referenced). `event_ref` finds no event.
+test redeem_fake_event_without_the_nft_is_rejected() fail {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_reference_input(
+        Input {
+          output_reference: out_ref(901),
+          output: Output {
+            address: from_script(event_script),
+            value: ada(2_000_000),
+            datum: InlineDatum(door_event()),
+            reference_script: None,
+          },
+        },
+      )
+  redeem_ok(0, 24, None, 2, t)
+}
+
+/// A fake event of another policy `Q` (its own `Q.EVENT`, `OnSale`) next to
+/// the real `E` event, cancelled: `event_ref(E)` reads the real one.
+test redeem_event_of_another_policy_is_ignored() {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_event_ref(EventDatum { ..door_event(), event_policy: policy_q })
+    |> with_event_ref(EventDatum { ..door_event(), status: Cancelled })
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, None, 2, t),
+  }
+}
+
+/// Only an event of another policy is referenced: no `E` event at all.
+test redeem_only_an_event_of_another_policy_is_rejected() fail {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_event_ref(EventDatum { ..door_event(), event_policy: policy_q })
+  redeem_ok(0, 24, None, 2, t)
+}
+
+// --- Withdraw, then burn: Withdraw (tickets), then BurnTicket (E) + ---------
+// --- BurnReference (ticket_reference) --------------------------------------
+// Plan L2.7: tx A moves ticket 24 (222 and 2 vouchers) from the tickets script
+// to the holder's wallet; tx B burns it from the wallet together with its 100.
+
+test withdraw_then_burn_ticket_reference_and_vouchers() {
+  let withdrawn = wallet_utxo(0, policy_e, 24, 2)
+  let datum = TicketDatum {
+    ..ticket_datum(24, Some(11_000_000)),
+    owner: holder,
+  }
+  let tx_a = Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: out_ref(0),
+        output: ticket_output(ticket_value(24, 2), datum),
+      },
+    ],
+    outputs: [withdrawn.output],
+  }
+    |> with_signer(holder)
+    |> with_validity(Some(distribution_date), None)
+  let tx_b = tx(
+    [withdrawn, reference_utxo(1, policy_e, 24)],
+    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+  )
+  and {
+    validate_withdraw(datum, out_ref(0), tx_a),
+    all_pass(validate_burn_ticket, [out_ref(1)], tx_b),
+  }
+}
+
+// --- Release: escrow spends (Release) + withdraw-zero (Release) ---------------
+// Plan L2.8: every escrow input runs the spend handler, which only demands the
+// withdrawal from the escrow's own stake credential; the withdraw handler runs
+// the batch rule once.
+
+/// Every script a `Release` tx runs: one spend per escrow input and the
+/// withdraw-zero.
+fn release_passes(t: Transaction) -> Bool {
+  and {
+    list.all(
+      t.inputs,
+      fn(input) {
+        if input.output.address.payment_credential == address.Script(
+          escrow_script,
+        ) {
+          expect InlineDatum(raw) = input.output.datum
+          expect datum: EscrowDatum = raw
+          validate_escrow_spend(datum, Release, input.output_reference, t)
+        } else {
+          True
+        }
+      },
+    ),
+    validate_escrow_withdraw(Release, address.Script(escrow_script), t),
+  }
+}
+
+/// Payouts of `release_shares` for `n` escrow inputs of 10 ADA.
+fn release_payouts(n: Int, event: EventDatum) -> List<Output> {
+  let (shares, organizer_share) = release_shares(n * 10_000_000, event.staff)
+  [
+    paid(event.organizer, organizer_share),
+    ..list.map(shares, fn(Pair(pkh, share)) { paid(pkh, share) })
+  ]
+}
+
+/// 3 escrow inputs, 2 staff members: 3 spends + 1 withdraw pass.
+test release_three_spends_and_the_withdrawal() {
+  let event = distributing_event(staff_list(2, 1000))
+  release_passes(release_tx(escrow_batch(3), event, release_payouts(3, event)))
+}
+
+/// Without the withdrawal no spend passes: the batch rule cannot be skipped.
+test release_without_the_withdrawal_is_rejected() fail {
+  let event = distributing_event(staff_list(2, 1000))
+  let t = release_tx(escrow_batch(3), event, release_payouts(3, event))
+  release_passes(Transaction { ..t, withdrawals: [] })
+}
+
+/// 40 escrow inputs plus the executor's wallet input for fees.
+fn budget_inputs() -> List<Input> {
+  [
+    Input { output_reference: out_ref(500), output: paid(stranger, 5_000_000) },
+    ..escrow_batch(40)
+  ]
+}
+
+/// ExUnits (plan L2.8, D-13): 40 escrow inputs (+ 1 wallet input) and 10
+/// staff members of 10 % (the organizer gets 0, so 10 payouts): 40 spends +
+/// 1 withdraw on the same tx. Includes building the fixture: see `release_budget_fixture_only`.
+test release_budget_40_inputs_10_staff() {
+  let event = distributing_event(staff_list(10, 1000))
+  release_passes(release_tx(budget_inputs(), event, release_payouts(40, event)))
+}
+
+/// Baseline of the test above: the same fixture without running any script,
+/// to subtract its cost from the measurement.
+test release_budget_fixture_only() {
+  let event = distributing_event(staff_list(10, 1000))
+  let t = release_tx(budget_inputs(), event, release_payouts(40, event))
+  list.length(t.inputs) == 41 && list.length(t.outputs) == 11
+}
+
+/// Withdraw alone with 40 inputs and 10 staff (fixture included).
+test release_budget_withdraw_only() {
+  let event = distributing_event(staff_list(10, 1000))
+  let t = release_tx(budget_inputs(), event, release_payouts(40, event))
+  validate_escrow_withdraw(Release, address.Script(escrow_script), t)
+}
+
+/// Regression of hallazgo L2.8 (double satisfaction across scripts): a
+/// `Release` of event Q and a `BuyResale` of a ticket of event E in the same
+/// tx. The seller (`stranger`) is the only staff member of Q at 100 %: one
+/// 20 ADA output would satisfy both their Release share and the 11 ADA resale
+/// price. `BuyResale` alone passes (`resale_next_to_a_release_passes_alone`),
+/// but `Release` rejects any input of another script, so the tx fails.
+fn resale_and_release_tx() -> Transaction {
+  let q_event = EventDatum {
+    ..distributing_event(
+      [
+        StaffMember {
+          pkh: stranger,
+          payment: Percentage { bp: 10_000 },
+          active: True,
+        },
+      ],
+    ),
+    event_policy: policy_q,
+  }
+  let escrows = [
+    escrow_utxo(policy_q, 1, 10_000_000),
+    escrow_utxo(policy_q, 2, 10_000_000),
+  ]
+  resale_tx(
+    [resale_utxo(0, 24, 11_000_000), ..escrows],
+    [
+      sold_next(24, 11_000_000),
+      paid(stranger, 20_000_000),
+      paid(holder, 500_000),
+      paid(platform_pkh, 100_000),
+    ],
+  )
+    |> with_event_ref(q_event)
+    |> escrow_fixtures.with_escrow_withdrawal
+}
+
+test release_with_a_resale_of_another_event_is_rejected() fail {
+  let t = resale_and_release_tx()
+  and {
+    buy_ok(0, 24, 11_000_000, t),
+    release_passes(t),
+  }
+}
+
+test resale_next_to_a_release_passes_alone() {
+  buy_ok(0, 24, 11_000_000, resale_and_release_tx())
+}
+
+// --- Refund: escrow spend (Refund) + whatever brings the 222 ------------------
+// Plan L2.9 [D-2]: the refund follows the ticket. Each escrow input runs the
+// spend handler with `Refund`; no withdrawal is involved.
+
+/// Every escrow spend of a `Refund` tx passes.
+fn refund_passes(t: Transaction) -> Bool {
+  list.all(
+    t.inputs,
+    fn(input) {
+      if input.output.address.payment_credential == address.Script(
+        escrow_script,
+      ) {
+        expect InlineDatum(raw) = input.output.datum
+        expect datum: EscrowDatum = raw
+        validate_escrow_spend(datum, Refund, input.output_reference, t)
+      } else {
+        True
+      }
+    },
+  )
+}
+
+/// Ticket 24 at the tickets script, owned by `owner`, listing ended.
+fn owned_ticket(owner: ByteArray) -> TicketDatum {
+  TicketDatum { ..ticket_datum(24, None), owner }
+}
+
+/// Refund of ticket 24 with the event cancelled: the escrow of the primary
+/// sale, the given `inputs` and the event as reference input.
+fn cancelled_refund_tx(
+  inputs: List<Input>,
+  mint: List<(PolicyId, AssetName, Int)>,
+  signer: ByteArray,
+) -> Transaction {
+  Transaction {
+    ..tx([escrow_utxo(policy_e, 24, 10_000_000), ..inputs], mint),
+    outputs: [paid(signer, 10_000_000)],
+  }
+    |> with_signer(signer)
+    |> with_event_ref(escrow_fixtures.cancelled_event())
+}
+
+/// All-in-one: `Refund` (escrow) + `Withdraw` (tickets, the 222 leaves the
+/// contract) + `BurnReference` (ticket_reference) + `BurnTicket` (E), in one
+/// tx. Every script passes.
+test refund_withdraw_and_burn_in_one_tx() {
+  let datum = owned_ticket(holder)
+  let t = cancelled_refund_tx(
+    [
+      Input {
+        output_reference: out_ref(0),
+        output: ticket_output(ticket_value(24, 2), datum),
+      },
+      reference_utxo(1, policy_e, 24),
+    ],
+    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    holder,
+  )
+  and {
+    refund_passes(t),
+    validate_withdraw(datum, out_ref(0), t),
+    all_pass(validate_burn_ticket, [out_ref(1)], t),
+  }
+}
+
+/// EC-L2-15 [D-2]: `buyer` bought ticket 24 in the primary sale
+/// and resold it to `holder`; then the event is cancelled. The new
+/// owner claims (Withdraw + Refund) and passes. The seller cannot: without the
+/// 222 the refund fails, and the ticket UTxO is not theirs to withdraw.
+test refund_after_resale_goes_to_the_new_owner() {
+  let datum = owned_ticket(holder)
+  let ticket = Input {
+    output_reference: out_ref(0),
+    output: ticket_output(ticket_value(24, 2), datum),
+  }
+  let seller_wallet = Input {
+    output_reference: out_ref(2),
+    output: paid(buyer, 5_000_000),
+  }
+  let by_new_owner = cancelled_refund_tx([ticket], [], holder)
+  let by_seller = cancelled_refund_tx([seller_wallet], [], buyer)
+  let by_seller_with_ticket = cancelled_refund_tx(
+    [seller_wallet, ticket],
+    [],
+    buyer,
+  )
+  and {
+    refund_passes(by_new_owner),
+    validate_withdraw(datum, out_ref(0), by_new_owner),
+    !refund_passes(by_seller),
+    !validate_withdraw(datum, out_ref(0), by_seller_with_ticket),
+  }
+}
+
+/// L2.10 regression (L2.9 finding): the event is cancelled while `stranger`
+/// still lists ticket 24 at 5 ADA. A bot buys it and, in the same tx, claims
+/// the 10 ADA refund of its primary sale: the seller would lose the
+/// difference. `Refund` passes on its own (it follows the 222, D-2), but
+/// `BuyResale` requires the event `OnSale`, so the tx is rejected.
+test buy_resale_and_refund_with_the_event_cancelled_is_rejected() {
+  let t = Transaction {
+    ..resale_tx(
+      [resale_utxo(0, 24, 5_000_000), escrow_utxo(policy_e, 24, 10_000_000)],
+      [
+        sold_next(24, 5_000_000),
+        paid(stranger, 5_000_000),
+        paid(holder, 500_000),
+        paid(platform_pkh, 100_000),
+        paid(buyer, 10_000_000),
+      ],
+    ),
+    reference_inputs: [],
+  }
+    |> with_settings(sample_config())
+    |> with_event_ref(escrow_fixtures.cancelled_event())
+  and {
+    refund_passes(t),
+    !buy_ok(0, 24, 5_000_000, t),
   }
 }

@@ -15,6 +15,7 @@ import {
   parseCarrotDeployment,
   serializeCarrotDeployment,
 } from "./carrot/deployment.js";
+import { CarrotPlatform } from "./carrot/platform.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -223,6 +224,31 @@ export async function createWalletFromEnv(env: CarrotEnv): Promise<{
 }
 
 /**
+ * Wire up the provider, wallet, resolved network, and `CarrotPlatform` from
+ * a persisted `CarrotDeployment`.
+ */
+export async function createPlatformFromEnv(options: {
+  env: CarrotEnv;
+  deployment: CarrotDeployment;
+}): Promise<{
+  platform: CarrotPlatform;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+  network: NetworkInput;
+}> {
+  const { env, deployment } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const platform = new CarrotPlatform({
+    provider,
+    wallet,
+    network,
+    deployment: deployment.settings,
+  });
+  return { platform, wallet, provider, network };
+}
+
+/**
  * Wire up the provider, the wallet, and the Settings instance in `deployment`.
  */
 export async function createSettingsFromEnv(options: {
@@ -304,10 +330,24 @@ export async function topupOnDevnet(
   provider: ChainProvider,
   address: string,
   ada: string,
+  maxAttempts = 6,
 ): Promise<boolean> {
   if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
-    return true;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await provider.addressTopup(address, ada);
+        return true;
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxAttempts) {
+          // Parallel tests hitting Yaci's single-UTxO faucet can get HTTP 500
+          // until the previous faucet tx confirms in the next 1s block.
+          await wait(2_000 + Math.floor(Math.random() * 1_500));
+        }
+      }
+    }
+    throw lastError;
   }
   return false;
 }

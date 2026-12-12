@@ -276,9 +276,9 @@ non-ADA value (the 222 and the vouchers); lovelace may only grow.
 |---|---|
 | `List{price}` | `signed_by(d.owner)`; `!config().paused`; `0 ≤ price ≤ d.max_price`; `before(d.resale_close)`; continuation with the same value and `d` with `listed = Some(price)`. Re-listing at a new price is allowed. |
 | `Unlist` | `signed_by(d.owner)`; `d.listed ≠ None`; continuation with the same value and `listed = None`. Never reads Settings. |
-| `BuyResale{buyer}` | `d.listed = Some(price)`; `before(d.resale_close)`; `!config().paused` **[D-5]**; exactly one input at the tickets script (its payment credential, any stake credential) **[X-9]**; aggregated payments: `d.owner ← price`, `d.organizer ← original_price × resale_fee / BP` **[D-4]**, `config().platform_pkh ← original_price × config().resale_fee_bp / BP` (`resale_fees`, §8: on `original_price`, never on the resale price; a total of 0 needs no output, so `price = 0` is a transfer that still pays the fees); continuation with the same value and `d` with `owner = buyer`, `listed = None`, every other field unchanged. `buyer` does not sign (§2). |
+| `BuyResale{buyer}` | `d.listed = Some(price)`; `before(d.resale_close)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.event_date)` (L2.10: once the event is cancelled a listed ticket carries a refund of `original_price` **[D-2]**, so it could otherwise be bought below that and refunded in the same tx at the seller's expense; the authenticated `ev.event_date` also stops the resale of a 222 re-deposited with a forged datum after `Withdraw`, EC-L2-14); `!config().paused` **[D-5]**; exactly one input at the tickets script (its payment credential, any stake credential) **[X-9]**; aggregated payments: `d.owner ← price`, `d.organizer ← original_price × resale_fee / BP` **[D-4]**, `config().platform_pkh ← original_price × config().resale_fee_bp / BP` (`resale_fees`, §8: on `original_price`, never on the resale price; a total of 0 needs no output, so `price = 0` is a transfer that still pays the fees); continuation with the same value and `d` with `owner = buyer`, `listed = None`, every other field unchanged. `buyer` does not sign (§2). |
 | `Redeem{amount}` | `amount > 0`; `d.listed = None`; `signed_by(d.owner)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.distribution_date)`; some member `s` of `ev.staff` with `s.active`, `s.pkh ≠ d.owner`, `signed_by(s.pkh)` **[D-7]**; exactly one input at the tickets script; `mint(E) = {VOUCHER: −amount}`; continuation with the same datum and the input value minus `amount` vouchers. |
-| `Withdraw` | `signed_by(d.owner)`; `after(d.withdraw_from)` **or** `event_ref(E).status = Cancelled`; no output at the tickets address holds the 222 (the ticket leaves the contract). |
+| `Withdraw` | `signed_by(d.owner)`; `after(d.withdraw_from)` **or** `event_ref(E).status = Cancelled`; no output whose payment credential is the tickets script (any stake credential) holds the 222: the ticket leaves the contract. A listed ticket can be withdrawn (the listing ends). The event is read only when the date has not been reached. Never reads Settings. |
 
 ### 7.5 `ticket_reference` (spend)
 
@@ -296,12 +296,17 @@ Any UTxO at this address without such a token can never be spent.
     refund follows the ticket: from the wallet, or the ticket UTxO spent with
     `Withdraw`). The tx builder (the ticket holder) chooses the outputs.
 - **withdraw** (`Release`): let `ins` = inputs whose payment credential is the
-  escrow script. `ins ≠ []`, all hold only ADA and an `EscrowDatum` with the
-  same `event_policy E`; `ev = event_ref(E)` with `ev.status = Distributing`;
+  escrow script (any stake credential). `ins ≠ []`, all hold only ADA and an
+  inline `EscrowDatum` with the same `event_policy E`; every other input of
+  the tx has a `VerificationKey` payment credential (wallet inputs only, e.g.
+  the executor's fees), so no other script spent in the same tx (such as a
+  `tickets.BuyResale` of another event) can count the same payout outputs
+  (double satisfaction); `ev = event_ref(E)` with `ev.status = Distributing`;
   `total = Σ lovelace(ins)`; for each active member `s`:
   `share(s) = total × s.bp / BP`; `organizer_share = total − Σ share(s)`
   (absent members and rounding go to the organizer **[D-3]**); aggregated per
-  PKH, `paid_to(p) ≥ Σ share(p)`.
+  PKH, `paid_to(p) ≥ Σ share(p)`. `withdraw` with `Refund` always fails.
+- An escrow UTxO without datum can never be spent.
 - **publish**: `contracts_library/withdraw_zero.accept_registration`.
 
 ## 8. Shared formulas (identical on- and off-chain, covered by vectors)
@@ -333,7 +338,7 @@ All operands are non-negative integers; `/` is floor division.
 | Release (batch of 20–40) | escrow UTxOs (`Release`) + withdraw-0 escrow (`Release`) | event | — | one payout per active staff PKH + organizer | anyone |
 | Close lots | lots (`CloseLot`) | event | `LOT −k` (`BurnLot`) | — | organizer |
 | List / Unlist | ticket | Settings (List only) | — | ticket continuation | owner |
-| Buy resale | ticket (`BuyResale`) | Settings | — | ticket continuation, seller, organizer, platform | buyer pays |
+| Buy resale | ticket (`BuyResale`) | Settings, event | — | ticket continuation, seller, organizer, platform | buyer pays |
 | Redeem vouchers | ticket (`Redeem`) | event | `VOUCHER −q` (`RedeemVoucher`) | ticket continuation | owner + active staff |
 | Withdraw | ticket (`Withdraw`) | event (only if cancelled) | — | owner's wallet | owner |
 | Burn ticket | 100 UTxO (`BurnReference`) + 222 from wallet | — | `222 −1`, `100 −1`, `VOUCHER −r` (`BurnTicket`) | holder's wallet | holder |
@@ -356,7 +361,8 @@ All operands are non-negative integers; `/` is floor division.
    reads Settings, so pausing or closing Settings can never freeze user value.
 7. **Custody.** A 222 leaves the tickets script only through `Withdraw`
    (owner, after `withdraw_from` or cancellation); ownership changes only
-   through a paid `BuyResale` before `resale_close`.
+   through a paid `BuyResale` before `resale_close` (and the event's
+   `event_date`) with the event `OnSale`.
 8. **Immutable metadata.** A 100 token never moves; it is only burned together
    with its 222.
 9. **Frozen staff.** Once `Distributing` (or `Cancelled`) the event datum has
