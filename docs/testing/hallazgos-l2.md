@@ -215,7 +215,7 @@ Cobertura reducida (#25): sin property tests ni mutation testing.
   stake, que `withdraw` con `Refund` falla y que un UTxO sin datum no se puede
   gastar.
 
-## L2.9 (#PR) · escrow `Refund` (el reembolso sigue a la entrada, D-2)
+## L2.9 (#30) · escrow `Refund` (el reembolso sigue a la entrada, D-2)
 
 Cobertura reducida (ver #25): 8 tests de la regla, el del wrapper y dos de
 composición. Sin cambios de spec: el §7.6 ya describía lo implementado.
