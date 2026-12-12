@@ -1,0 +1,55 @@
+{
+  "description": "Shared formulas of spec/carrot.md \u00a78, identical on- and off-chain. Each vector is { name, formula, value, expected }: value holds the inputs (spec names, snake_case), expected the result; integers are JSON numbers and / is floor division. lot_ranges returns [first, last] per lot in output order. L1 asserts them next to each formula, in on-chain/lib/carrot/platform.ak, event_mint.ak and lot.ak.",
+  "vectors": [
+    {
+      "name": "platform_fee_fixed_plus_percentage",
+      "formula": "platform_fee",
+      "value": {
+        "fee_fixed": 500000,
+        "fee_bp": 250,
+        "price": 10000000
+      },
+      "expected": 750000
+    },
+    {
+      "name": "platform_fee_zero",
+      "formula": "platform_fee",
+      "value": {
+        "fee_fixed": 0,
+        "fee_bp": 0,
+        "price": 2000000
+      },
+      "expected": 0
+    },
+    {
+      "name": "platform_fee_fixed_only",
+      "formula": "platform_fee",
+      "value": {
+        "fee_fixed": 1000000,
+        "fee_bp": 0,
+        "price": 5000000
+      },
+      "expected": 1000000
+    },
+    {
+      "name": "platform_fee_rounds_down",
+      "formula": "platform_fee",
+      "value": {
+        "fee_fixed": 0,
+        "fee_bp": 333,
+        "price": 2000001
+      },
+      "expected": 66600
+    },
+    {
+      "name": "platform_fee_full_percentage",
+      "formula": "platform_fee",
+      "value": {
+        "fee_fixed": 170000,
+        "fee_bp": 10000,
+        "price": 3000000
+      },
+      "expected": 3170000
+    }
+  ]
+}
