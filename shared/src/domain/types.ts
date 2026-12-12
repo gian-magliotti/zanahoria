@@ -55,11 +55,13 @@ export type EventDatum = {
   eventDate: PosixMs;
   distributionDate: PosixMs;
   status: EventStatus;
+  /** Voucher codes (hex), handed out round-robin (L2.12). */
+  vouchers: string[];
 };
 
 export type EventAction =
   | { kind: "MarkAbsent"; staffPkh: VerificationKeyHash }
-  | { kind: "UpdateVouchers"; amount: number }
+  | { kind: "UpdateVouchers"; vouchers: string[]; amount: number }
   | { kind: "Cancel" }
   | { kind: "Distribute" };
 
@@ -101,7 +103,7 @@ export type TicketAction =
   | { kind: "List"; price: Lovelace }
   | { kind: "Unlist" }
   | { kind: "BuyResale"; buyer: VerificationKeyHash }
-  | { kind: "Redeem"; amount: number }
+  | { kind: "Redeem"; code: string; amount: number }
   | { kind: "Withdraw" };
 
 export type ReferenceAction = { kind: "BurnReference" };
@@ -193,6 +195,11 @@ export type CreateEventInput = {
   maxTickets: number;
   lotCount?: number;
   vouchersPerTicket: number;
+  /**
+   * Voucher codes (hex, L2.12). Omitted: none when `vouchersPerTicket == 0`,
+   * else `[DEFAULT_VOUCHER_CODE]`.
+   */
+  vouchers?: string[];
   staff: StaffMemberInput[];
   eventDate: PosixMs;
   distributionDate: PosixMs;

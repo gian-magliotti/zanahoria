@@ -31,7 +31,8 @@ import {
   StaleReferenceError,
   type TicketDatum,
   ValidationError,
-  VOUCHER_TOKEN_NAME,
+  ticketVouchers,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import {
@@ -220,9 +221,11 @@ export function buildBuyTicketParts(
   const ticketValue: Record<string, bigint> = {
     [E + userName]: 1n,
   };
-  if (v > 0) {
-    mintAssets[VOUCHER_TOKEN_NAME] = BigInt(v);
-    ticketValue[E + VOUCHER_TOKEN_NAME] = BigInt(v);
+  // The round-robin of spec §7.3 (L2.12), which lot.Buy checks exactly.
+  for (const [code, q] of ticketVouchers(event.vouchers, v, n)) {
+    const name = voucherTokenName(code);
+    mintAssets[name] = (mintAssets[name] ?? 0n) + q;
+    ticketValue[E + name] = (ticketValue[E + name] ?? 0n) + q;
   }
 
   const metadata =

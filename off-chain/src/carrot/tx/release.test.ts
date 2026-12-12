@@ -56,6 +56,7 @@ const DIST_EVENT: EventDatum = {
   maxTickets: 100,
   lotCount: 10,
   vouchersPerTicket: 1,
+  vouchers: ["4452494e4b"],
   staff: [
     { pkh: PKH_STAFF_1, payment: { kind: "Percentage", bp: 2_000 }, active: true },
     { pkh: PKH_STAFF_2, payment: { kind: "Percentage", bp: 1_000 }, active: false }, // absent -> organizer

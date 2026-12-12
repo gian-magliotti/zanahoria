@@ -98,7 +98,9 @@ test happy_with_vouchers_burnt_too() {
   run(
     ref_value(policy_p, 24),
     burn_pair(policy_p, 24)
-      |> assets.merge(assets.from_asset(policy_p, cip68.voucher_token_name, -2)),
+      |> assets.merge(
+          assets.from_asset(policy_p, cip68.voucher_token_name("DRINK"), -2),
+        ),
   )
 }
 

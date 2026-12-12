@@ -2,6 +2,7 @@ import { SETTINGS_TOKEN_NAME, settingsTypedScript } from "@contracts-library/mes
 import {
   type GuardPart,
   type MintPart,
+  type OutputPart,
   pubKeyAddress,
   serializeAddressObj,
   type UTxO,
@@ -17,7 +18,8 @@ import {
   type TicketDatum,
   TicketListedError,
   UnauthorizedError,
-  VOUCHER_TOKEN_NAME,
+  ValidationError,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import type { Blueprint } from "../blueprint.js";
@@ -30,6 +32,9 @@ import {
   buildRedeemParts,
   buildWithdrawTicketParts,
 } from "./tickets.js";
+
+/** The voucher type of the fixtures: "VOUCHER_DRINK" (L2.12). */
+const DRINK_VOUCHER = voucherTokenName("4452494e4b");
 
 const SAMPLE_V3_CODE = settingsTypedScript({
   seedUtxo: { txHash: "00".repeat(32), outputIndex: 0 },
@@ -76,6 +81,7 @@ const BASE_EVENT: EventDatum = {
   maxTickets: 10,
   lotCount: 2,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [{ pkh: PKH_STAFF, payment: { kind: "Percentage", bp: 1_000 }, active: true }],
   eventDate: EVENT_DATE,
   distributionDate: DIST_DATE,
@@ -115,7 +121,7 @@ function makeTicketUtxo(t: TicketDatum, vouchers = 2): UTxO {
     { unit: "lovelace", quantity: "2000000" },
     { unit: POLICY_E + userTokenName(t.number), quantity: "1" },
   ];
-  if (vouchers > 0) amount.push({ unit: POLICY_E + VOUCHER_TOKEN_NAME, quantity: String(vouchers) });
+  if (vouchers > 0) amount.push({ unit: POLICY_E + DRINK_VOUCHER, quantity: String(vouchers) });
   return {
     input: { txHash: "dd".repeat(32), outputIndex: 0 },
     output: { address: SCRIPTS.tickets.address, amount, plutusData: encodeTicketDatum(t).cbor },
@@ -140,7 +146,7 @@ describe("tickets tx builders: redeem, withdraw, burn, refund (L3.11)", () => {
     expect(res.remainingVouchers).toBe(1);
     expect(res.parts.filter((p): p is GuardPart => p.kind === "guard")).toHaveLength(2);
     const mintPart = res.parts.find((p): p is MintPart => p.kind === "mint");
-    expect(mintPart?.assets[VOUCHER_TOKEN_NAME]).toBe("-1");
+    expect(mintPart?.assets[DRINK_VOUCHER]).toBe("-1");
 
     // Rejects listed ticket
     expect(() =>
@@ -216,7 +222,7 @@ describe("tickets tx builders: redeem, withdraw, burn, refund (L3.11)", () => {
         amount: [
           { unit: "lovelace", quantity: "1500000" },
           { unit: POLICY_E + userTokenName(1), quantity: "1" },
-          { unit: POLICY_E + VOUCHER_TOKEN_NAME, quantity: "1" },
+          { unit: POLICY_E + DRINK_VOUCHER, quantity: "1" },
         ],
       },
     };
@@ -248,7 +254,90 @@ describe("tickets tx builders: redeem, withdraw, burn, refund (L3.11)", () => {
     const mintPart = res.parts.find((p): p is MintPart => p.kind === "mint");
     expect(mintPart?.assets[userTokenName(1)]).toBe("-1");
     expect(mintPart?.assets[referenceTokenName(1)]).toBe("-1");
-    expect(mintPart?.assets[VOUCHER_TOKEN_NAME]).toBe("-1");
+    expect(mintPart?.assets[DRINK_VOUCHER]).toBe("-1");
+  });
+
+  // L2.12: voucher types.
+  const MERCH_VOUCHER = voucherTokenName("4d45524348");
+
+  function twoTypeTicketUtxo(): UTxO {
+    const utxo = makeTicketUtxo(BASE_TICKET, 3);
+    utxo.output.amount.push({ unit: POLICY_E + MERCH_VOUCHER, quantity: "2" });
+    return utxo;
+  }
+
+  it("buildRedeem burns one voucher type and keeps the others (L2.12)", () => {
+    const res = buildRedeemParts({
+      event: BASE_EVENT,
+      eventUtxo: makeEventUtxo(BASE_EVENT),
+      ticket: BASE_TICKET,
+      ticketUtxo: twoTypeTicketUtxo(),
+      amount: 1,
+      code: "4d45524348",
+      staffPkh: PKH_STAFF,
+      scripts: SCRIPTS,
+      now: EVENT_DATE + 1_000,
+      eventPolicyCode: POLICY.code,
+    });
+    const mintPart = res.parts.find((p): p is MintPart => p.kind === "mint");
+    expect(mintPart?.assets).toEqual({ [MERCH_VOUCHER]: "-1" });
+    expect(res.remainingVouchers).toBe(1);
+    const continuation = res.parts.find((p): p is OutputPart => p.kind === "output");
+    expect(continuation?.output.amount.multiasset?.[POLICY_E]?.[DRINK_VOUCHER]).toBe("3");
+    expect(continuation?.output.amount.multiasset?.[POLICY_E]?.[MERCH_VOUCHER]).toBe("1");
+  });
+
+  it("buildRedeem needs a code when the ticket holds several types, and rejects one it lacks (L2.12)", () => {
+    const base = {
+      event: BASE_EVENT,
+      eventUtxo: makeEventUtxo(BASE_EVENT),
+      ticket: BASE_TICKET,
+      ticketUtxo: twoTypeTicketUtxo(),
+      amount: 1,
+      staffPkh: PKH_STAFF,
+      scripts: SCRIPTS,
+      now: EVENT_DATE + 1_000,
+      eventPolicyCode: POLICY.code,
+    };
+    expect(() => buildRedeemParts(base)).toThrow(ValidationError);
+    expect(() => buildRedeemParts({ ...base, code: "464f4f44" })).toThrow(ValidationError);
+  });
+
+  it("burnTicket burns every voucher type left in the wallet UTxO (L2.12)", () => {
+    const refUtxo: UTxO = {
+      input: { txHash: "ab".repeat(32), outputIndex: 0 },
+      output: {
+        address: SCRIPTS.ticketReference.address,
+        amount: [
+          { unit: "lovelace", quantity: "1500000" },
+          { unit: POLICY_E + referenceTokenName(1), quantity: "1" },
+        ],
+      },
+    };
+    const walletTicketUtxo: UTxO = {
+      input: { txHash: "bc".repeat(32), outputIndex: 0 },
+      output: {
+        address: OWNER_ADDR,
+        amount: [
+          { unit: "lovelace", quantity: "1500000" },
+          { unit: POLICY_E + userTokenName(1), quantity: "1" },
+          { unit: POLICY_E + DRINK_VOUCHER, quantity: "2" },
+          { unit: POLICY_E + MERCH_VOUCHER, quantity: "1" },
+        ],
+      },
+    };
+    const res = buildBurnTicketParts({
+      eventPolicy: POLICY_E,
+      number: 1,
+      referenceUtxo: refUtxo,
+      walletTicketUtxo,
+      scripts: SCRIPTS,
+      event: { ...BASE_EVENT, status: "Distributing" },
+      eventPolicyCode: POLICY.code,
+    });
+    const mintPart = res.parts.find((p): p is MintPart => p.kind === "mint");
+    expect(mintPart?.assets[DRINK_VOUCHER]).toBe("-2");
+    expect(mintPart?.assets[MERCH_VOUCHER]).toBe("-1");
   });
 
   it("claimRefund spends escrow + locked ticket on Cancelled event and rejects OnSale", () => {

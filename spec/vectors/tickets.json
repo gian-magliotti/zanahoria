@@ -104,9 +104,10 @@
       "type": "TicketAction",
       "value": {
         "constructor": "Redeem",
+        "code": "4452494e4b",
         "amount": 2
       },
-      "cbor": "d87c9f02ff"
+      "cbor": "d87c9f454452494e4b02ff"
     },
     {
       "name": "ticket_action_withdraw",

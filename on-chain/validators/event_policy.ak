@@ -1,5 +1,6 @@
 //// Per-event minting policy `E` (spec/carrot.md §4.1, §7.1). One policy mints
-//// every token of an event: EVENT, LOT, the CIP-68 222/100 pair and VOUCHER.
+//// every token of an event: EVENT, LOT, the CIP-68 222/100 pair and one token
+//// per voucher type (`"VOUCHER_" ++ code`).
 //// L1 owns the dispatcher and the `CreateEvent`/`BurnLot` branches
 //// (lib/carrot/event_mint.ak); L2 adds the `MintTicket`, `RedeemVoucher` and
 //// `BurnTicket` branches (lib/carrot/ticket_mint.ak).
@@ -10,9 +11,7 @@ use cardano/assets.{PolicyId}
 use cardano/transaction.{
   Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
-use carrot/cip68.{
-  lot_token_name, reference_token_name, user_token_name, voucher_token_name,
-}
+use carrot/cip68.{lot_token_name, reference_token_name, user_token_name}
 use carrot/event_mint
 use carrot/fixtures/base
 use carrot/fixtures/event as fixtures
@@ -91,7 +90,7 @@ fn buy_tx() -> Transaction {
     ],
     mint: assets.from_asset(policy_e, user_token_name(24), 1)
       |> assets.add(policy_e, reference_token_name(24), 1)
-      |> assets.add(policy_e, voucher_token_name, 2),
+      |> assets.add(policy_e, base.drink, 2),
   }
 }
 
@@ -106,7 +105,7 @@ fn burn_tx() -> Transaction {
 fn redeem_tx() -> Transaction {
   Transaction {
     ..placeholder,
-    mint: assets.from_asset(policy_e, voucher_token_name, -2),
+    mint: assets.from_asset(policy_e, base.drink, -2),
   }
 }
 

@@ -13,7 +13,8 @@ import {
   type ResaleQuote,
   type TicketDatum,
   TicketNotListedError,
-  VOUCHER_TOKEN_NAME,
+  ticketVouchers,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import { cip68DatumToData, ticketDatumToData } from "./codec.js";
@@ -100,8 +101,8 @@ export function calculateBuyQuote(input: {
   const ticketValue: Record<string, bigint> = {
     [E + userTokenName(n)]: 1n,
   };
-  if (event.vouchersPerTicket > 0) {
-    ticketValue[E + VOUCHER_TOKEN_NAME] = BigInt(event.vouchersPerTicket);
+  for (const [code, q] of ticketVouchers(event.vouchers, event.vouchersPerTicket, n)) {
+    ticketValue[E + voucherTokenName(code)] = q;
   }
 
   const ticketMinUtxo = estimateMinUtxo(

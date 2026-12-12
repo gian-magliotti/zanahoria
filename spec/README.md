@@ -31,7 +31,8 @@ against: if the code and the spec disagree, one of them is wrong.
   - `token-names.json`, `ticket-reference.json`, `tickets.json` and
     `escrow.json` (L2);
   - `formulas.json`: the §8 formulas (`platform_fee`, `lot_ranges` and
-    `max_price`, from L1, asserted next to each formula).
+    `max_price`, from L1, and `ticket_vouchers`, from L2.12, asserted next
+    to each formula).
 
   Every file is `{ "description", "vectors": [...] }`. A data vector is
   `{ "name", "type", "value", "cbor" }`: `type` names the §5 type, `cbor` is

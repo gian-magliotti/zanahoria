@@ -46,6 +46,17 @@ pub const short_pkh: VerificationKeyHash =
 pub const long_pkh: VerificationKeyHash =
   #"0808080808080808080808080808080808080808080808080808080808"
 
+// --- Vouchers (L2.12) ------------------------------------------------------
+// Names written out (`"VOUCHER_" ++ code`), not built with the code under
+// test.
+
+/// The default voucher type of `new_event` and of the sample tickets.
+pub const drink: AssetName = "VOUCHER_DRINK"
+
+pub const merch: AssetName = "VOUCHER_MERCH"
+
+pub const food: AssetName = "VOUCHER_FOOD"
+
 // --- Policies and scripts --------------------------------------------------
 
 /// The event policy `E` used across tests.

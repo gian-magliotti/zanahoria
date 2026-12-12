@@ -1,5 +1,5 @@
 {
-  "description": "Token names of an event policy E (spec §4.1, §8, D-10). `hex` is the raw asset name; `cbor` is that name serialised as a CBOR byte string. Asserted in on-chain/lib/carrot/cip68.ak.",
+  "description": "Token names of an event policy E (spec §4.1, §8, D-10). Voucher names are the ASCII prefix `VOUCHER_` followed by a code of 1 to 16 bytes (L2.12; `value` is the code). `hex` is the raw asset name; `cbor` is that name serialised as a CBOR byte string. Asserted in on-chain/lib/carrot/cip68.ak.",
   "vectors": [
     { "name": "user_token_name(24)", "value": 24, "hex": "000de1403234", "cbor": "46000de1403234" },
     { "name": "reference_token_name(24)", "value": 24, "hex": "000643b03234", "cbor": "46000643b03234" },
@@ -9,6 +9,8 @@
     { "name": "reference_token_name(1000000)", "value": 1000000, "hex": "000643b031303030303030" },
     { "name": "event_token_name", "value": "EVENT", "hex": "4556454e54", "cbor": "454556454e54" },
     { "name": "lot_token_name", "value": "LOT", "hex": "4c4f54", "cbor": "434c4f54" },
-    { "name": "voucher_token_name", "value": "VOUCHER", "hex": "564f5543484552", "cbor": "47564f5543484552" }
+    { "name": "voucher_token_name(DRINK)", "value": "DRINK", "hex": "564f55434845525f4452494e4b", "cbor": "4d564f55434845525f4452494e4b" },
+    { "name": "voucher_token_name(A)", "value": "A", "hex": "564f55434845525f41", "cbor": "49564f55434845525f41" },
+    { "name": "voucher_token_name(ABCDEFGHIJKLMNOP)", "value": "ABCDEFGHIJKLMNOP", "hex": "564f55434845525f4142434445464748494a4b4c4d4e4f50", "cbor": "5818564f55434845525f4142434445464748494a4b4c4d4e4f50" }
   ]
 }

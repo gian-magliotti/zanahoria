@@ -1,5 +1,5 @@
 {
-  "description": "Shared formulas of spec/carrot.md \u00a78, identical on- and off-chain. Each vector is { name, formula, value, expected }: value holds the inputs (spec names, snake_case), expected the result; integers are JSON numbers and / is floor division. lot_ranges returns [first, last] per lot in output order. L1 asserts them next to each formula, in on-chain/lib/carrot/platform.ak, event_mint.ak and lot.ak.",
+  "description": "Shared formulas of spec/carrot.md \u00a78, identical on- and off-chain. Each vector is { name, formula, value, expected }: value holds the inputs (spec names, snake_case), expected the result; integers are JSON numbers and / is floor division. lot_ranges returns [first, last] per lot in output order. ticket_vouchers (L2.12) takes the codes as hex and returns [code, quantity] per voucher type, in ascending order of the code bytes (the ledger order of the voucher names). L1 asserts them next to each formula, in on-chain/lib/carrot/platform.ak, event_mint.ak and lot.ak (ticket_vouchers too).",
   "vectors": [
     {
       "name": "platform_fee_fixed_plus_percentage",
@@ -326,6 +326,122 @@
         "max_resale_surcharge": 10000
       },
       "expected": 10000000
+    },
+    {
+      "name": "ticket_vouchers_empty",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [],
+        "vouchers_per_ticket": 0,
+        "n": 7
+      },
+      "expected": []
+    },
+    {
+      "name": "ticket_vouchers_cycle_ticket_3",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [
+          "4452494e4b",
+          "4452494e4b",
+          "4d45524348"
+        ],
+        "vouchers_per_ticket": 1,
+        "n": 3
+      },
+      "expected": [
+        [
+          "4d45524348",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "ticket_vouchers_cycle_ticket_4",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [
+          "4452494e4b",
+          "4452494e4b",
+          "4d45524348"
+        ],
+        "vouchers_per_ticket": 1,
+        "n": 4
+      },
+      "expected": [
+        [
+          "4452494e4b",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "ticket_vouchers_window_wraps",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [
+          "4452494e4b",
+          "4d45524348",
+          "464f4f44"
+        ],
+        "vouchers_per_ticket": 2,
+        "n": 2
+      },
+      "expected": [
+        [
+          "4452494e4b",
+          1
+        ],
+        [
+          "464f4f44",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "ticket_vouchers_repeats_add_up",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [
+          "4452494e4b",
+          "4d45524348",
+          "4452494e4b"
+        ],
+        "vouchers_per_ticket": 3,
+        "n": 1
+      },
+      "expected": [
+        [
+          "4452494e4b",
+          2
+        ],
+        [
+          "4d45524348",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "ticket_vouchers_more_than_codes",
+      "formula": "ticket_vouchers",
+      "value": {
+        "vouchers": [
+          "4452494e4b",
+          "4d45524348"
+        ],
+        "vouchers_per_ticket": 5,
+        "n": 2
+      },
+      "expected": [
+        [
+          "4452494e4b",
+          2
+        ],
+        [
+          "4d45524348",
+          3
+        ]
+      ]
     }
   ]
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   ADA_CURRENCY,
+  DEFAULT_VOUCHER_CODE,
   BP,
   type BuyQuote,
   type CarrotClient,
@@ -54,6 +55,7 @@ type StoredEvent = {
   maxTickets: number;
   lotCount: number;
   vouchersPerTicket: number;
+  vouchers: string[];
   staff: { pkh: VerificationKeyHash; payment: { kind: "Percentage"; bp: number }; active: boolean }[];
   eventDate: number;
   distributionDate: number;
@@ -186,6 +188,7 @@ export function createMockCarrotClient(
       maxTickets: ev.maxTickets,
       lotCount: ev.lotCount,
       vouchersPerTicket: ev.vouchersPerTicket,
+      vouchers: [...ev.vouchers],
       staff: ev.staff.map((s) => ({ ...s, payment: { ...s.payment } })),
       eventDate: ev.eventDate,
       distributionDate: ev.distributionDate,
@@ -335,6 +338,7 @@ export function createMockCarrotClient(
           maxTickets: data.maxTickets,
           lotCount,
           vouchersPerTicket: data.vouchersPerTicket,
+          vouchers: data.vouchers ?? (data.vouchersPerTicket === 0 ? [] : [DEFAULT_VOUCHER_CODE]),
           staff: data.staff.map((s) => ({
             pkh: s.pkh,
             payment: { ...s.payment },

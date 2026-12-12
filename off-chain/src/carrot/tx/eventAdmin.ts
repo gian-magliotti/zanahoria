@@ -13,6 +13,7 @@ import {
   validity,
 } from "@meshsdk/core";
 import {
+  DEFAULT_VOUCHER_CODE,
   EVENT_TOKEN_NAME,
   type EventAction,
   type EventDatum,
@@ -22,6 +23,7 @@ import {
   type LotDatum,
   type PolicyId,
   ValidationError,
+  voucherCodesSchema,
   type VerificationKeyHash,
 } from "zanahoria-shared/domain";
 
@@ -166,6 +168,11 @@ export function buildUpdateVouchersParts(input: {
   event: EventDatum;
   eventUtxo: UTxO;
   amount: number;
+  /**
+   * New voucher codes (hex, L2.12). Omitted: none when `amount == 0`, else the
+   * event's current codes, or `[DEFAULT_VOUCHER_CODE]` if it has none.
+   */
+  vouchers?: string[];
   scripts: ResolvedScripts;
   eventReferenceScript?: OutRef;
   preserveScriptRefCode?: string;
@@ -180,11 +187,21 @@ export function buildUpdateVouchersParts(input: {
     throw new ValidationError("vouchersPerTicket amount must be an integer >= 0.");
   }
 
-  const nextEventDatum: EventDatum = { ...event, vouchersPerTicket: amount };
+  const vouchers =
+    input.vouchers ??
+    (amount === 0 ? [] : event.vouchers.length > 0 ? event.vouchers : [DEFAULT_VOUCHER_CODE]);
+  if (!voucherCodesSchema.safeParse(vouchers).success) {
+    throw new ValidationError("vouchers must be at most 10 codes of 1 to 16 bytes (hex).");
+  }
+  if ((vouchers.length === 0) !== (amount === 0)) {
+    throw new ValidationError("vouchers must be empty if and only if the amount is 0.");
+  }
+
+  const nextEventDatum: EventDatum = { ...event, vouchersPerTicket: amount, vouchers };
   const parts = buildEventContinuationParts({
     eventUtxo: input.eventUtxo,
     nextEventDatum,
-    action: { kind: "UpdateVouchers", amount },
+    action: { kind: "UpdateVouchers", vouchers, amount },
     scripts: input.scripts,
     eventReferenceScript: input.eventReferenceScript,
     preserveScriptRefCode: input.preserveScriptRefCode,

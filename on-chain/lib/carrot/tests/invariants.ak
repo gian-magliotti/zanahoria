@@ -7,13 +7,13 @@
 use aiken/collection/list
 use cardano/assets.{Assets}
 use cardano/transaction.{Input, Output, Transaction}
-use carrot/cip68.{reference_token_name, user_token_name, voucher_token_name}
+use carrot/cip68.{reference_token_name, user_token_name}
 use carrot/escrow.{validate_escrow_spend, validate_release}
 use carrot/fixtures/base.{
-  buyer, distribution_date, escrow_script, event_date, event_policy, key_output,
-  mock_input, mock_ref, mock_tx, organizer, reference_script, sample_config,
-  script_output, settings_name, settings_policy, staff_a, stranger,
-  tickets_script, with_event_ref, with_input, with_mint, with_output,
+  buyer, distribution_date, drink, escrow_script, event_date, event_policy,
+  key_output, mock_input, mock_ref, mock_tx, organizer, reference_script,
+  sample_config, script_output, settings_name, settings_policy, staff_a,
+  stranger, tickets_script, with_event_ref, with_input, with_mint, with_output,
   with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/escrow.{
@@ -61,7 +61,7 @@ fn ticket(listed: Option<Int>) -> TicketDatum {
 fn ticket_value(vouchers: Int) -> Assets {
   assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, user_token_name(number), 1)
-    |> assets.add(event_policy, voucher_token_name, vouchers)
+    |> assets.add(event_policy, drink, vouchers)
 }
 
 fn ticket_input(datum: TicketDatum, vouchers: Int) -> Input {
@@ -89,7 +89,7 @@ fn reference_input() -> Input {
 fn burn_pair(vouchers: Int) -> Assets {
   assets.from_asset(event_policy, user_token_name(number), -1)
     |> assets.add(event_policy, reference_token_name(number), -1)
-    |> assets.add(event_policy, voucher_token_name, -vouchers)
+    |> assets.add(event_policy, drink, -vouchers)
 }
 
 /// The ticket's whole value, out of the contract, to `buyer`'s wallet.
@@ -330,14 +330,14 @@ test inv6_redeem_without_settings() {
   let tx = mock_tx()
     |> with_input(ticket_input(datum, 2))
     |> with_output(ticket_next(datum, 1))
-    |> with_mint(assets.from_asset(event_policy, voucher_token_name, -1))
+    |> with_mint(assets.from_asset(event_policy, drink, -1))
     |> with_event_ref(event())
     |> with_signer(staff_a)
     |> with_signer(buyer)
     |> with_validity(None, Some(distribution_date - 1))
   and {
     without_settings_ref(tx),
-    validate_redeem(datum, 1, mock_ref(0), tx),
+    validate_redeem(datum, "DRINK", 1, mock_ref(0), tx),
   }
 }
 

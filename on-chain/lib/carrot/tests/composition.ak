@@ -11,17 +11,15 @@ use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
-use carrot/cip68.{
-  lot_token_name, reference_token_name, user_token_name, voucher_token_name,
-}
+use carrot/cip68.{lot_token_name, reference_token_name, user_token_name}
 use carrot/escrow.{
   release_shares, validate_escrow_spend, validate_escrow_withdraw,
 }
 use carrot/fixtures/base.{
-  buyer, distribution_date, escrow_script, event_date, event_script, mock_ref,
-  platform_pkh, reference_script, sample_config, settings_name, settings_policy,
-  staff_a, stranger, tickets_script, with_event_ref, with_reference_input,
-  with_settings, with_signer, with_validity,
+  buyer, distribution_date, drink, escrow_script, event_date, event_script,
+  merch, mock_ref, platform_pkh, reference_script, sample_config, settings_name,
+  settings_policy, staff_a, stranger, tickets_script, with_event_ref,
+  with_reference_input, with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/escrow.{
   distributing_event, escrow_batch, escrow_utxo, release_tx,
@@ -87,7 +85,7 @@ fn wallet_utxo(index: Int, policy: PolicyId, n: Int, v: Int) -> Input {
       address: from_verification_key(holder),
       value: ada(2_000_000)
         |> assets.add(policy, user_token_name(n), 1)
-        |> assets.add(policy, voucher_token_name, v),
+        |> assets.add(policy, drink, v),
       datum: NoDatum,
       reference_script: None,
     },
@@ -140,7 +138,7 @@ fn all_pass(
 test burn_ticket_with_reference_and_vouchers() {
   let t = tx(
     [wallet_utxo(0, policy_e, 24, 2), reference_utxo(1, policy_e, 24)],
-    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)]),
   )
   all_pass(validate_burn_ticket, [out_ref(1)], t)
 }
@@ -239,7 +237,7 @@ test buy_mint_only_accepted_by_mint_ticket() {
     [
       (policy_e, user_token_name(24), 1),
       (policy_e, reference_token_name(24), 1),
-      (policy_e, voucher_token_name, 3),
+      (policy_e, drink, 3),
     ],
   )
   and {
@@ -268,7 +266,7 @@ test buy_cannot_release_a_reference() fail {
 test redeem_cannot_release_a_reference() fail {
   let t = tx(
     [wallet_utxo(0, policy_e, 24, 3), reference_utxo(1, policy_e, 24)],
-    [(policy_e, voucher_token_name, -2)],
+    [(policy_e, drink, -2)],
   )
   all_pass(validate_redeem_voucher, [out_ref(1)], t)
 }
@@ -296,7 +294,7 @@ fn ticket_datum(n: Int, listed: Option<Int>) -> TicketDatum {
 fn ticket_value(n: Int, v: Int) -> Assets {
   ada(2_000_000)
     |> assets.add(policy_e, user_token_name(n), 1)
-    |> assets.add(policy_e, voucher_token_name, v)
+    |> assets.add(policy_e, drink, v)
 }
 
 fn ticket_output(value: Assets, datum: TicketDatum) -> Output {
@@ -433,7 +431,7 @@ test list_cannot_burn_a_voucher() {
       [ticket_utxo(0, 24, None)],
       [ticket_output(ticket_value(24, 1), ticket_datum(24, Some(5_000_000)))],
     ),
-    mint: mint_of([(policy_e, voucher_token_name, -1)]),
+    mint: mint_of([(policy_e, drink, -1)]),
   }
     |> with_settings(sample_config())
   and {
@@ -450,9 +448,7 @@ test unlist_and_burn_mint_is_otherwise_valid() {
       [ticket_utxo(0, 24, Some(5_000_000)), reference_utxo(1, policy_e, 24)],
       [],
     ),
-    mint: mint_of(
-      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
-    ),
+    mint: mint_of(list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)])),
   }
   all_pass(validate_burn_ticket, [out_ref(1)], t)
 }
@@ -465,9 +461,7 @@ test unlist_cannot_burn_the_ticket() fail {
       [ticket_utxo(0, 24, Some(5_000_000)), reference_utxo(1, policy_e, 24)],
       [],
     ),
-    mint: mint_of(
-      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
-    ),
+    mint: mint_of(list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)])),
   }
   unlist_ok(0, 24, 5_000_000, t)
 }
@@ -631,9 +625,7 @@ test buy_resale_with_burn_of_a_wallet_ticket() {
         paid(platform_pkh, 100_000),
       ],
     ),
-    mint: mint_of(
-      list.concat(burn_pair(policy_e, 7), [(policy_e, voucher_token_name, -1)]),
-    ),
+    mint: mint_of(list.concat(burn_pair(policy_e, 7), [(policy_e, drink, -1)])),
   }
   and {
     buy_ok(0, 24, 11_000_000, t),
@@ -653,11 +645,80 @@ test buy_resale_and_burn_the_bought_ticket() fail {
         paid(platform_pkh, 100_000),
       ],
     ),
-    mint: mint_of(
-      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
-    ),
+    mint: mint_of(list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)])),
   }
   buy_ok(0, 24, 11_000_000, t)
+}
+
+// --- Voucher types: lot.Buy + MintTicket (L2.12) ---------------------------
+// A real purchase with the round of `["DRINK", "MERCH", "DRINK"]` and two
+// vouchers per ticket. Ticket 2 takes indices 2, 3 → DRINK, DRINK; ticket 3
+// takes 4, 5 → MERCH, DRINK.
+
+fn typed_lot_buy(sold: Int, tx: Transaction) -> Bool {
+  validate_buy(
+    LotParams {
+      settings_policy,
+      settings_name,
+      tickets_script,
+      reference_script,
+      escrow_script,
+    },
+    LotDatum { event_policy: policy_e, first: 1, last: 3, sold },
+    buyer,
+    mock_ref(20),
+    tx,
+  )
+}
+
+fn typed_event() -> EventDatum {
+  EventDatum {
+    ..new_event(25, 10, []),
+    vouchers: ["DRINK", "MERCH", "DRINK"],
+    vouchers_per_ticket: 2,
+  }
+}
+
+test buy_with_voucher_types_runs_lot_and_policy() {
+  let t = lot_fixtures.buy_tx(typed_event(), 1, 3, 2)
+  and {
+    assets.quantity_of(t.mint, policy_e, merch) == 1,
+    assets.quantity_of(t.mint, policy_e, drink) == 1,
+    typed_lot_buy(2, t),
+    validate_mint_ticket(policy_e, t),
+    !validate_redeem_voucher(policy_e, t),
+    !validate_burn_ticket(policy_e, t),
+  }
+}
+
+/// The buyer of ticket 3 takes ticket 2's DRINK, DRINK instead of its MERCH,
+/// DRINK (mint and ticket output agree). `MintTicket` accepts the shape;
+/// `lot.Buy` refuses it.
+test buy_with_the_wrong_voucher_types_is_rejected() {
+  let t = lot_fixtures.buy_tx(typed_event(), 1, 3, 2)
+  let swap = fn(value) {
+    value
+      |> assets.add(policy_e, merch, -1)
+      |> assets.add(policy_e, drink, 1)
+  }
+  let cheat = Transaction {
+    ..t,
+    mint: swap(t.mint),
+    outputs: list.map(
+      t.outputs,
+      fn(o) {
+        if assets.quantity_of(o.value, policy_e, merch) == 1 {
+          Output { ..o, value: swap(o.value) }
+        } else {
+          o
+        }
+      },
+    ),
+  }
+  and {
+    validate_mint_ticket(policy_e, cheat),
+    !typed_lot_buy(2, cheat),
+  }
 }
 
 /// Issue #1: a primary sale and a resale in one tx would let the single
@@ -733,7 +794,7 @@ fn door_tx(inputs: List<Input>, outputs: List<Output>, burn: Int) -> Transaction
     ..placeholder,
     inputs,
     outputs,
-    mint: mint_of([(policy_e, voucher_token_name, -burn)]),
+    mint: mint_of([(policy_e, drink, -burn)]),
   }
     |> with_event_ref(door_event())
     |> with_signer(staff_a)
@@ -751,7 +812,7 @@ fn redeem_ok(
   amount: Int,
   t: Transaction,
 ) -> Bool {
-  validate_redeem(ticket_datum(n, listed), amount, out_ref(index), t)
+  validate_redeem(ticket_datum(n, listed), "DRINK", amount, out_ref(index), t)
 }
 
 /// Both scripts of a redemption pass: 2 of 3 vouchers burnt.
@@ -767,13 +828,79 @@ test redeem_runs_tickets_and_policy() {
   }
 }
 
+// --- Voucher types: Redeem + RedeemVoucher (L2.12) -------------------------
+// Ticket 24 holds 3 DRINK and 2 MERCH.
+
+fn typed_ticket_value(entries: List<(AssetName, Int)>) -> Assets {
+  list.foldl(
+    entries,
+    ada(2_000_000) |> assets.add(policy_e, user_token_name(24), 1),
+    fn((name, q), acc) { assets.add(acc, policy_e, name, q) },
+  )
+}
+
+fn typed_door_tx(
+  burn: List<(AssetName, Int)>,
+  kept: List<(AssetName, Int)>,
+) -> Transaction {
+  Transaction {
+    ..door_tx(
+      [
+        Input {
+          output_reference: out_ref(0),
+          output: ticket_output(
+            typed_ticket_value([(drink, 3), (merch, 2)]),
+            ticket_datum(24, None),
+          ),
+        },
+      ],
+      [ticket_output(typed_ticket_value(kept), ticket_datum(24, None))],
+      0,
+    ),
+    mint: mint_of(list.map(burn, fn((name, q)) { (policy_e, name, q) })),
+  }
+}
+
+fn typed_redeem(code: ByteArray, amount: Int, t: Transaction) -> Bool {
+  validate_redeem(ticket_datum(24, None), code, amount, out_ref(0), t)
+}
+
+/// One MERCH redeemed: both scripts pass and the DRINKs stay.
+test redeem_one_voucher_type_runs_tickets_and_policy() {
+  let t = typed_door_tx([(merch, -1)], [(drink, 3), (merch, 1)])
+  and {
+    typed_redeem("MERCH", 1, t),
+    validate_redeem_voucher(policy_e, t),
+  }
+}
+
+/// Two types burnt in one tx: `RedeemVoucher` and `Redeem` both refuse.
+test redeem_two_voucher_types_is_rejected() {
+  let t = typed_door_tx([(drink, -1), (merch, -1)], [(drink, 2), (merch, 1)])
+  and {
+    !validate_redeem_voucher(policy_e, t),
+    !typed_redeem("MERCH", 1, t),
+    !typed_redeem("DRINK", 1, t),
+  }
+}
+
+/// The redeemer names MERCH but a DRINK is burnt: `E` accepts the burn,
+/// `tickets` does not.
+test redeem_another_voucher_type_than_the_redeemer_is_rejected() {
+  let t = typed_door_tx([(drink, -1)], [(drink, 2), (merch, 2)])
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !typed_redeem("MERCH", 1, t),
+  }
+}
+
 /// Continuation of ticket `n` holding `v` vouchers.
 fn ticket_next_with(n: Int, listed: Option<Int>, v: Int) -> Output {
   ticket_output(ticket_value(n, v), ticket_datum(n, listed))
 }
 
 /// EC-L2-12: two tickets, a single aggregated burn of 2. `E` accepts the
-/// burn and each `Redeem` alone would see `{VOUCHER: -2}` with its
+/// burn and each `Redeem` alone would see `{VOUCHER_DRINK: -2}` with its
 /// continuation emptied; the other 2 vouchers go to a wallet. Both spends
 /// are rejected (one ticket per tx).
 test redeem_two_tickets_one_aggregated_burn_is_rejected() {
@@ -784,7 +911,7 @@ test redeem_two_tickets_one_aggregated_burn_is_rejected() {
       ticket_next_with(2, None, 0),
       Output {
         address: from_verification_key(buyer),
-        value: ada(2_000_000) |> assets.add(policy_e, voucher_token_name, 2),
+        value: ada(2_000_000) |> assets.add(policy_e, drink, 2),
         datum: NoDatum,
         reference_script: None,
       },
@@ -846,7 +973,7 @@ test redeem_staff_own_ticket_is_rejected() {
   }
   and {
     validate_redeem_voucher(policy_e, t),
-    !validate_redeem(datum, 2, out_ref(0), t),
+    !validate_redeem(datum, "DRINK", 2, out_ref(0), t),
   }
 }
 
@@ -947,7 +1074,7 @@ test withdraw_then_burn_ticket_reference_and_vouchers() {
     |> with_validity(Some(distribution_date), None)
   let tx_b = tx(
     [withdrawn, reference_utxo(1, policy_e, 24)],
-    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)]),
   )
   and {
     validate_withdraw(datum, out_ref(0), tx_a),
@@ -1138,7 +1265,7 @@ test refund_withdraw_and_burn_in_one_tx() {
       },
       reference_utxo(1, policy_e, 24),
     ],
-    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    list.concat(burn_pair(policy_e, 24), [(policy_e, drink, -2)]),
     holder,
   )
   and {

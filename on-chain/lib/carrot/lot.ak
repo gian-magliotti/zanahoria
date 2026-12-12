@@ -2,28 +2,30 @@
 //// `E."LOT"` and a range of ticket numbers with its own counter, so up to K
 //// purchases fit in one block.
 
+use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
+use aiken/fuzz
+use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction,
 }
-use carrot/cip68.{
-  lot_token_name, reference_token_name, user_token_name, voucher_token_name,
-}
+use carrot/cip68.{lot_token_name, reference_token_name, user_token_name}
 use carrot/fixtures/base.{
-  buyer, distribution_date, escrow_script, event_date, event_policy,
-  event_ref_input, key_output, long_pkh, lot_script, mock_input, mock_ref,
-  other_policy, platform_pkh, reference_script, sample_config, settings_input,
-  settings_name, settings_policy, short_pkh, signed_only_by, stranger,
-  tickets_script, with_input, with_settings, with_validity,
+  buyer, distribution_date, drink, escrow_script, event_date, event_policy,
+  event_ref_input, food, key_output, long_pkh, lot_script, merch, mock_input,
+  mock_ref, other_policy, platform_pkh, reference_script, sample_config,
+  settings_input, settings_name, settings_policy, short_pkh, signed_only_by,
+  stranger, tickets_script, with_input, with_settings, with_validity,
 }
 use carrot/fixtures/event.{
   close_lots_tx, lot_input, lot_output, new_event, one_hour,
 }
 use carrot/fixtures/lot.{
-  buy_tx, escrow_datum, escrow_output, ticket_datum, ticket_output,
+  buy_tx, escrow_datum, escrow_output, round_vouchers, ticket_datum,
+  ticket_output,
 }
 use carrot/platform
 use carrot/ticket_mint
@@ -140,7 +142,6 @@ pub fn validate_buy(
   let policy = datum.event_policy
   let event = utils.event_ref(tx, policy)
   let n = datum.first + datum.sold
-  let v = event.vouchers_per_ticket
   let user_name = cip68.user_token_name(n)
   let reference_name = cip68.reference_token_name(n)
   let continuation = utils.continuing_output(
@@ -151,8 +152,13 @@ pub fn validate_buy(
   )
   expect InlineDatum(next) = continuation.datum
   let next_lot: Data = LotDatum { ..datum, sold: datum.sold + 1 }
-  let tickets: Assets = assets.from_asset(policy, user_name, 1)
-    |> assets.add(policy, voucher_token_name, v)
+  let tickets: Assets = utils.ticket_vouchers(
+    policy,
+    event.vouchers,
+    event.vouchers_per_ticket,
+    n,
+  )
+    |> assets.add(policy, user_name, 1)
   let minted: Assets = tickets |> assets.add(policy, reference_name, 1)
   and {
     !config.paused,
@@ -495,10 +501,10 @@ test buy_with_two_vouchers() {
 }
 
 test buy_without_vouchers() {
-  let event = EventDatum { ..on_sale(), vouchers_per_ticket: 0 }
+  let event = EventDatum { ..on_sale(), vouchers_per_ticket: 0, vouchers: [] }
   let tx = buy_tx(event, 1, 3, 1)
-  // No VOUCHER entry anywhere.
-  assets.quantity_of(tx.mint, event_policy, voucher_token_name) == 0 && run_buy(
+  // No voucher entry anywhere.
+  assets.quantity_of(tx.mint, event_policy, drink) == 0 && run_buy(
     buy_lot(),
     tx,
   )
@@ -685,10 +691,7 @@ test buy_minting_more_vouchers_fails() fail {
   let tx = valid_buy()
   run_buy(
     buy_lot(),
-    Transaction {
-      ..tx,
-      mint: tx.mint |> assets.add(event_policy, voucher_token_name, 1),
-    },
+    Transaction { ..tx, mint: tx.mint |> assets.add(event_policy, drink, 1) },
   )
 }
 
@@ -696,10 +699,7 @@ test buy_minting_no_vouchers_fails() fail {
   let tx = valid_buy()
   run_buy(
     buy_lot(),
-    Transaction {
-      ..tx,
-      mint: tx.mint |> assets.add(event_policy, voucher_token_name, -2),
-    },
+    Transaction { ..tx, mint: tx.mint |> assets.add(event_policy, drink, -2) },
   )
 }
 
@@ -740,7 +740,7 @@ test buy_ticket_without_its_vouchers_fails() fail {
   let bare = Output {
     ..output_at(tx, ticket_at),
     value: output_at(tx, ticket_at).value
-      |> assets.add(event_policy, voucher_token_name, -2),
+      |> assets.add(event_policy, drink, -2),
   }
   run_buy(buy_lot(), replace_output(tx, ticket_at, bare))
 }
@@ -1021,9 +1021,242 @@ test buy_passes_lot_and_mint_ticket() {
 }
 
 test buy_without_vouchers_passes_lot_and_mint_ticket() {
-  let event = EventDatum { ..on_sale(), vouchers_per_ticket: 0 }
+  let event = EventDatum { ..on_sale(), vouchers_per_ticket: 0, vouchers: [] }
   let tx = buy_tx(event, 1, 3, 1)
   run_buy(buy_lot(), tx) && ticket_mint.validate_mint_ticket(event_policy, tx)
+}
+
+// --- Voucher types, round-robin (L2.12) -----------------------------------------
+// Ticket `n` gets `vouchers[((n-1)·per_ticket + i) mod len]` for `i` in
+// `0..per_ticket-1`, repeats summed. Expected values are written out.
+
+fn round_event(vouchers: List<ByteArray>, per_ticket: Int) -> EventDatum {
+  EventDatum { ..on_sale(), vouchers, vouchers_per_ticket: per_ticket }
+}
+
+/// Lot `[1, 20]` with `n - 1` sold, so the sale is ticket `n`.
+fn round_buy(event: EventDatum, n: Int) -> Transaction {
+  buy_tx(event, 1, 20, n - 1)
+}
+
+/// The sale of ticket `n` passes `lot.Buy` and `MintTicket`, and mints
+/// exactly `expected` vouchers besides the pair; the ticket output holds them.
+fn sells_with(event: EventDatum, n: Int, expected: Assets) -> Bool {
+  let tx = round_buy(event, n)
+  let pair = assets.from_asset(event_policy, user_token_name(n), 1)
+    |> assets.add(event_policy, reference_token_name(n), 1)
+  and {
+    tx.mint == assets.merge(pair, expected),
+    assets.without_lovelace(output_at(tx, ticket_at).value) == assets.merge(
+      assets.from_asset(event_policy, user_token_name(n), 1),
+      expected,
+    ),
+    run_buy(lot_datum(1, 20, n - 1), tx),
+    ticket_mint.validate_mint_ticket(event_policy, tx),
+  }
+}
+
+fn vouchers_of(entries: List<(AssetName, Int)>) -> Assets {
+  list.foldl(
+    entries,
+    assets.zero,
+    fn((name, q), acc) { assets.add(acc, event_policy, name, q) },
+  )
+}
+
+test buy_round_empty_list() {
+  sells_with(round_event([], 0), 5, assets.zero)
+}
+
+test buy_round_single_type() {
+  list.all(
+    [1, 2, 7],
+    fn(n) {
+      sells_with(round_event(["DRINK"], 3), n, vouchers_of([(drink, 3)]))
+    },
+  )
+}
+
+/// The issue's example: of every 3 tickets, 2 bring DRINK and 1 MERCH; ticket
+/// 4 starts the round again.
+test buy_round_full_cycle() {
+  let event = round_event(["DRINK", "DRINK", "MERCH"], 1)
+  and {
+    sells_with(event, 1, vouchers_of([(drink, 1)])),
+    sells_with(event, 2, vouchers_of([(drink, 1)])),
+    sells_with(event, 3, vouchers_of([(merch, 1)])),
+    sells_with(event, 4, vouchers_of([(drink, 1)])),
+    sells_with(event, 6, vouchers_of([(merch, 1)])),
+  }
+}
+
+/// A ticket's window wraps around the end of the list.
+test buy_round_window_wraps_the_list() {
+  let event = round_event(["DRINK", "MERCH", "FOOD"], 2)
+  and {
+    // Indices 0, 1.
+    sells_with(event, 1, vouchers_of([(drink, 1), (merch, 1)])),
+    // Indices 2, 3 → FOOD, DRINK.
+    sells_with(event, 2, vouchers_of([(food, 1), (drink, 1)])),
+    // Indices 4, 5 → MERCH, FOOD.
+    sells_with(event, 3, vouchers_of([(merch, 1), (food, 1)])),
+    // Indices 6, 7: the round starts again.
+    sells_with(event, 4, vouchers_of([(drink, 1), (merch, 1)])),
+  }
+}
+
+/// A repeated code adds up within one ticket.
+test buy_round_repeated_codes_add_up() {
+  let event = round_event(["DRINK", "MERCH", "DRINK"], 3)
+  sells_with(event, 1, vouchers_of([(drink, 2), (merch, 1)]))
+}
+
+/// More vouchers per ticket than codes: whole rounds plus a remainder.
+test buy_round_more_per_ticket_than_codes() {
+  let event = round_event(["DRINK", "MERCH"], 5)
+  and {
+    // Indices 0..4: D M D M D.
+    sells_with(event, 1, vouchers_of([(drink, 3), (merch, 2)])),
+    // Indices 5..9: M D M D M.
+    sells_with(event, 2, vouchers_of([(drink, 2), (merch, 3)])),
+  }
+}
+
+/// The buyer swaps its DRINK for a MERCH (mint and ticket output agree).
+test buy_round_minting_a_type_that_is_not_its_own_fails() fail {
+  let event = round_event(["DRINK", "MERCH"], 1)
+  // Ticket 1 gets DRINK.
+  let tx = round_buy(event, 1)
+  let swapped = tx.mint
+    |> assets.add(event_policy, drink, -1)
+    |> assets.add(event_policy, merch, 1)
+  let ticket = output_at(tx, ticket_at)
+  let moved = Output {
+    ..ticket,
+    value: ticket.value
+      |> assets.add(event_policy, drink, -1)
+      |> assets.add(event_policy, merch, 1),
+  }
+  run_buy(
+    lot_datum(1, 20, 0),
+    Transaction { ..replace_output(tx, ticket_at, moved), mint: swapped },
+  )
+}
+
+/// The buyer mints, on top of its own, a type that the round gives to the
+/// next ticket. `MintTicket` alone accepts it; `lot.Buy` does not.
+test buy_round_minting_an_extra_type_fails() {
+  let event = round_event(["DRINK", "MERCH"], 1)
+  let tx = round_buy(event, 1)
+  let ticket = output_at(tx, ticket_at)
+  let extra = Output {
+    ..ticket,
+    value: ticket.value |> assets.add(event_policy, merch, 1),
+  }
+  let cheat = Transaction {
+    ..replace_output(tx, ticket_at, extra),
+    mint: tx.mint |> assets.add(event_policy, merch, 1),
+  }
+  and {
+    ticket_mint.validate_mint_ticket(event_policy, cheat),
+    !run_buy(lot_datum(1, 20, 0), cheat),
+  }
+}
+
+/// The mint is right but the ticket output keeps another type.
+test buy_round_ticket_output_with_another_type_fails() fail {
+  let event = round_event(["DRINK", "MERCH"], 1)
+  let tx = round_buy(event, 2)
+  let ticket = output_at(tx, ticket_at)
+  let moved = Output {
+    ..ticket,
+    value: ticket.value
+      |> assets.add(event_policy, merch, -1)
+      |> assets.add(event_policy, drink, 1),
+  }
+  run_buy(lot_datum(1, 20, 1), replace_output(tx, ticket_at, moved))
+}
+
+/// The sale of ticket `n` built without enumerating the vouchers one by one
+/// (`buy_tx` does, through `round_vouchers`), so a test's ExUnits are close
+/// to the validator's own cost: a sale without vouchers, plus the vouchers
+/// from `utils.ticket_vouchers`, with `event` as the event reference.
+fn cheap_round_buy(event: EventDatum, n: Int) -> Transaction {
+  let tx = round_buy(
+    EventDatum { ..event, vouchers_per_ticket: 0, vouchers: [] },
+    n,
+  )
+  let vouchers = utils.ticket_vouchers(
+    event_policy,
+    event.vouchers,
+    event.vouchers_per_ticket,
+    n,
+  )
+  let ticket = output_at(tx, ticket_at)
+  expect [settings, _event] = tx.reference_inputs
+  Transaction {
+    ..replace_output(
+      tx,
+      ticket_at,
+      Output { ..ticket, value: assets.merge(ticket.value, vouchers) },
+    ),
+    mint: assets.merge(tx.mint, vouchers),
+    reference_inputs: [settings, event_ref_input(event)],
+  }
+}
+
+fn ten_codes() -> List<ByteArray> {
+  ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+}
+
+/// ExUnits: ten codes and 1_000_000 vouchers per ticket. The round is
+/// computed per code, so the cost does not grow with `vouchers_per_ticket`.
+test buy_round_ten_codes_1_000_000_per_ticket() {
+  let event = round_event(ten_codes(), 1_000_000)
+  let tx = cheap_round_buy(event, 7)
+  and {
+    assets.quantity_of(tx.mint, event_policy, "VOUCHER_A") == 100_000,
+    run_buy(lot_datum(1, 20, 6), tx),
+  }
+}
+
+/// ExUnits baseline for the test above.
+test buy_round_ten_codes_one_per_ticket() {
+  run_buy(lot_datum(1, 20, 6), cheap_round_buy(round_event(ten_codes(), 1), 7))
+}
+
+test buy_round_one_code_one_per_ticket() {
+  run_buy(lot_datum(1, 20, 6), cheap_round_buy(round_event(["A"], 1), 7))
+}
+
+test buy_round_without_vouchers() {
+  run_buy(lot_datum(1, 20, 6), cheap_round_buy(round_event([], 0), 7))
+}
+
+/// `cheap_round_buy` builds the same tx as `round_buy`.
+test cheap_round_buy_is_round_buy() {
+  let event = round_event(["DRINK", "MERCH", "DRINK"], 4)
+  cheap_round_buy(event, 5) == round_buy(event, 5)
+}
+
+/// `utils.ticket_vouchers` (per code) agrees with the voucher-by-voucher
+/// enumeration of the spec (`fixtures/lot.round_vouchers`).
+test prop_round_matches_the_enumeration(
+  (codes, per_ticket, n) via fuzz.tuple3(
+    fuzz.list_between(
+      fuzz.one_of(["DRINK", "MERCH", "FOOD", "A", "ABCDEFGHIJKLMNOP"]),
+      1,
+      10,
+    ),
+    fuzz.int_between(0, 40),
+    fuzz.int_between(1, 1_000),
+  ),
+) {
+  utils.ticket_vouchers(event_policy, codes, per_ticket, n) == round_vouchers(
+    codes,
+    per_ticket,
+    n,
+  )
 }
 
 // ------------------------------------------------------------------ vectors
@@ -1049,6 +1282,54 @@ test vector_max_price_rounds_down() {
 
 test vector_max_price_double() {
   max_price_of(5_000_000, 10_000) == 10000000
+}
+
+// Asserted against the ticket_vouchers vectors of spec/vectors/formulas.json
+// (L2.12): `[code, quantity]` per type, in ascending order of the code.
+
+fn ticket_vouchers_of(
+  codes: List<ByteArray>,
+  per_ticket: Int,
+  n: Int,
+) -> Pairs<ByteArray, Int> {
+  utils.ticket_vouchers(event_policy, codes, per_ticket, n)
+    |> assets.tokens(event_policy)
+    |> dict.to_pairs
+    |> list.map(fn(Pair(name, q)) { Pair(bytearray.drop(name, 8), q) })
+}
+
+test vector_ticket_vouchers_empty() {
+  ticket_vouchers_of([], 0, 7) == []
+}
+
+test vector_ticket_vouchers_cycle_ticket_3() {
+  ticket_vouchers_of([#"4452494e4b", #"4452494e4b", #"4d45524348"], 1, 3) == [
+    Pair(#"4d45524348", 1),
+  ]
+}
+
+test vector_ticket_vouchers_cycle_ticket_4() {
+  ticket_vouchers_of([#"4452494e4b", #"4452494e4b", #"4d45524348"], 1, 4) == [
+    Pair(#"4452494e4b", 1),
+  ]
+}
+
+test vector_ticket_vouchers_window_wraps() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348", #"464f4f44"], 2, 2) == [
+    Pair(#"4452494e4b", 1), Pair(#"464f4f44", 1),
+  ]
+}
+
+test vector_ticket_vouchers_repeats_add_up() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348", #"4452494e4b"], 3, 1) == [
+    Pair(#"4452494e4b", 2), Pair(#"4d45524348", 1),
+  ]
+}
+
+test vector_ticket_vouchers_more_than_codes() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348"], 5, 2) == [
+    Pair(#"4452494e4b", 2), Pair(#"4d45524348", 3),
+  ]
 }
 
 // ------------------------------------------------------------ invariants

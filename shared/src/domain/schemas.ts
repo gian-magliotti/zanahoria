@@ -6,6 +6,8 @@ import {
   HASH_28_HEX_LENGTH,
   MAX_LOTS,
   MAX_STAFF,
+  MAX_VOUCHER_CODE_BYTES,
+  MAX_VOUCHER_CODES,
   MIN_TICKET_PRICE,
 } from "./constants.js";
 
@@ -22,6 +24,31 @@ export const pkhSchema = hexHash28Schema;
 export const assetNameSchema = z
   .string()
   .regex(/^([0-9a-f]{2})*$/, "Expected even-length lowercase hex asset name");
+
+/** A voucher code (L2.12): 1 to 16 bytes, hex. */
+export const voucherCodeSchema = z
+  .string()
+  .regex(
+    new RegExp(`^([0-9a-f]{2}){1,${MAX_VOUCHER_CODE_BYTES}}$`),
+    `Expected a voucher code of 1 to ${MAX_VOUCHER_CODE_BYTES} bytes (lowercase hex)`,
+  );
+
+export const voucherCodesSchema = z.array(voucherCodeSchema).max(MAX_VOUCHER_CODES);
+
+/** `vouchers` is empty iff `vouchersPerTicket == 0` (spec §7.1, L2.12). */
+function validateVoucherList(
+  vouchers: readonly string[],
+  vouchersPerTicket: number,
+  ctx: z.RefinementCtx,
+): void {
+  if ((vouchers.length === 0) !== (vouchersPerTicket === 0)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["vouchers"],
+      message: "vouchers must be empty if and only if vouchersPerTicket is 0",
+    });
+  }
+}
 
 export const currencySchema = z.object({
   policy: z.union([z.literal(""), policyIdSchema]),
@@ -98,6 +125,7 @@ export const createEventInputSchema = z
     maxTickets: z.number().int().min(1),
     lotCount: z.number().int().min(1).max(MAX_LOTS).optional(),
     vouchersPerTicket: z.number().int().min(0),
+    vouchers: voucherCodesSchema.optional(),
     staff: z.array(staffMemberInputSchema).max(MAX_STAFF),
     eventDate: z.number().int().positive(),
     distributionDate: z.number().int().positive(),
@@ -118,6 +146,7 @@ export const createEventInputSchema = z
         message: "eventDate must be <= distributionDate",
       });
     }
+    if (val.vouchers !== undefined) validateVoucherList(val.vouchers, val.vouchersPerTicket, ctx);
     validateStaffList(val.staff, ctx);
   });
 
@@ -136,6 +165,7 @@ export const eventDatumSchema = z
     eventDate: z.number().int().positive(),
     distributionDate: z.number().int().positive(),
     status: eventStatusSchema,
+    vouchers: voucherCodesSchema,
   })
   .superRefine((val, ctx) => {
     const maxAllowedLots = Math.min(val.maxTickets, MAX_LOTS);
@@ -153,6 +183,7 @@ export const eventDatumSchema = z
         message: "eventDate must be <= distributionDate",
       });
     }
+    validateVoucherList(val.vouchers, val.vouchersPerTicket, ctx);
     validateStaffList(val.staff, ctx);
   });
 

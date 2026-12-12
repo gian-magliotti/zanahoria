@@ -1,9 +1,11 @@
 //// Primary sale fixtures: a valid `Buy` transaction that each test mutates in
 //// exactly one way, and the ticket, reference and escrow outputs it creates.
 
+use aiken/collection/list
+use aiken/primitive/bytearray
 use cardano/assets.{Assets}
 use cardano/transaction.{Output, Transaction}
-use carrot/cip68.{reference_token_name, user_token_name, voucher_token_name}
+use carrot/cip68.{reference_token_name, user_token_name}
 use carrot/fixtures/base.{
   buyer, escrow_script, event_policy, key_output, mock_input, mock_tx,
   platform_pkh, reference_script, sample_config, script_output, tickets_script,
@@ -32,8 +34,37 @@ pub fn ticket_datum(event: EventDatum, n: Int, owner: ByteArray) -> TicketDatum 
 
 /// Non-ADA value of the ticket output: `222(n)` and the event's vouchers.
 pub fn ticket_tokens(event: EventDatum, n: Int) -> Assets {
-  assets.from_asset(event_policy, user_token_name(n), 1)
-    |> assets.add(event_policy, voucher_token_name, event.vouchers_per_ticket)
+  assets.merge(
+    assets.from_asset(event_policy, user_token_name(n), 1),
+    round_vouchers(event.vouchers, event.vouchers_per_ticket, n),
+  )
+}
+
+/// The vouchers of ticket `n` (§7.3, L2.12), enumerated one by one as the
+/// spec words it (it does not reuse `utils.ticket_vouchers`): for `i` in
+/// `0..per_ticket-1`, one `"VOUCHER_" ++ vouchers[((n-1)·per_ticket + i) mod
+/// len]`, repeats summed.
+pub fn round_vouchers(
+  vouchers: List<ByteArray>,
+  per_ticket: Int,
+  n: Int,
+) -> Assets {
+  let len = list.length(vouchers)
+  if len == 0 {
+    assets.zero
+  } else {
+    list.foldl(
+      list.range(0, per_ticket - 1),
+      assets.zero,
+      fn(i, acc) {
+        expect Some(code) = list.at(
+          vouchers,
+          ( ( n - 1 ) * per_ticket + i ) % len,
+        )
+        assets.add(acc, event_policy, bytearray.concat("VOUCHER_", code), 1)
+      },
+    )
+  }
 }
 
 pub fn ticket_output(event: EventDatum, n: Int) -> Output {

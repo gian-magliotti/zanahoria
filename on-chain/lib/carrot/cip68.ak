@@ -2,7 +2,8 @@
 ////
 //// Tickets follow CIP-68: the user token (label 222) and the reference NFT
 //// (label 100) share the suffix `ascii(n)`, the decimal ticket number without
-//// leading zeros. The other names are fixed.
+//// leading zeros. Each voucher type is `"VOUCHER_" ++ code` (L2.12); the
+//// other names are fixed.
 
 use aiken/cbor
 use aiken/collection/list
@@ -20,7 +21,32 @@ pub const event_token_name: AssetName = "EVENT"
 
 pub const lot_token_name: AssetName = "LOT"
 
-pub const voucher_token_name: AssetName = "VOUCHER"
+/// Prefix of every voucher name.
+pub const voucher_prefix: ByteArray = "VOUCHER_"
+
+/// Maximum length of a voucher code, in bytes (`EventDatum.vouchers`).
+pub const max_voucher_code_length: Int = 16
+
+/// Whether `code` is a valid voucher code: 1 to 16 bytes, any content.
+pub fn is_voucher_code(code: ByteArray) -> Bool {
+  let length = bytearray.length(code)
+  length >= 1 && length <= max_voucher_code_length
+}
+
+/// `"VOUCHER_" ++ code`. Only meaningful for a valid code (1 to 16 bytes), so
+/// the name is 9 to 24 bytes long.
+pub fn voucher_token_name(code: ByteArray) -> AssetName {
+  bytearray.concat(voucher_prefix, code)
+}
+
+/// Whether `name` is a voucher name: `"VOUCHER_"` followed by a valid code.
+/// It starts with `V` (0x56), so it is never a 222/100 name (0x00…), nor
+/// `EVENT` or `LOT`.
+pub fn is_voucher_name(name: AssetName) -> Bool {
+  bytearray.starts_with(name, voucher_prefix) && is_voucher_code(
+    bytearray.drop(name, 8),
+  )
+}
 
 /// `000de140 ++ ascii(n)`. Only meaningful for `n ≥ 1`.
 pub fn user_token_name(n: Int) -> AssetName {
@@ -114,6 +140,86 @@ test token_names_10() {
   user_token_name(10) == #"000de1403130"
 }
 
+test voucher_token_names() {
+  and {
+    voucher_token_name("DRINK") == "VOUCHER_DRINK",
+    voucher_token_name("A") == #"564f55434845525f41",
+    bytearray.length(voucher_token_name("ABCDEFGHIJKLMNOP")) == 24,
+  }
+}
+
+// ---------------------------------------------------------------- vouchers
+
+test is_voucher_name_accepts_codes_of_1_to_16_bytes() {
+  and {
+    is_voucher_name(voucher_token_name("A")),
+    is_voucher_name(voucher_token_name("DRINK")),
+    is_voucher_name(voucher_token_name("ABCDEFGHIJKLMNOP")),
+    // Any byte is allowed in a code, including `_`, digits and 0x00.
+    is_voucher_name(voucher_token_name("_")),
+    is_voucher_name(voucher_token_name("24")),
+    is_voucher_name(voucher_token_name(#"00ff")),
+  }
+}
+
+test is_voucher_name_rejects_empty_and_long_codes() {
+  and {
+    !is_voucher_name(voucher_prefix),
+    !is_voucher_name(voucher_token_name("ABCDEFGHIJKLMNOPQ")),
+  }
+}
+
+/// The pre-L2.12 single token, the other fixed names, the CIP-68 pair and
+/// look-alikes of the prefix are not vouchers.
+test is_voucher_name_rejects_other_names() {
+  and {
+    !is_voucher_name("VOUCHER"),
+    !is_voucher_name("VOUCHERDRINK"),
+    !is_voucher_name("voucher_DRINK"),
+    !is_voucher_name("XVOUCHER_DRINK"),
+    !is_voucher_name(event_token_name),
+    !is_voucher_name(lot_token_name),
+    !is_voucher_name(user_token_name(24)),
+    !is_voucher_name(reference_token_name(24)),
+    !is_voucher_name(#""),
+  }
+}
+
+test voucher_names_are_not_ticket_names() {
+  and {
+    number_of(voucher_token_name("1")) == None,
+    reference_number_of(voucher_token_name("1")) == None,
+  }
+}
+
+/// Every name accepted is a prefix plus a 1–16 byte code, and that code
+/// round-trips; nothing shorter or longer is accepted.
+test prop_is_voucher_name(code via fuzz.bytearray_between(0, 20)) {
+  let length = bytearray.length(code)
+  let ok = length >= 1 && length <= 16
+  fuzz.label_when(ok, @"valid code", @"invalid code")
+  and {
+    is_voucher_code(code) == ok,
+    is_voucher_name(voucher_token_name(code)) == ok,
+    number_of(voucher_token_name(code)) == None,
+    reference_number_of(voucher_token_name(code)) == None,
+  }
+}
+
+/// Voucher names sort after every 222/100 name: `MintTicket` matches the
+/// pair positionally before the vouchers.
+test prop_voucher_names_sort_after_the_pair(
+  (code, n) via fuzz.both(
+    fuzz.bytearray_between(1, 16),
+    fuzz.int_between(1, 1_000_000_000),
+  ),
+) {
+  and {
+    bytearray.compare(reference_token_name(n), voucher_token_name(code)) == Less,
+    bytearray.compare(user_token_name(n), voucher_token_name(code)) == Less,
+  }
+}
+
 // ----------------------------------------------------------------- parsing
 
 test number_of_user_token() {
@@ -140,7 +246,7 @@ test number_of_rejects_other_labels() {
     number_of(#"0014df103234") == None,
     number_of(event_token_name) == None,
     number_of(lot_token_name) == None,
-    number_of(voucher_token_name) == None,
+    number_of(voucher_token_name("DRINK")) == None,
   }
 }
 
@@ -298,6 +404,14 @@ test vector_lot_token_name() {
   cbor.serialise(lot_token_name) == #"434c4f54"
 }
 
-test vector_voucher_token_name() {
-  cbor.serialise(voucher_token_name) == #"47564f5543484552"
+test vector_voucher_token_name_drink() {
+  cbor.serialise(voucher_token_name("DRINK")) == #"4d564f55434845525f4452494e4b"
+}
+
+test vector_voucher_token_name_one_byte() {
+  cbor.serialise(voucher_token_name("A")) == #"49564f55434845525f41"
+}
+
+test vector_voucher_token_name_sixteen_bytes() {
+  cbor.serialise(voucher_token_name("ABCDEFGHIJKLMNOP")) == #"5818564f55434845525f4142434445464748494a4b4c4d4e4f50"
 }

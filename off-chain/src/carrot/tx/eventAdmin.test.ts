@@ -66,6 +66,7 @@ const BASE_EVENT: EventDatum = {
   maxTickets: 10,
   lotCount: 2,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [
     { pkh: PKH_STAFF_1, payment: { kind: "Percentage", bp: 1_500 }, active: true },
     { pkh: PKH_STAFF_2, payment: { kind: "Percentage", bp: 500 }, active: true },

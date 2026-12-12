@@ -12,11 +12,11 @@ use cardano/assets.{Assets}
 use cardano/transaction.{InlineDatum, Input, Output, Transaction}
 use carrot/cip68
 use carrot/fixtures/base.{
-  buyer, distribution_date, event_date, event_policy, key_output, mock_input,
-  mock_ref, mock_tx, organizer, other_policy, platform_pkh, reference_script,
-  sample_config, script_output, settings_name, settings_policy, signed_only_by,
-  staff_a, stranger, tickets_script, with_event_ref, with_input, with_mint,
-  with_output, with_settings, with_signer, with_validity,
+  buyer, distribution_date, drink, event_date, event_policy, key_output,
+  mock_input, mock_ref, mock_tx, organizer, other_policy, platform_pkh,
+  reference_script, sample_config, script_output, settings_name, settings_policy,
+  signed_only_by, staff_a, stranger, tickets_script, with_event_ref, with_input,
+  with_mint, with_output, with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/event.{new_event}
 use carrot/ticket_mint.{validate_burn_ticket}
@@ -53,7 +53,7 @@ fn sample_ticket(listed: Option<Int>) -> TicketDatum {
 fn value_of(n: Int) -> Assets {
   assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, cip68.user_token_name(n), 1)
-    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+    |> assets.add(event_policy, drink, 2)
 }
 
 fn ticket_value() -> Assets {
@@ -162,7 +162,7 @@ test withdraw_222_back_without_the_vouchers() {
   let only_222 = assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, cip68.user_token_name(number), 1)
   let vouchers = assets.from_lovelace(2_000_000)
-    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+    |> assets.add(event_policy, drink, 2)
   !run_withdraw(
     datum,
     late_withdraw_tx(datum)
@@ -191,7 +191,7 @@ test withdraw_222_back_next_to_a_wallet_output() {
 test withdraw_with_another_output_at_the_tickets_script() {
   let datum = sample_ticket(None)
   let other = assets.from_lovelace(3_000_000)
-    |> assets.add(event_policy, cip68.voucher_token_name, 1)
+    |> assets.add(event_policy, drink, 1)
     |> assets.add(event_policy, cip68.user_token_name(number + 1), 1)
   run_withdraw(
     datum,
@@ -470,7 +470,7 @@ test withdraw_input_without_the_222() fail {
     late_withdraw_tx(datum)
       |> with_input_value(
           assets.from_lovelace(2_000_000)
-            |> assets.add(event_policy, cip68.voucher_token_name, 2),
+            |> assets.add(event_policy, drink, 2),
         ),
   )
 }
@@ -624,7 +624,7 @@ fn withdraw_and_burn_tx() -> Transaction {
     |> with_mint(
         assets.from_asset(event_policy, cip68.user_token_name(number), -1)
           |> assets.add(event_policy, cip68.reference_token_name(number), -1)
-          |> assets.add(event_policy, cip68.voucher_token_name, -2),
+          |> assets.add(event_policy, drink, -2),
       )
     |> with_signer(buyer)
     |> with_validity(Some(distribution_date), None)

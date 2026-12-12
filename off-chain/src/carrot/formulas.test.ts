@@ -6,7 +6,9 @@ import {
   EVENT_TOKEN_NAME,
   LOT_TOKEN_NAME,
   type StaffMember,
-  VOUCHER_TOKEN_NAME,
+  ticketVouchers,
+  voucherCodeOf,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import {
@@ -76,6 +78,17 @@ describe("Carrot shared formulas (spec §8, L3.5)", () => {
           feeBp: vec.value.fee_bp!,
         });
         expect(got, vec.name).toBe(BigInt(vec.expected));
+      } else if (vec.formula === "ticket_vouchers") {
+        // L2.12: [code, quantity] per type, in ascending order of the code bytes.
+        const value = vec.value as unknown as {
+          vouchers: string[];
+          vouchers_per_ticket: number;
+          n: number;
+        };
+        const got = [...ticketVouchers(value.vouchers, value.vouchers_per_ticket, value.n)]
+          .sort(([a], [b]) => Buffer.compare(Buffer.from(a, "hex"), Buffer.from(b, "hex")))
+          .map(([code, q]) => [code, Number(q)]);
+        expect(got, vec.name).toEqual(vec.expected);
       }
     }
   });
@@ -134,8 +147,10 @@ describe("Carrot shared formulas (spec §8, L3.5)", () => {
         expect(EVENT_TOKEN_NAME).toBe(vec.hex);
       } else if (vec.name === "lot_token_name") {
         expect(LOT_TOKEN_NAME).toBe(vec.hex);
-      } else if (vec.name === "voucher_token_name") {
-        expect(VOUCHER_TOKEN_NAME).toBe(vec.hex);
+      } else if (vec.name.startsWith("voucher_token_name(")) {
+        const code = Buffer.from(String(vec.value), "ascii").toString("hex");
+        expect(voucherTokenName(code), vec.name).toBe(vec.hex);
+        expect(voucherCodeOf(vec.hex), vec.name).toBe(code);
       }
     }
 

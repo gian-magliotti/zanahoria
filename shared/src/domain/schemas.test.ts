@@ -18,6 +18,7 @@ const PKH_STAFF_1 = "22".repeat(28);
 const PKH_STAFF_2 = "33".repeat(28);
 const PKH_PLATFORM = "44".repeat(28);
 const POLICY_ID = "aa".repeat(28);
+const DRINK = "4452494e4b";
 
 function validCreateEventInput() {
   return {
@@ -146,6 +147,28 @@ describe("shared domain Zod schemas (spec §5 and §7.1)", () => {
     expect(res.success).toBe(false);
   });
 
+  // L2.12: voucher codes.
+  it("accepts voucher codes of 1 to 16 bytes, up to 10, repeats allowed", () => {
+    const vouchers = [DRINK, DRINK, "41", "41".repeat(16), ...Array(6).fill("42")];
+    expect(
+      createEventInputSchema.safeParse({ ...validCreateEventInput(), vouchersPerTicket: 1, vouchers })
+        .success,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["more than 10 codes", 1, Array(11).fill(DRINK)],
+    ["an empty code", 1, [DRINK, ""]],
+    ["a code of 17 bytes", 1, ["41".repeat(17)]],
+    ["codes with vouchersPerTicket = 0", 0, [DRINK]],
+    ["no codes with vouchersPerTicket > 0", 2, []],
+  ])("rejects %s", (_label, vouchersPerTicket, vouchers) => {
+    expect(
+      createEventInputSchema.safeParse({ ...validCreateEventInput(), vouchersPerTicket, vouchers })
+        .success,
+    ).toBe(false);
+  });
+
   it("rejects non-ADA currency in MVP", () => {
     const res = createEventInputSchema.safeParse({
       ...validCreateEventInput(),
@@ -216,6 +239,7 @@ describe("shared domain Zod schemas (spec §5 and §7.1)", () => {
         eventDate: 1_800_000_000_000,
         distributionDate: 1_800_086_400_000,
         status: "OnSale",
+        vouchers: [DRINK],
       }).success,
     ).toBe(true);
 
