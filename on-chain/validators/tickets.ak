@@ -5,17 +5,18 @@
 //// identifies the platform; only `List` and `BuyResale` read it. The logic
 //// lives in `carrot/tickets`.
 
+use aiken/collection/list
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use carrot/cip68
 use carrot/fixtures/base.{
-  buyer, distribution_date, event_date, event_policy, mock_input, mock_ref,
-  mock_tx, organizer, sample_config, script_output, settings_name,
-  settings_policy, tickets_script, with_input, with_output, with_settings,
-  with_signer, with_validity,
+  buyer, distribution_date, event_date, event_policy, key_output, mock_input,
+  mock_ref, mock_tx, organizer, platform_pkh, sample_config, script_output,
+  settings_name, settings_policy, stranger, tickets_script, with_input,
+  with_output, with_settings, with_signer, with_validity,
 }
 use carrot/tickets.{validate_tickets} as ticket_rules
-use carrot/types.{Currency, TicketAction, TicketDatum, Unlist}
+use carrot/types.{BuyResale, Currency, TicketAction, TicketDatum, Unlist}
 
 validator tickets(settings_policy: PolicyId, settings_name: AssetName) {
   spend(
@@ -91,6 +92,33 @@ test spend_unlist() {
     Unlist,
     mock_ref(0),
     tx_for(datum, sample_ticket(None)),
+  )
+}
+
+/// `stranger` sells ticket 7 at 5 ADA to `buyer`; the fees are on the 10 ADA
+/// original price (organizer 5 %, platform 1 %). Nobody signs.
+test spend_buy_resale() {
+  let datum = TicketDatum { ..sample_ticket(Some(5_000_000)), owner: stranger }
+  let tx = tx_for(datum, TicketDatum { ..datum, owner: buyer, listed: None })
+  let tx = Transaction {
+    ..tx,
+    extra_signatories: [],
+    outputs: list.concat(
+      tx.outputs,
+      [
+        key_output(stranger, 5_000_000),
+        key_output(organizer, 500_000),
+        key_output(platform_pkh, 100_000),
+      ],
+    ),
+  }
+  tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(datum),
+    BuyResale { buyer },
+    mock_ref(0),
+    tx,
   )
 }
 
