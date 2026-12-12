@@ -194,3 +194,9 @@ for component in off-chain protocol; do
       just -f "../$component/Justfile" test
   fi
 done
+
+if [ -f "../backend/test/real-client.integration.test.ts" ] && [ -d "../backend/node_modules" ]; then
+  echo "Running backend L4 real-client integration tests against the devnet ..."
+  (cd ../backend && INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    npx vitest run test/real-client.integration.test.ts)
+fi

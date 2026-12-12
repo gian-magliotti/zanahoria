@@ -42,7 +42,7 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
   await guest.getByRole("button", { name: "Buy ticket" }).click();
   await guest.getByRole("link", { name: "Open it" }).click();
   await guest.waitForURL(/\/me\/tickets\//);
-  await expect(guest.getByText("2 vouchers", { exact: true })).toBeVisible();
+  await expect(guest.getByText("2 × GENERAL", { exact: true })).toBeVisible();
   const policyUrl = guest.url();
   const ticketCode = await manualCode(guest);
 
@@ -74,8 +74,8 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
 
   await guest.getByRole("button", { name: "Approve" }).click();
   await expect(guest.getByText("Redeemed! Enjoy.")).toBeVisible({ timeout: 15_000 });
-  await expect(guest.getByText("1 voucher", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(bar.getByRole("status")).toContainText("Redeemed 1 voucher(s)", { timeout: 15_000 });
+  await expect(guest.getByText("1 × GENERAL", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(bar.getByRole("status")).toContainText("Redeemed 1 × GENERAL", { timeout: 15_000 });
 });
 
 test("organizer creates an event and sees it in their portal", async ({ browser }) => {
@@ -84,6 +84,8 @@ test("organizer creates an event and sees it in their portal", async ({ browser 
   await org.getByLabel("Name").fill("E2E Party");
   await org.getByLabel(/Ticket price/).fill("10");
   await org.getByLabel(/Tickets for sale/).fill("50");
+  await org.getByLabel(/Vouchers per ticket/).fill("2");
+  await org.getByLabel(/Voucher types/).fill("DRINK, MERCH");
   const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
   await org.getByLabel("Event date").fill(day(5));
   await org.getByLabel("Payout date").fill(day(6));

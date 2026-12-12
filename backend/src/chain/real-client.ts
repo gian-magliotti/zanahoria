@@ -53,9 +53,20 @@ export async function createRealClient(opts: RealClientOptions): Promise<CarrotC
         });
 
   const provider = node.createProvider(providerConfig);
+  const network = opts.indexerUrl
+    ? await node.resolveNetwork(
+        {
+          network: opts.network,
+          networkId: opts.network === "mainnet" ? 1 : 0,
+          provider: providerConfig,
+          mnemonic: [],
+        },
+        provider,
+      )
+    : opts.network;
   return offChain.createCarrotClient({
     provider,
-    network: opts.network,
+    network,
     deployment,
   });
 }
