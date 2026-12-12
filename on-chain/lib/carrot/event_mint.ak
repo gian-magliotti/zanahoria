@@ -126,7 +126,7 @@ fn valid_new_event(datum: EventDatum, policy: PolicyId) -> Bool {
     datum.lot_count >= 1,
     datum.lot_count <= datum.max_tickets,
     datum.lot_count <= utils.max_lots,
-    datum.vouchers_per_ticket >= 0,
+    utils.valid_vouchers(datum.vouchers, datum.vouchers_per_ticket),
     datum.resale_fee >= 0,
     datum.resale_fee <= utils.bp,
     datum.max_resale_surcharge >= 0,
@@ -431,7 +431,58 @@ test create_event_negative_vouchers_fails() fail {
 }
 
 test create_event_zero_vouchers() {
-  run(with_datum(EventDatum { ..default_event(), vouchers_per_ticket: 0 }))
+  run(
+    with_datum(
+      EventDatum { ..default_event(), vouchers_per_ticket: 0, vouchers: [] },
+    ),
+  )
+}
+
+// --- Voucher codes (L2.12) -------------------------------------------------------
+
+fn with_vouchers(vouchers: List<ByteArray>, per_ticket: Int) -> Transaction {
+  with_datum(
+    EventDatum { ..default_event(), vouchers_per_ticket: per_ticket, vouchers },
+  )
+}
+
+test create_event_one_voucher_type() {
+  run(with_vouchers(["DRINK"], 1))
+}
+
+/// Repeated codes are allowed: they weigh the round.
+test create_event_repeated_voucher_codes() {
+  run(with_vouchers(["DRINK", "DRINK", "MERCH"], 1))
+}
+
+/// Ten codes, of 16 and 1 bytes, the limits.
+test create_event_ten_voucher_codes_at_the_length_limits() {
+  run(
+    with_vouchers(
+      ["ABCDEFGHIJKLMNOP", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
+      25,
+    ),
+  )
+}
+
+test create_event_eleven_voucher_codes_fails() fail {
+  run(with_vouchers(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"], 1))
+}
+
+test create_event_empty_voucher_code_fails() fail {
+  run(with_vouchers(["DRINK", ""], 1))
+}
+
+test create_event_voucher_code_of_17_bytes_fails() fail {
+  run(with_vouchers(["ABCDEFGHIJKLMNOPQ"], 1))
+}
+
+test create_event_voucher_codes_with_zero_per_ticket_fails() fail {
+  run(with_vouchers(["DRINK"], 0))
+}
+
+test create_event_no_voucher_codes_with_positive_per_ticket_fails() fail {
+  run(with_vouchers([], 2))
 }
 
 test create_event_resale_fee_above_100_percent_fails() fail {

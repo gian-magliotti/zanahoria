@@ -28,10 +28,11 @@ use cardano/transaction.{
 }
 use carrot/cip68
 use carrot/fixtures/base.{
-  buyer, distribution_date, event_date, event_policy, mock_input, mock_ref,
-  mock_tx, organizer, other_policy, sample_config, script_output, settings_name,
-  settings_policy, staff_a, staff_b, stranger, tickets_script, with_event_ref,
-  with_input, with_mint, with_output, with_settings, with_signer, with_validity,
+  buyer, distribution_date, drink, event_date, event_policy, food, merch,
+  mock_input, mock_ref, mock_tx, organizer, other_policy, sample_config,
+  script_output, settings_name, settings_policy, staff_a, staff_b, stranger,
+  tickets_script, with_event_ref, with_input, with_mint, with_output,
+  with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/event.{new_event}
 use carrot/platform
@@ -65,7 +66,7 @@ pub fn validate_tickets(
         own_ref,
         tx,
       )
-    Redeem { amount } -> validate_redeem(datum, amount, own_ref, tx)
+    Redeem { code, amount } -> validate_redeem(datum, code, amount, own_ref, tx)
     Withdraw -> validate_withdraw(datum, own_ref, tx)
   }
 }
@@ -258,16 +259,19 @@ pub fn redeem_staff(
   )
 }
 
-/// `Redeem{amount}` (§7.4, D-7, EC-L2-10/11/12/14): `amount > 0`, the ticket
-/// is not listed, the owner and an active staff member other than the owner
-/// sign, the event (`event_ref`, authenticated by `E."EVENT"`, never the
-/// ticket datum) is `OnSale` and the tx is before its `distribution_date`,
-/// the ticket is the only input at the tickets script (the burn is
-/// aggregated), `E`'s mint is exactly `{VOUCHER: -amount}`, and the
-/// continuation keeps the datum and the non-ADA value minus `amount`
-/// vouchers. Never reads Settings (invariant 6).
+/// `Redeem{code, amount}` (§7.4, D-7, EC-L2-10/11/12/14, L2.12):
+/// `amount > 0`, the ticket holds at least `amount` of
+/// `voucher_token_name(code)`, the ticket is not listed, the owner and an
+/// active staff member other than the owner sign, the event (`event_ref`,
+/// authenticated by `E."EVENT"`, never the ticket datum) is `OnSale` and the
+/// tx is before its `distribution_date`, the ticket is the only input at the
+/// tickets script (the burn is aggregated), `E`'s mint is exactly
+/// `{voucher_token_name(code): -amount}`, and the continuation keeps the
+/// datum and the non-ADA value minus `amount` of that type only (the other
+/// types stay intact). Never reads Settings (invariant 6).
 pub fn validate_redeem(
   datum: TicketDatum,
+  code: ByteArray,
   amount: Int,
   own_ref: OutputReference,
   tx: Transaction,
@@ -275,8 +279,10 @@ pub fn validate_redeem(
   let own = own_ticket(datum, own_ref, tx)
   let (continuation, new_datum) = ticket_continuation(datum, own, tx)
   let event = utils.event_ref(tx, datum.event_policy)
+  let voucher = cip68.voucher_token_name(code)
   and {
     amount > 0,
+    assets.quantity_of(own.value, datum.event_policy, voucher) >= amount,
     datum.listed == None,
     utils.signed_by(tx, datum.owner),
     event.status == OnSale,
@@ -284,11 +290,11 @@ pub fn validate_redeem(
     redeem_staff(tx, event, datum.owner),
     single_ticket_input(own, tx),
     dict.to_pairs(assets.tokens(tx.mint, datum.event_policy)) == [
-      Pair(cip68.voucher_token_name, -amount),
+      Pair(voucher, -amount),
     ],
     assets.without_lovelace(continuation.value) == (
       assets.without_lovelace(own.value)
-        |> assets.add(datum.event_policy, cip68.voucher_token_name, -amount)
+        |> assets.add(datum.event_policy, voucher, -amount)
     ),
     new_datum == datum,
   }
@@ -354,7 +360,7 @@ fn sample_ticket(listed: Option<Int>) -> TicketDatum {
 fn ticket_value() -> Assets {
   assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, cip68.user_token_name(number), 1)
-    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+    |> assets.add(event_policy, drink, 2)
 }
 
 fn ticket_output(datum: TicketDatum) -> Output {
@@ -570,15 +576,7 @@ test continuation_takes_a_voucher_out() {
   let tx = list_tx(datum, 11_000_000)
     |> map_continuation(
         fn(o) {
-          Output {
-            ..o,
-            value: assets.add(
-              o.value,
-              event_policy,
-              cip68.voucher_token_name,
-              -1,
-            ),
-          }
+          Output { ..o, value: assets.add(o.value, event_policy, drink, -1) }
         },
       )
   !run_list(datum, 11_000_000, tx)
@@ -701,15 +699,7 @@ test continuation_unlist_takes_a_voucher_out() {
   let tx = unlist_tx(datum)
     |> map_continuation(
         fn(o) {
-          Output {
-            ..o,
-            value: assets.add(
-              o.value,
-              event_policy,
-              cip68.voucher_token_name,
-              -1,
-            ),
-          }
+          Output { ..o, value: assets.add(o.value, event_policy, drink, -1) }
         },
       )
   !run_unlist(datum, tx)
@@ -1397,7 +1387,7 @@ fn two_tickets_of_one_seller(to_seller: Int) -> Transaction {
   let second = TicketDatum { ..first, number: 25 }
   let second_value = assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, cip68.user_token_name(25), 1)
-    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+    |> assets.add(event_policy, drink, 2)
   resale_tx_paying(first, sample_config(), to_seller, 1_000_000, 200_000)
     |> with_input(
         mock_input(1, script_output(tickets_script, second_value, second)),
@@ -1520,7 +1510,7 @@ fn redeem_event() -> EventDatum {
 fn vouchers_value(held: Int) -> Assets {
   assets.from_lovelace(2_000_000)
     |> assets.add(event_policy, cip68.user_token_name(number), 1)
-    |> assets.add(event_policy, cip68.voucher_token_name, held)
+    |> assets.add(event_policy, drink, held)
 }
 
 /// A tx spending `datum` (input 0) with `held` vouchers, burning `burn`
@@ -1542,9 +1532,7 @@ fn redeem_tx_full(
         ),
       )
     |> with_output(script_output(tickets_script, vouchers_value(kept), datum))
-    |> with_mint(
-        assets.from_asset(event_policy, cip68.voucher_token_name, -burn),
-      )
+    |> with_mint(assets.from_asset(event_policy, drink, -burn))
     |> with_event_ref(event)
     |> with_signer(staff_a)
     |> with_signer(datum.owner)
@@ -1560,7 +1548,7 @@ fn redeem_tx(datum: TicketDatum, held: Int, amount: Int) -> Transaction {
 }
 
 fn run_redeem(datum: TicketDatum, amount: Int, tx: Transaction) -> Bool {
-  validate_redeem(datum, amount, mock_ref(0), tx)
+  validate_redeem(datum, "DRINK", amount, mock_ref(0), tx)
 }
 
 /// Redeems 2 of 3 vouchers of the unlisted `sample_ticket` in `f(tx)`.
@@ -1746,12 +1734,139 @@ test redeem_mint_with_another_policy() {
 /// The vouchers are burnt under another policy: `E`'s mint is empty.
 test redeem_burns_vouchers_of_another_policy() {
   !redeem_2_of_3(
-    fn(tx) {
-      with_mint(
-        tx,
-        assets.from_asset(other_policy, cip68.voucher_token_name, -2),
-      )
-    },
+    fn(tx) { with_mint(tx, assets.from_asset(other_policy, drink, -2)) },
+  )
+}
+
+// Voucher types (L2.12): the ticket holds 3 DRINK and 2 MERCH.
+
+/// The ticket's value: 2 ADA, the 222 and `vouchers`.
+fn typed_value(vouchers: List<(AssetName, Int)>) -> Assets {
+  list.foldl(
+    vouchers,
+    assets.from_lovelace(2_000_000)
+      |> assets.add(event_policy, cip68.user_token_name(number), 1),
+    fn((name, q), acc) { assets.add(acc, event_policy, name, q) },
+  )
+}
+
+/// `redeem_tx` with typed vouchers: the ticket holds `held`, `E` mints `burn`
+/// and the continuation keeps `kept`.
+fn typed_redeem_tx(
+  held: List<(AssetName, Int)>,
+  burn: List<(AssetName, Int)>,
+  kept: List<(AssetName, Int)>,
+) -> Transaction {
+  let datum = sample_ticket(None)
+  let tx = redeem_tx(datum, 0, 0)
+  Transaction {
+    ..tx,
+    inputs: [
+      mock_input(0, script_output(tickets_script, typed_value(held), datum)),
+    ],
+    outputs: [script_output(tickets_script, typed_value(kept), datum)],
+    mint: list.foldl(
+      burn,
+      assets.zero,
+      fn((name, q), acc) { assets.add(acc, event_policy, name, q) },
+    ),
+  }
+}
+
+fn held_by_ticket() -> List<(AssetName, Int)> {
+  [(drink, 3), (merch, 2)]
+}
+
+fn run_typed(code: ByteArray, amount: Int, tx: Transaction) -> Bool {
+  validate_redeem(sample_ticket(None), code, amount, mock_ref(0), tx)
+}
+
+/// Redeeming one MERCH leaves the DRINKs intact.
+test redeem_one_type_keeps_the_others() {
+  run_typed(
+    "MERCH",
+    1,
+    typed_redeem_tx(held_by_ticket(), [(merch, -1)], [(drink, 3), (merch, 1)]),
+  )
+}
+
+/// Every voucher of a type: that entry disappears, the others stay.
+test redeem_every_voucher_of_one_type() {
+  run_typed(
+    "MERCH",
+    2,
+    typed_redeem_tx(held_by_ticket(), [(merch, -2)], [(drink, 3)]),
+  )
+}
+
+test redeem_the_other_type() {
+  run_typed(
+    "DRINK",
+    3,
+    typed_redeem_tx(held_by_ticket(), [(drink, -3)], [(merch, 2)]),
+  )
+}
+
+/// A type the ticket does not have. The continuation is written with a
+/// negative quantity (which no ledger output can hold) so that only the
+/// holding check stops it.
+test redeem_a_type_the_ticket_does_not_have_fails() {
+  and {
+    !run_typed(
+      "FOOD",
+      1,
+      typed_redeem_tx(held_by_ticket(), [(food, -1)], held_by_ticket()),
+    ),
+    !run_typed(
+      "FOOD",
+      1,
+      typed_redeem_tx(
+        held_by_ticket(),
+        [(food, -1)],
+        [(drink, 3), (merch, 2), (food, -1)],
+      ),
+    ),
+  }
+}
+
+/// More of a type than the ticket holds, with the same negative-quantity
+/// continuation trick.
+test redeem_more_of_a_type_than_held_fails() {
+  !run_typed(
+    "MERCH",
+    3,
+    typed_redeem_tx(held_by_ticket(), [(merch, -3)], [(drink, 3), (merch, -1)]),
+  )
+}
+
+/// Two types burnt in one tx, whichever the redeemer names.
+test redeem_burning_two_types_fails() {
+  let tx = typed_redeem_tx(
+    held_by_ticket(),
+    [(drink, -1), (merch, -1)],
+    [(drink, 2), (merch, 1)],
+  )
+  and {
+    !run_typed("MERCH", 1, tx),
+    !run_typed("DRINK", 1, tx),
+  }
+}
+
+/// The redeemer names MERCH but the tx burns a DRINK.
+test redeem_burning_another_type_than_the_redeemer_fails() {
+  !run_typed(
+    "MERCH",
+    1,
+    typed_redeem_tx(held_by_ticket(), [(drink, -1)], [(drink, 2), (merch, 2)]),
+  )
+}
+
+/// A MERCH is redeemed and a DRINK leaves the ticket on the side.
+test redeem_taking_another_type_out_fails() {
+  !run_typed(
+    "MERCH",
+    1,
+    typed_redeem_tx(held_by_ticket(), [(merch, -1)], [(drink, 2), (merch, 1)]),
   )
 }
 
@@ -2007,7 +2122,7 @@ test redeem_fake_event_next_to_the_cancelled_one() {
 // One ticket per tx (D-7, EC-L2-12)
 
 /// EC-L2-12: two tickets in one tx and a single burn of 2; each spend alone
-/// would see `{VOUCHER: -2}` and its continuation without vouchers.
+/// would see `{VOUCHER_DRINK: -2}` and its continuation without vouchers.
 test redeem_two_tickets_one_burn() {
   let datum = sample_ticket(None)
   let second = TicketDatum { ..datum, number: 25 }
@@ -2019,7 +2134,7 @@ test redeem_two_tickets_one_burn() {
           1,
           script_output(
             tickets_script,
-            second_222 |> assets.add(event_policy, cip68.voucher_token_name, 2),
+            second_222 |> assets.add(event_policy, drink, 2),
             second,
           ),
         ),
@@ -2027,7 +2142,7 @@ test redeem_two_tickets_one_burn() {
     |> with_output(script_output(tickets_script, second_222, second))
   and {
     !run_redeem(datum, 2, tx),
-    !validate_redeem(second, 2, mock_ref(1), tx),
+    !validate_redeem(second, "DRINK", 2, mock_ref(1), tx),
   }
 }
 
@@ -2142,7 +2257,7 @@ test dispatch_redeem() {
     settings_policy,
     settings_name,
     datum,
-    Redeem { amount: 2 },
+    Redeem { code: "DRINK", amount: 2 },
     mock_ref(0),
     redeem_tx(datum, 3, 2),
   )
@@ -2155,7 +2270,7 @@ test dispatch_redeem_with_another_amount() {
     settings_policy,
     settings_name,
     datum,
-    Redeem { amount: 1 },
+    Redeem { code: "DRINK", amount: 1 },
     mock_ref(0),
     redeem_tx(datum, 3, 2),
   )
@@ -2238,15 +2353,7 @@ test prop_continuation_voucher_count(delta via fuzz.int_between(-2, 1_000)) {
   let tx = unlist_tx(datum)
     |> map_continuation(
         fn(o) {
-          Output {
-            ..o,
-            value: assets.add(
-              o.value,
-              event_policy,
-              cip68.voucher_token_name,
-              delta,
-            ),
-          }
+          Output { ..o, value: assets.add(o.value, event_policy, drink, delta) }
         },
       )
   fuzz.label_when(delta == 0, @"same vouchers", @"other vouchers")
@@ -2418,7 +2525,7 @@ test vector_ticket_action_buy_resale() {
 }
 
 test vector_ticket_action_redeem() {
-  cbor.serialise(Redeem { amount: 2 }) == #"d87c9f02ff"
+  cbor.serialise(Redeem { code: "DRINK", amount: 2 }) == #"d87c9f454452494e4b02ff"
 }
 
 test vector_ticket_action_withdraw() {

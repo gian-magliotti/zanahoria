@@ -10,11 +10,11 @@ use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{Output, OutputReference, Transaction}
 use carrot/cip68
 use carrot/fixtures/base.{
-  buyer, distribution_date, event_date, event_policy, key_output, mock_input,
-  mock_ref, mock_tx, organizer, platform_pkh, sample_config, script_output,
-  settings_name, settings_policy, staff_a, stranger, tickets_script,
-  with_event_ref, with_input, with_mint, with_output, with_settings, with_signer,
-  with_validity,
+  buyer, distribution_date, drink, event_date, event_policy, key_output,
+  mock_input, mock_ref, mock_tx, organizer, platform_pkh, sample_config,
+  script_output, settings_name, settings_policy, staff_a, stranger,
+  tickets_script, with_event_ref, with_input, with_mint, with_output,
+  with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/event.{new_event}
 use carrot/tickets.{validate_tickets} as ticket_rules
@@ -135,7 +135,7 @@ test spend_redeem() {
   let value = fn(v) {
     assets.from_lovelace(2_000_000)
       |> assets.add(event_policy, cip68.user_token_name(7), 1)
-      |> assets.add(event_policy, cip68.voucher_token_name, v)
+      |> assets.add(event_policy, drink, v)
   }
   let event = new_event(
     100,
@@ -145,7 +145,7 @@ test spend_redeem() {
   let tx = mock_tx()
     |> with_input(mock_input(0, script_output(tickets_script, value(2), datum)))
     |> with_output(script_output(tickets_script, value(1), datum))
-    |> with_mint(assets.from_asset(event_policy, cip68.voucher_token_name, -1))
+    |> with_mint(assets.from_asset(event_policy, drink, -1))
     |> with_event_ref(event)
     |> with_signer(staff_a)
     |> with_signer(buyer)
@@ -154,7 +154,7 @@ test spend_redeem() {
     settings_policy,
     settings_name,
     Some(datum),
-    Redeem { amount: 1 },
+    Redeem { code: "DRINK", amount: 1 },
     mock_ref(0),
     tx,
   )

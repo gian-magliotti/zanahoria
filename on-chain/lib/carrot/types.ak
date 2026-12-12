@@ -65,11 +65,14 @@ pub type EventDatum {
   event_date: PosixMs,
   distribution_date: PosixMs,
   status: EventStatus,
+  /// Voucher codes handed out round-robin (§7.3, L2.12): <= 10 codes of 1 to
+  /// 16 bytes, repeats allowed; empty iff `vouchers_per_ticket == 0`.
+  vouchers: List<ByteArray>,
 }
 
 pub type EventAction {
   MarkAbsent { staff_pkh: VerificationKeyHash }
-  UpdateVouchers { amount: Int }
+  UpdateVouchers { vouchers: List<ByteArray>, amount: Int }
   Cancel
   Distribute
 }
@@ -122,7 +125,7 @@ pub type TicketAction {
   List { price: Int }
   Unlist
   BuyResale { buyer: VerificationKeyHash }
-  Redeem { amount: Int }
+  Redeem { code: ByteArray, amount: Int }
   Withdraw
 }
 
@@ -193,6 +196,10 @@ fn staff_absent() -> StaffMember {
 }
 
 fn sample_event(status, staff) -> EventDatum {
+  sample_event_with(status, staff, 2, ["DRINK", "DRINK", "MERCH"])
+}
+
+fn sample_event_with(status, staff, vouchers_per_ticket, vouchers) -> EventDatum {
   EventDatum {
     organizer,
     event_policy,
@@ -202,11 +209,12 @@ fn sample_event(status, staff) -> EventDatum {
     resale_fee: 500,
     max_tickets: 25,
     lot_count: 10,
-    vouchers_per_ticket: 2,
+    vouchers_per_ticket,
     staff,
     event_date,
     distribution_date,
     status,
+    vouchers,
   }
 }
 
@@ -228,15 +236,19 @@ fn settings(paused: Bool) -> Data {
 // --- event.json --------------------------------------------------------------
 
 test vector_event_datum_on_sale() {
-  cbor.serialise(sample_event(OnSale, [staff_active(), staff_absent()])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffd8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ffff1b000001a2ce8bd4001b000001a2d3b23000d87980ff"
+  cbor.serialise(sample_event(OnSale, [staff_active(), staff_absent()])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffd8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ffff1b000001a2ce8bd4001b000001a2d3b23000d879809f454452494e4b454452494e4b454d45524348ffff"
 }
 
 test vector_event_datum_cancelled_no_staff() {
-  cbor.serialise(sample_event(Cancelled, [])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a02801b000001a2ce8bd4001b000001a2d3b23000d87a80ff"
+  cbor.serialise(sample_event(Cancelled, [])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a02801b000001a2ce8bd4001b000001a2d3b23000d87a809f454452494e4b454452494e4b454d45524348ffff"
 }
 
 test vector_event_datum_distributing() {
-  cbor.serialise(sample_event(Distributing, [staff_active()])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d87b80ff"
+  cbor.serialise(sample_event(Distributing, [staff_active()])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d87b809f454452494e4b454452494e4b454d45524348ffff"
+}
+
+test vector_event_datum_without_vouchers() {
+  cbor.serialise(sample_event_with(OnSale, [staff_active()], 0, [])) == #"d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a009fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d8798080ff"
 }
 
 test vector_event_status_on_sale() {
@@ -272,7 +284,11 @@ test vector_event_action_mark_absent() {
 }
 
 test vector_event_action_update_vouchers() {
-  cbor.serialise(UpdateVouchers { amount: 3 }) == #"d87a9f03ff"
+  cbor.serialise(UpdateVouchers { vouchers: ["DRINK", "MERCH"], amount: 3 }) == #"d87a9f9f454452494e4b454d45524348ff03ff"
+}
+
+test vector_event_action_update_vouchers_none() {
+  cbor.serialise(UpdateVouchers { vouchers: [], amount: 0 }) == #"d87a9f8000ff"
 }
 
 test vector_event_action_cancel() {

@@ -13,17 +13,18 @@ use cardano/address.{from_script}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{Input, NoDatum, Output, OutputReference, Transaction}
 use carrot/cip68.{
-  lot_token_name, number_of, reference_number_of, reference_token_name,
-  user_token_name, voucher_token_name,
+  is_voucher_name, lot_token_name, number_of, reference_number_of,
+  reference_token_name, user_token_name, voucher_token_name,
 }
 
 /// `MintTicket`: exactly one input holds `E.LOT` (so `lot.Buy` runs) and
-/// `mint(E)` is exactly `{222(n): 1, 100(n): 1}` plus, optionally,
-/// `{VOUCHER: v}` with `v ≥ 1`, for a single `n`. `v = 0` is the absence of the
-/// voucher entry (a value never holds zero quantities).
+/// `mint(E)` is exactly `{222(n): 1, 100(n): 1}` for a single `n`, plus zero
+/// or more voucher tokens (`is_voucher_name`), each with quantity `≥ 1`
+/// (L2.12). Which types and how many is `lot.Buy`'s rule (§7.3); a value
+/// never holds zero quantities, so a type the ticket does not get is absent.
 ///
 /// The pattern relies on the ascending order of a ledger value's asset names:
-/// `000643b0…` (100) < `000de140…` (222) < `"VOUCHER"`.
+/// `000643b0…` (100) < `000de140…` (222) < `"VOUCHER_…"` (starts with 0x56).
 pub fn validate_mint_ticket(policy_id: PolicyId, tx: Transaction) -> Bool {
   and {
     list.count(
@@ -33,35 +34,37 @@ pub fn validate_mint_ticket(policy_id: PolicyId, tx: Transaction) -> Bool {
       },
     ) == 1,
     when dict.to_pairs(assets.tokens(tx.mint, policy_id)) is {
-      [Pair(reference, 1), Pair(user, 1)] -> is_pair(user, reference)
-      [Pair(reference, 1), Pair(user, 1), Pair(voucher, v)] -> and {
-          voucher == voucher_token_name,
-          v >= 1,
+      [Pair(reference, 1), Pair(user, 1), ..vouchers] -> and {
           is_pair(user, reference),
+          list.all(
+            vouchers,
+            fn(Pair(name, q)) { is_voucher_name(name) && q >= 1 },
+          ),
         }
       _ -> False
     },
   }
 }
 
-/// `RedeemVoucher`: `mint(E) = {VOUCHER: −q}` with `q > 0`, nothing else.
+/// `RedeemVoucher`: `mint(E) = {voucher_token_name(code): −q}` with `q > 0`
+/// for a single voucher type, nothing else (L2.12).
 pub fn validate_redeem_voucher(policy_id: PolicyId, tx: Transaction) -> Bool {
   when dict.to_pairs(assets.tokens(tx.mint, policy_id)) is {
-    [Pair(name, q)] -> name == voucher_token_name && q < 0
+    [Pair(name, q)] -> is_voucher_name(name) && q < 0
     _ -> False
   }
 }
 
 /// `BurnTicket`: every `E` quantity is negative; names are only `222(n)`,
-/// `100(n)` and `VOUCHER`; every `222(n)` is `−1` and is paired with `100(n)`
-/// at `−1`, and vice versa (EC-L2-03: an unpaired 222 burn would leave its
-/// 100 locked at `ticket_reference` forever).
+/// `100(n)` and voucher names of any type (L2.12); every `222(n)` is `−1` and
+/// is paired with `100(n)` at `−1`, and vice versa (EC-L2-03: an unpaired 222
+/// burn would leave its 100 locked at `ticket_reference` forever).
 pub fn validate_burn_ticket(policy_id: PolicyId, tx: Transaction) -> Bool {
   let tokens = assets.tokens(tx.mint, policy_id)
   list.all(
     dict.to_pairs(tokens),
     fn(Pair(name, q)) {
-      if name == voucher_token_name {
+      if is_voucher_name(name) {
         q < 0
       } else if q == -1 {
         when number_of(name) is {
@@ -91,6 +94,10 @@ fn is_pair(user: AssetName, reference: AssetName) -> Bool {
 
 const policy: PolicyId =
   #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+
+const drink: AssetName = "VOUCHER_DRINK"
+
+const merch: AssetName = "VOUCHER_MERCH"
 
 const other_policy: PolicyId =
   #"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
@@ -150,7 +157,7 @@ test mint_ticket_with_vouchers() {
       [
         (policy, user_token_name(24), 1),
         (policy, reference_token_name(24), 1),
-        (policy, voucher_token_name, 3),
+        (policy, drink, 3),
       ],
     ),
   )
@@ -305,7 +312,7 @@ test mint_ticket_fails_with_negative_vouchers() {
       [
         (policy, user_token_name(24), 1),
         (policy, reference_token_name(24), 1),
-        (policy, voucher_token_name, -1),
+        (policy, drink, -1),
       ],
     ),
   )
@@ -335,22 +342,81 @@ test mint_ticket_fails_with_nothing_minted() {
   !validate_mint_ticket(policy, mint_tx([]))
 }
 
+// --- MintTicket: voucher types (L2.12) -------------------------------------
+
+/// Several types, each with its own quantity: `MintTicket` only checks the
+/// shape; which types the ticket gets is `lot.Buy`'s rule.
+test mint_ticket_with_several_voucher_types() {
+  validate_mint_ticket(
+    policy,
+    mint_tx(
+      [
+        (policy, user_token_name(24), 1),
+        (policy, reference_token_name(24), 1),
+        (policy, drink, 2),
+        (policy, merch, 1),
+        (policy, voucher_token_name("ABCDEFGHIJKLMNOP"), 3),
+      ],
+    ),
+  )
+}
+
+test mint_ticket_fails_with_a_negative_voucher_among_several() {
+  !validate_mint_ticket(
+    policy,
+    mint_tx(
+      [
+        (policy, user_token_name(24), 1),
+        (policy, reference_token_name(24), 1),
+        (policy, drink, 2),
+        (policy, merch, -1),
+      ],
+    ),
+  )
+}
+
+/// Not voucher names: the pre-L2.12 `"VOUCHER"`, an empty code and a code of
+/// 17 bytes.
+test mint_ticket_fails_with_names_that_are_not_vouchers() {
+  list.all(
+    ["VOUCHER", "VOUCHER_", "VOUCHER_ABCDEFGHIJKLMNOPQ", "VOUCHERS"],
+    fn(name) {
+      !validate_mint_ticket(
+        policy,
+        mint_tx(
+          [
+            (policy, user_token_name(24), 1),
+            (policy, reference_token_name(24), 1),
+            (policy, drink, 1),
+            (policy, name, 1),
+          ],
+        ),
+      )
+    },
+  )
+}
+
+test mint_ticket_fails_with_vouchers_but_no_pair() {
+  !validate_mint_ticket(
+    policy,
+    mint_tx([(policy, drink, 1), (policy, merch, 1)]),
+  )
+}
+
 // --- RedeemVoucher -------------------------------------------------------
 
 test redeem_voucher_burns_three() {
-  validate_redeem_voucher(policy, burn_tx([(policy, voucher_token_name, -3)]))
+  validate_redeem_voucher(policy, burn_tx([(policy, drink, -3)]))
 }
 
 test redeem_voucher_fails_with_positive_quantity() {
-  !validate_redeem_voucher(policy, burn_tx([(policy, voucher_token_name, 3)]))
+  !validate_redeem_voucher(policy, burn_tx([(policy, drink, 3)]))
 }
 
 test redeem_voucher_fails_burning_user_token() {
   !validate_redeem_voucher(
     policy,
-    burn_tx(
-      [(policy, voucher_token_name, -3), (policy, user_token_name(24), -1)],
-    ),
+    burn_tx([(policy, drink, -3), (policy, user_token_name(24), -1)]),
   )
 }
 
@@ -358,16 +424,11 @@ test redeem_voucher_fails_with_other_token() {
   and {
     !validate_redeem_voucher(
       policy,
-      burn_tx([(policy, voucher_token_name, -3), (policy, lot_token_name, -1)]),
+      burn_tx([(policy, drink, -3), (policy, lot_token_name, -1)]),
     ),
     !validate_redeem_voucher(
       policy,
-      burn_tx(
-        [
-          (policy, voucher_token_name, -3),
-          (policy, reference_token_name(24), -1),
-        ],
-      ),
+      burn_tx([(policy, drink, -3), (policy, reference_token_name(24), -1)]),
     ),
   }
 }
@@ -376,27 +437,53 @@ test redeem_voucher_fails_with_other_token() {
 /// tx mints nothing under `E` (which the ledger would not even run `E` for).
 test redeem_voucher_fails_with_zero_or_no_mint() {
   and {
-    !validate_redeem_voucher(policy, burn_tx([(policy, voucher_token_name, 0)])),
+    !validate_redeem_voucher(policy, burn_tx([(policy, drink, 0)])),
     !validate_redeem_voucher(policy, burn_tx([])),
-    !validate_redeem_voucher(
-      policy,
-      burn_tx([(other_policy, voucher_token_name, -3)]),
-    ),
+    !validate_redeem_voucher(policy, burn_tx([(other_policy, drink, -3)])),
   }
 }
 
-/// A name sorting after `VOUCHER` must not slip past a head-only match.
+/// A name sorting after the voucher must not slip past a head-only match.
 test redeem_voucher_fails_with_name_after_voucher() {
   and {
     !validate_redeem_voucher(
       policy,
-      burn_tx([(policy, voucher_token_name, -3), (policy, "ZZZ", -1)]),
+      burn_tx([(policy, drink, -3), (policy, "ZZZ", -1)]),
     ),
     !validate_redeem_voucher(
       policy,
-      burn_tx([(policy, voucher_token_name, -3), (policy, "ZZZ", 1)]),
+      burn_tx([(policy, drink, -3), (policy, "ZZZ", 1)]),
     ),
   }
+}
+
+// --- RedeemVoucher: voucher types (L2.12) ----------------------------------
+
+test redeem_voucher_burns_any_single_type() {
+  list.all(
+    [
+      drink,
+      merch,
+      voucher_token_name("A"),
+      voucher_token_name("ABCDEFGHIJKLMNOP"),
+    ],
+    fn(name) { validate_redeem_voucher(policy, burn_tx([(policy, name, -1)])) },
+  )
+}
+
+/// One type per transaction.
+test redeem_voucher_fails_burning_two_types() {
+  !validate_redeem_voucher(
+    policy,
+    burn_tx([(policy, drink, -1), (policy, merch, -1)]),
+  )
+}
+
+test redeem_voucher_fails_with_names_that_are_not_vouchers() {
+  list.all(
+    ["VOUCHER", "VOUCHER_", "VOUCHER_ABCDEFGHIJKLMNOPQ"],
+    fn(name) { !validate_redeem_voucher(policy, burn_tx([(policy, name, -1)])) },
+  )
 }
 
 // --- BurnTicket ----------------------------------------------------------
@@ -420,7 +507,7 @@ test burn_ticket_pair_and_vouchers() {
       [
         (policy, user_token_name(24), -1),
         (policy, reference_token_name(24), -1),
-        (policy, voucher_token_name, -2),
+        (policy, drink, -2),
       ],
     ),
   )
@@ -436,7 +523,7 @@ test burn_ticket_two_pairs() {
         (policy, reference_token_name(24), -1),
         (policy, user_token_name(3), -1),
         (policy, reference_token_name(3), -1),
-        (policy, voucher_token_name, -4),
+        (policy, drink, -4),
       ],
     ),
   )
@@ -498,7 +585,7 @@ test burn_ticket_fails_with_positive_quantity() {
         [
           (policy, user_token_name(24), -1),
           (policy, reference_token_name(24), -1),
-          (policy, voucher_token_name, 1),
+          (policy, drink, 1),
         ],
       ),
     ),
@@ -560,13 +647,63 @@ test burn_ticket_fails_with_other_names() {
   }
 }
 
+// --- BurnTicket: voucher types (L2.12) -------------------------------------
+
+test burn_ticket_with_several_voucher_types() {
+  validate_burn_ticket(
+    policy,
+    burn_tx(
+      [
+        (policy, user_token_name(24), -1),
+        (policy, reference_token_name(24), -1),
+        (policy, drink, -2),
+        (policy, merch, -1),
+        (policy, voucher_token_name("A"), -5),
+      ],
+    ),
+  )
+}
+
+test burn_ticket_fails_with_names_that_are_not_vouchers() {
+  list.all(
+    ["VOUCHER", "VOUCHER_", "VOUCHER_ABCDEFGHIJKLMNOPQ"],
+    fn(name) {
+      !validate_burn_ticket(
+        policy,
+        burn_tx(
+          [
+            (policy, user_token_name(24), -1),
+            (policy, reference_token_name(24), -1),
+            (policy, name, -1),
+          ],
+        ),
+      )
+    },
+  )
+}
+
+test burn_ticket_fails_minting_a_voucher_type() {
+  !validate_burn_ticket(
+    policy,
+    burn_tx(
+      [
+        (policy, user_token_name(24), -1),
+        (policy, reference_token_name(24), -1),
+        (policy, drink, -2),
+        (policy, merch, 1),
+      ],
+    ),
+  )
+}
+
 // --- Regression ----------------------------------------------------------
 
 /// `MintTicket` matches `mint(E)` positionally, which relies on the ledger
 /// handing scripts asset names in ascending bytewise order (cardano-ledger
 /// derives `Ord AssetName` from `ShortByteString`, and `transMultiAsset` keeps
 /// the `Map` order). Pins the cases where the 222/100 names are longer than
-/// `"VOUCHER"` (7 bytes): a length-first order would put `VOUCHER` first.
+/// `"VOUCHER_DRINK"` (13 bytes): a length-first order would put the voucher
+/// first.
 test mint_ticket_with_vouchers_long_names() {
   list.all(
     [99, 100, 999, 1_000, 1_000_000, 9_999_999_999_999_999_999_999_999_999],
@@ -577,7 +714,7 @@ test mint_ticket_with_vouchers_long_names() {
           [
             (policy, user_token_name(n), 1),
             (policy, reference_token_name(n), 1),
-            (policy, voucher_token_name, 1),
+            (policy, drink, 1),
           ],
         ),
       )
@@ -603,7 +740,7 @@ test mint_ticket_fails_with_lot_only_as_reference_input() {
   )
 }
 
-/// A name that sorts after `VOUCHER` takes the third slot.
+/// A name that sorts after the voucher takes the third slot.
 test mint_ticket_fails_with_name_after_voucher() {
   !validate_mint_ticket(
     policy,
@@ -624,7 +761,7 @@ test mint_ticket_fails_with_vouchers_and_extra_name() {
       [
         (policy, user_token_name(24), 1),
         (policy, reference_token_name(24), 1),
-        (policy, voucher_token_name, 2),
+        (policy, drink, 2),
         (policy, "ZZZ", 1),
       ],
     ),
@@ -634,7 +771,7 @@ test mint_ticket_fails_with_vouchers_and_extra_name() {
 /// Design note (PR #10): the spec does not require a pair, so burning only
 /// vouchers passes. Vouchers at `tickets` only move through that validator.
 test burn_ticket_vouchers_only() {
-  validate_burn_ticket(policy, burn_tx([(policy, voucher_token_name, -2)]))
+  validate_burn_ticket(policy, burn_tx([(policy, drink, -2)]))
 }
 
 /// Burning another policy's unpaired 222 is not `E`'s concern.
@@ -657,13 +794,13 @@ test branches_are_exclusive() {
     [
       (policy, user_token_name(5), 1),
       (policy, reference_token_name(5), 1),
-      (policy, voucher_token_name, 2),
+      (policy, drink, 2),
     ],
   )
   let burn = burn_tx(
     [(policy, user_token_name(5), -1), (policy, reference_token_name(5), -1)],
   )
-  let redeem = burn_tx([(policy, voucher_token_name, -2)])
+  let redeem = burn_tx([(policy, drink, -2)])
   and {
     validate_mint_ticket(policy, mint),
     !validate_redeem_voucher(policy, mint),
@@ -678,10 +815,11 @@ test branches_are_exclusive() {
 
 // --- Properties ----------------------------------------------------------
 
-/// Any ticket number and voucher count mint fine.
+/// Any ticket number and voucher counts, over several types, mint fine.
 test prop_mint_ticket_any_number(
-  (n, v) via fuzz.both(
+  (n, v, w) via fuzz.tuple3(
     fuzz.int_between(1, 1_000_000_000),
+    fuzz.int_between(0, 50),
     fuzz.int_between(0, 50),
   ),
 ) {
@@ -691,7 +829,8 @@ test prop_mint_ticket_any_number(
       [
         (policy, user_token_name(n), 1),
         (policy, reference_token_name(n), 1),
-        (policy, voucher_token_name, v),
+        (policy, drink, v),
+        (policy, voucher_token_name(#"00"), w),
       ],
     ),
   )
@@ -730,7 +869,7 @@ test prop_burn_ticket_pairs(
       [(policy, user_token_name(n), -1), (policy, reference_token_name(n), -1)]
     },
   )
-  let vouchers = [(policy, voucher_token_name, -v)]
+  let vouchers = [(policy, drink, -v)]
   expect [first, ..] = ns
   and {
     validate_burn_ticket(policy, burn_tx(list.concat(pairs, vouchers))),

@@ -6,7 +6,7 @@ use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/interval.{Finite, Interval, IntervalBound}
 use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
-use cardano/assets.{AssetName, PolicyId}
+use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, Transaction, ValidityRange,
 }
@@ -36,6 +36,61 @@ pub const min_ticket_price: Int = 2_000_000
 
 /// Length in bytes of a verification key hash (blake2b-224).
 pub const pkh_length: Int = 28
+
+/// Maximum voucher codes per event (`EventDatum.vouchers`, L2.12).
+pub const max_voucher_codes: Int = 10
+
+/// `valid_vouchers(vouchers, per_ticket)` (§7.1, §7.2, L2.12): at most 10
+/// codes of 1 to 16 bytes each (repeats allowed, they weigh the round), and
+/// the list is empty if and only if `per_ticket == 0`; `per_ticket ≥ 0`.
+pub fn valid_vouchers(vouchers: List<ByteArray>, per_ticket: Int) -> Bool {
+  and {
+    per_ticket >= 0,
+    if per_ticket == 0 {
+      vouchers == []
+    } else {
+      vouchers != []
+    },
+    list.length(vouchers) <= max_voucher_codes,
+    list.all(vouchers, cip68.is_voucher_code),
+  }
+}
+
+/// The vouchers ticket `n ≥ 1` receives (§7.3, L2.12): for `i` in
+/// `0..per_ticket-1`, one `voucher_token_name(vouchers[((n-1)·per_ticket + i)
+/// mod len])` of `policy`, repeats summed. Computed per code instead of per
+/// voucher, so the cost depends on `len ≤ 10` and not on `per_ticket`: the
+/// window of `per_ticket` consecutive indices starting at
+/// `s = (n-1)·per_ticket mod len` covers every index `full = per_ticket / len`
+/// times, plus once more the `rest = per_ticket mod len` indices that follow
+/// `s` cyclically. Empty when `vouchers == []` (then `per_ticket == 0`).
+pub fn ticket_vouchers(
+  policy: PolicyId,
+  vouchers: List<ByteArray>,
+  per_ticket: Int,
+  n: Int,
+) -> Assets {
+  let len = list.length(vouchers)
+  if len == 0 {
+    assets.zero
+  } else {
+    let full = per_ticket / len
+    let rest = per_ticket % len
+    let start = ( n - 1 ) * per_ticket % len
+    list.indexed_foldr(
+      vouchers,
+      assets.zero,
+      fn(j, code, acc) {
+        let extra = if ( j - start + len ) % len < rest {
+          1
+        } else {
+          0
+        }
+        assets.add(acc, policy, cip68.voucher_token_name(code), full + extra)
+      },
+    )
+  }
+}
 
 /// `is_pkh(key)`: `key` has the length of a verification key hash. Datums
 /// store keys as plain bytes, and a key of another length can never sign, so

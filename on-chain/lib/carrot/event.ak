@@ -52,10 +52,13 @@ pub fn validate_event(
           EventDatum { ..datum, staff: mark_absent(datum.staff, staff_pkh) },
         ),
       }
-    UpdateVouchers { amount } -> and {
+    UpdateVouchers { vouchers, amount } -> and {
         utils.signed_by(tx, datum.organizer),
-        amount >= 0,
-        is_datum(next, EventDatum { ..datum, vouchers_per_ticket: amount }),
+        utils.valid_vouchers(vouchers, amount),
+        is_datum(
+          next,
+          EventDatum { ..datum, vouchers_per_ticket: amount, vouchers },
+        ),
       }
     Cancel -> and {
         utils.signed_by(tx, datum.organizer),
@@ -148,10 +151,20 @@ fn distribute_tx() -> Transaction {
   Transaction { ..tx, extra_signatories: [] }
 }
 
-fn update_vouchers_tx(amount: Int) -> Transaction {
+fn update_vouchers_tx(vouchers: List<ByteArray>, amount: Int) -> Transaction {
   event_spend_tx(
     on_sale(),
-    EventDatum { ..on_sale(), vouchers_per_ticket: amount },
+    EventDatum { ..on_sale(), vouchers_per_ticket: amount, vouchers },
+  )
+}
+
+/// Runs a consistent `UpdateVouchers { vouchers, amount }` (datum and
+/// redeemer agree), so only the list and amount rules decide.
+fn run_update(vouchers: List<ByteArray>, amount: Int) -> Bool {
+  run(
+    on_sale(),
+    UpdateVouchers { vouchers, amount },
+    update_vouchers_tx(vouchers, amount),
   )
 }
 
@@ -400,19 +413,73 @@ test distribute_changing_staff_fails() fail {
 // --- UpdateVouchers ----------------------------------------------------------------------
 
 test update_vouchers_to_five() {
-  run(on_sale(), UpdateVouchers { amount: 5 }, update_vouchers_tx(5))
+  run_update(["DRINK"], 5)
 }
 
 test update_vouchers_to_zero() {
-  run(on_sale(), UpdateVouchers { amount: 0 }, update_vouchers_tx(0))
+  run_update([], 0)
+}
+
+/// L2.12: the list changes too; the next tickets follow the new round.
+test update_vouchers_changes_the_types() {
+  run_update(["DRINK", "DRINK", "MERCH"], 1)
+}
+
+test update_vouchers_ten_codes_of_16_and_1_bytes() {
+  run_update(
+    ["ABCDEFGHIJKLMNOP", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
+    3,
+  )
 }
 
 test update_vouchers_negative_fails() fail {
-  run(on_sale(), UpdateVouchers { amount: -1 }, update_vouchers_tx(-1))
+  run_update(["DRINK"], -1)
+}
+
+test update_vouchers_eleven_codes_fails() fail {
+  run_update(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"], 1)
+}
+
+test update_vouchers_empty_code_fails() fail {
+  run_update(["DRINK", ""], 1)
+}
+
+test update_vouchers_code_of_17_bytes_fails() fail {
+  run_update(["ABCDEFGHIJKLMNOPQ"], 1)
+}
+
+test update_vouchers_codes_with_zero_per_ticket_fails() fail {
+  run_update(["DRINK"], 0)
+}
+
+test update_vouchers_no_codes_with_positive_per_ticket_fails() fail {
+  run_update([], 2)
 }
 
 test update_vouchers_datum_disagrees_with_redeemer_fails() fail {
-  run(on_sale(), UpdateVouchers { amount: 5 }, update_vouchers_tx(4))
+  run(
+    on_sale(),
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
+    update_vouchers_tx(["DRINK"], 4),
+  )
+}
+
+/// The datum gets another list than the redeemer's.
+test update_vouchers_datum_list_disagrees_with_redeemer_fails() fail {
+  run(
+    on_sale(),
+    UpdateVouchers { vouchers: ["DRINK"], amount: 2 },
+    update_vouchers_tx(["MERCH"], 2),
+  )
+}
+
+/// The redeemer changes the list but the datum keeps the old one.
+test update_vouchers_datum_keeps_the_old_list_fails() fail {
+  run(
+    on_sale(),
+    UpdateVouchers { vouchers: ["MERCH"], amount: 2 },
+    update_vouchers_tx(["DRINK"], 2),
+  )
 }
 
 test update_vouchers_changing_the_price_fails() fail {
@@ -421,14 +488,18 @@ test update_vouchers_changing_the_price_fails() fail {
     vouchers_per_ticket: 5,
     ticket_price: 2_000_000,
   }
-  run(on_sale(), UpdateVouchers { amount: 5 }, event_spend_tx(on_sale(), new))
+  run(
+    on_sale(),
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
+    event_spend_tx(on_sale(), new),
+  )
 }
 
 test update_vouchers_without_organizer_signature_fails() fail {
   run(
     on_sale(),
-    UpdateVouchers { amount: 5 },
-    Transaction { ..update_vouchers_tx(5), extra_signatories: [] },
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
+    Transaction { ..update_vouchers_tx(["DRINK"], 5), extra_signatories: [] },
   )
 }
 
@@ -436,7 +507,7 @@ test update_vouchers_when_cancelled_fails() fail {
   let old = EventDatum { ..on_sale(), status: Cancelled }
   run(
     old,
-    UpdateVouchers { amount: 5 },
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
     event_spend_tx(old, EventDatum { ..old, vouchers_per_ticket: 5 }),
   )
 }
@@ -602,8 +673,8 @@ test invariant_5_platform_cannot_mark_staff_absent() fail {
 test invariant_5_platform_cannot_update_vouchers() fail {
   run(
     on_sale(),
-    UpdateVouchers { amount: 5 },
-    update_vouchers_tx(5) |> signed_only_by(platform_pkh),
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
+    update_vouchers_tx(["DRINK"], 5) |> signed_only_by(platform_pkh),
   )
 }
 
@@ -620,7 +691,7 @@ test invariant_9_update_vouchers_when_distributing_fails() fail {
   let old = EventDatum { ..on_sale(), status: Distributing }
   run(
     old,
-    UpdateVouchers { amount: 5 },
+    UpdateVouchers { vouchers: ["DRINK"], amount: 5 },
     event_spend_tx(old, EventDatum { ..old, vouchers_per_ticket: 5 }),
   )
 }

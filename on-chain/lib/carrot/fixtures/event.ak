@@ -45,7 +45,8 @@ pub fn staff_list(n: Int, bp: Int) -> List<StaffMember> {
   )
 }
 
-/// A new event in `OnSale` with the given size, lot count and staff.
+/// A new event in `OnSale` with the given size, lot count and staff. Every
+/// ticket gets two `DRINK` vouchers.
 pub fn new_event(
   max_tickets: Int,
   lot_count: Int,
@@ -65,6 +66,7 @@ pub fn new_event(
     event_date,
     distribution_date,
     status: OnSale,
+    vouchers: ["DRINK"],
   }
 }
 

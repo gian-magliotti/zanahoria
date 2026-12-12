@@ -39,9 +39,14 @@
         "distribution_date": 1798848000000,
         "status": {
           "constructor": "OnSale"
-        }
+        },
+        "vouchers": [
+          "4452494e4b",
+          "4452494e4b",
+          "4d45524348"
+        ]
       },
-      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffd8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ffff1b000001a2ce8bd4001b000001a2d3b23000d87980ff"
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffd8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ffff1b000001a2ce8bd4001b000001a2d3b23000d879809f454452494e4b454452494e4b454d45524348ffff"
     },
     {
       "name": "event_datum_cancelled_no_staff",
@@ -64,9 +69,14 @@
         "distribution_date": 1798848000000,
         "status": {
           "constructor": "Cancelled"
-        }
+        },
+        "vouchers": [
+          "4452494e4b",
+          "4452494e4b",
+          "4d45524348"
+        ]
       },
-      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a02801b000001a2ce8bd4001b000001a2d3b23000d87a80ff"
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a02801b000001a2ce8bd4001b000001a2d3b23000d87a809f454452494e4b454452494e4b454d45524348ffff"
     },
     {
       "name": "event_datum_distributing",
@@ -98,9 +108,49 @@
         "distribution_date": 1798848000000,
         "status": {
           "constructor": "Distributing"
-        }
+        },
+        "vouchers": [
+          "4452494e4b",
+          "4452494e4b",
+          "4d45524348"
+        ]
       },
-      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d87b80ff"
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d87b809f454452494e4b454452494e4b454d45524348ffff"
+    },
+    {
+      "name": "event_datum_without_vouchers",
+      "type": "EventDatum",
+      "value": {
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "ticket_price": 10000000,
+        "max_resale_surcharge": 2000,
+        "resale_fee": 500,
+        "max_tickets": 25,
+        "lot_count": 10,
+        "vouchers_per_ticket": 0,
+        "staff": [
+          {
+            "pkh": "02020202020202020202020202020202020202020202020202020202",
+            "payment": {
+              "constructor": "Percentage",
+              "bp": 1500
+            },
+            "active": true
+          }
+        ],
+        "event_date": 1798761600000,
+        "distribution_date": 1798848000000,
+        "status": {
+          "constructor": "OnSale"
+        },
+        "vouchers": []
+      },
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a009fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d8798080ff"
     },
     {
       "name": "event_status_on_sale",
@@ -184,9 +234,23 @@
       "type": "EventAction",
       "value": {
         "constructor": "UpdateVouchers",
+        "vouchers": [
+          "4452494e4b",
+          "4d45524348"
+        ],
         "amount": 3
       },
-      "cbor": "d87a9f03ff"
+      "cbor": "d87a9f9f454452494e4b454d45524348ff03ff"
+    },
+    {
+      "name": "event_action_update_vouchers_none",
+      "type": "EventAction",
+      "value": {
+        "constructor": "UpdateVouchers",
+        "vouchers": [],
+        "amount": 0
+      },
+      "cbor": "d87a9f8000ff"
     },
     {
       "name": "event_action_cancel",
