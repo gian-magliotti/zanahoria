@@ -13,7 +13,7 @@
 use aiken/cbor
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
-use cardano/address.{Credential, Script}
+use cardano/address.{Credential, Script, VerificationKey}
 use cardano/assets.{PolicyId}
 use cardano/certificate.{
   Certificate, DelegateCredential, DelegateVote, RegisterCredential,
@@ -111,7 +111,8 @@ pub fn validate_escrow_withdraw(
 /// script; `ins ≠ []`, all hold only ADA and an inline `EscrowDatum` with the
 /// same `event_policy E`; `event_ref(E).status = Distributing`; `total` is the
 /// lovelace of `ins` (never the datum's `amount`, D-8); the shares of
-/// `release_shares` are paid, aggregated per PKH (X-6).
+/// `release_shares` are paid, aggregated per PKH (X-6). Every other input is a
+/// wallet input (no other script runs on a spend of this tx).
 pub fn validate_release(own_hash: ScriptHash, tx: Transaction) -> Bool {
   expect Some((policy, total)) = escrow_batch_total(tx.inputs, Script(own_hash))
   let ev = utils.event_ref(tx, policy)
@@ -122,7 +123,11 @@ pub fn validate_release(own_hash: ScriptHash, tx: Transaction) -> Bool {
 
 /// The event policy shared by every escrow input and their total lovelace;
 /// `None` when the tx has no escrow input. Fails when an escrow input holds a
-/// token, has no inline `EscrowDatum`, or belongs to another event (EC-L2-17).
+/// token, has no inline `EscrowDatum`, or belongs to another event (EC-L2-17),
+/// and when any other input is locked by a script: every non-escrow input must
+/// be a wallet (`VerificationKey`) input, so no other script (e.g. a
+/// `tickets.BuyResale` of another event) can count the same payout outputs
+/// (double satisfaction, hallazgo L2.8).
 fn escrow_batch_total(
   inputs: List<Input>,
   escrow: Credential,
@@ -145,6 +150,7 @@ fn escrow_batch_total(
           }
         }
       } else {
+        expect VerificationKey(_) = output.address.payment_credential
         acc
       }
     },
@@ -394,6 +400,31 @@ test release_two_inputs_exact_payouts() {
       happy_outputs(),
     ),
   )
+}
+
+/// The executor's wallet input paying the fees (and holding change) is fine.
+test release_with_a_wallet_input_for_fees() {
+  let tx = release_tx(
+    [mock_input(500, key_output(stranger, 5_000_000)), ..escrow_batch(2)],
+    distributing_event(two_members()),
+    happy_outputs(),
+  )
+  release_ok(tx)
+}
+
+/// An input of another script (here a lot UTxO) next to the batch: that
+/// script could count the same payout outputs (double satisfaction).
+test release_with_an_input_of_another_script() fail {
+  let lot_input = mock_input(
+    500,
+    script_output(base.lot_script, assets.from_lovelace(2_000_000), Void),
+  )
+  let tx = release_tx(
+    list.concat(escrow_batch(2), [lot_input]),
+    distributing_event(two_members()),
+    happy_outputs(),
+  )
+  release_ok(tx)
 }
 
 // --- publish -------------------------------------------------------------

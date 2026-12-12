@@ -297,7 +297,11 @@ Any UTxO at this address without such a token can never be spent.
     `Withdraw`). The tx builder (the ticket holder) chooses the outputs.
 - **withdraw** (`Release`): let `ins` = inputs whose payment credential is the
   escrow script (any stake credential). `ins ≠ []`, all hold only ADA and an
-  inline `EscrowDatum` with the same `event_policy E`; `ev = event_ref(E)` with `ev.status = Distributing`;
+  inline `EscrowDatum` with the same `event_policy E`; every other input of
+  the tx has a `VerificationKey` payment credential (wallet inputs only, e.g.
+  the executor's fees), so no other script spent in the same tx (such as a
+  `tickets.BuyResale` of another event) can count the same payout outputs
+  (double satisfaction); `ev = event_ref(E)` with `ev.status = Distributing`;
   `total = Σ lovelace(ins)`; for each active member `s`:
   `share(s) = total × s.bp / BP`; `organizer_share = total − Σ share(s)`
   (absent members and rounding go to the organizer **[D-3]**); aggregated per

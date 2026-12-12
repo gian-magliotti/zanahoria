@@ -1003,39 +1003,44 @@ test release_without_the_withdrawal_is_rejected() fail {
   release_passes(Transaction { ..t, withdrawals: [] })
 }
 
-/// ExUnits (plan L2.8, D-13): 40 escrow inputs and 10 staff members of 10 %
-/// (the organizer gets 0, so 10 payouts): 40 spends + 1 withdraw on the same
-/// tx. Includes building the fixture: see `release_budget_fixture_only`.
+/// 40 escrow inputs plus the executor's wallet input for fees.
+fn budget_inputs() -> List<Input> {
+  [
+    Input { output_reference: out_ref(500), output: paid(stranger, 5_000_000) },
+    ..escrow_batch(40)
+  ]
+}
+
+/// ExUnits (plan L2.8, D-13): 40 escrow inputs (+ 1 wallet input) and 10
+/// staff members of 10 % (the organizer gets 0, so 10 payouts): 40 spends +
+/// 1 withdraw on the same tx. Includes building the fixture: see `release_budget_fixture_only`.
 test release_budget_40_inputs_10_staff() {
   let event = distributing_event(staff_list(10, 1000))
-  release_passes(
-    release_tx(escrow_batch(40), event, release_payouts(40, event)),
-  )
+  release_passes(release_tx(budget_inputs(), event, release_payouts(40, event)))
 }
 
 /// Baseline of the test above: the same fixture without running any script,
 /// to subtract its cost from the measurement.
 test release_budget_fixture_only() {
   let event = distributing_event(staff_list(10, 1000))
-  let t = release_tx(escrow_batch(40), event, release_payouts(40, event))
-  list.length(t.inputs) == 40 && list.length(t.outputs) == 11
+  let t = release_tx(budget_inputs(), event, release_payouts(40, event))
+  list.length(t.inputs) == 41 && list.length(t.outputs) == 11
 }
 
 /// Withdraw alone with 40 inputs and 10 staff (fixture included).
 test release_budget_withdraw_only() {
   let event = distributing_event(staff_list(10, 1000))
-  let t = release_tx(escrow_batch(40), event, release_payouts(40, event))
+  let t = release_tx(budget_inputs(), event, release_payouts(40, event))
   validate_escrow_withdraw(Release, address.Script(escrow_script), t)
 }
 
-/// Hallazgo L2.8 (double satisfaction across scripts, pending a design
-/// decision): a `Release` of event Q and a `BuyResale` of a ticket of event E
-/// in the same tx. The seller (`stranger`) is the only staff member of Q at
-/// 100 %: one 20 ADA output satisfies both their Release share and the 11 ADA
-/// resale price, so the seller receives 20 ADA instead of 31. Neither script
-/// sees the other's requirement. This test documents the current behaviour
-/// (both pass); invert it when the fix lands.
-test release_and_resale_of_another_event_share_a_payment() {
+/// Regression of hallazgo L2.8 (double satisfaction across scripts): a
+/// `Release` of event Q and a `BuyResale` of a ticket of event E in the same
+/// tx. The seller (`stranger`) is the only staff member of Q at 100 %: one
+/// 20 ADA output would satisfy both their Release share and the 11 ADA resale
+/// price. `BuyResale` alone passes (`resale_next_to_a_release_passes_alone`),
+/// but `Release` rejects any input of another script, so the tx fails.
+fn resale_and_release_tx() -> Transaction {
   let q_event = EventDatum {
     ..distributing_event(
       [
@@ -1052,7 +1057,7 @@ test release_and_resale_of_another_event_share_a_payment() {
     escrow_utxo(policy_q, 1, 10_000_000),
     escrow_utxo(policy_q, 2, 10_000_000),
   ]
-  let t = resale_tx(
+  resale_tx(
     [resale_utxo(0, 24, 11_000_000), ..escrows],
     [
       sold_next(24, 11_000_000),
@@ -1063,8 +1068,16 @@ test release_and_resale_of_another_event_share_a_payment() {
   )
     |> with_event_ref(q_event)
     |> escrow_fixtures.with_escrow_withdrawal
+}
+
+test release_with_a_resale_of_another_event_is_rejected() fail {
+  let t = resale_and_release_tx()
   and {
     buy_ok(0, 24, 11_000_000, t),
     release_passes(t),
   }
+}
+
+test resale_next_to_a_release_passes_alone() {
+  buy_ok(0, 24, 11_000_000, resale_and_release_tx())
 }
