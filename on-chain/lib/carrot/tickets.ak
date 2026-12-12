@@ -9,12 +9,15 @@
 ////   - `own_ticket`: the spent input, which must hold `E.222(d.number)`;
 ////   - `ticket_continuation`: the single output holding that 222, with the
 ////     common continuation checks of §7.0 and its datum decoded;
-////   - `same_tokens`: the continuation keeps the non-ADA value unchanged.
-//// `List`/`Unlist` (L2.4) are built from them; `BuyResale`, `Redeem` and
-//// `Withdraw` are added by L2.5–L2.7.
+////   - `same_tokens`: the continuation keeps the non-ADA value unchanged;
+////   - `single_ticket_input`: the spent ticket is the only input at the
+////     tickets script (X-9).
+//// `List`/`Unlist` (L2.4) and `BuyResale` (L2.5) are built from them;
+//// `Redeem` and `Withdraw` are added by L2.6–L2.7.
 
 use aiken/cbor
 use aiken/collection/list
+use aiken/crypto.{VerificationKeyHash}
 use aiken/fuzz
 use cardano/address.{Address, Inline, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
@@ -49,7 +52,15 @@ pub fn validate_tickets(
     types.List { price } ->
       validate_list(settings_policy, settings_name, datum, price, own_ref, tx)
     Unlist -> validate_unlist(datum, own_ref, tx)
-    BuyResale { .. } -> fail @"BuyResale: not implemented (L2.5)"
+    BuyResale { buyer: new_owner } ->
+      validate_buy_resale(
+        settings_policy,
+        settings_name,
+        datum,
+        new_owner,
+        own_ref,
+        tx,
+      )
     Redeem { .. } -> fail @"Redeem: not implemented (L2.6)"
     Withdraw -> fail @"Withdraw: not implemented (L2.7)"
   }
@@ -151,8 +162,76 @@ pub fn validate_unlist(
   }
 }
 
+/// The spent ticket is the only input at the tickets script (same payment
+/// credential, whatever the stake part) [X-9]: a payment checked by
+/// `BuyResale` (or a voucher burn checked by `Redeem`) can never be counted
+/// for two tickets.
+pub fn single_ticket_input(own: Output, tx: Transaction) -> Bool {
+  list.count(
+    tx.inputs,
+    fn(input) {
+      input.output.address.payment_credential == own.address.payment_credential
+    },
+  ) == 1
+}
+
+/// `resale_fees(t)` (§8): `(organizer, platform)`, both on `original_price`,
+/// never on the resale price [D-4]. Floor division, in lovelace.
+pub fn resale_fees(datum: TicketDatum, config: PlatformConfig) -> (Int, Int) {
+  (
+    datum.original_price * datum.resale_fee / utils.bp,
+    datum.original_price * config.resale_fee_bp / utils.bp,
+  )
+}
+
+/// `BuyResale{buyer}` (§7.4, D-4, D-5, X-9, EC-L2-08/09): the ticket is
+/// listed at `price`, `before(resale_close)`, it is the only input at the
+/// tickets script, and the continuation keeps the value with `owner = buyer`,
+/// `listed = None` and every other field unchanged. Payments, aggregated per
+/// PKH (a total of 0 needs no output): the seller (`d.owner`) gets `price`,
+/// the organizer and the platform their `resale_fees`. The platform is not
+/// paused [D-5]. `buyer` does not sign: whoever pays chooses the new owner.
+pub fn validate_buy_resale(
+  settings_policy: PolicyId,
+  settings_name: AssetName,
+  datum: TicketDatum,
+  new_owner: VerificationKeyHash,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  when datum.listed is {
+    None -> False
+    Some(price) -> {
+      let own = own_ticket(datum, own_ref, tx)
+      let (continuation, new_datum) = ticket_continuation(datum, own, tx)
+      and {
+        utils.before(tx.validity_range, datum.resale_close),
+        single_ticket_input(own, tx),
+        same_tokens(own, continuation),
+        new_datum == TicketDatum { ..datum, owner: new_owner, listed: None },
+        {
+          let config = platform.read_config(tx, settings_policy, settings_name)
+          let (organizer_fee, platform_fee) = resale_fees(datum, config)
+          and {
+            utils.payments_ok(
+              tx.outputs,
+              [
+                Pair(datum.owner, price),
+                Pair(datum.organizer, organizer_fee),
+                Pair(config.platform_pkh, platform_fee),
+              ],
+            ),
+            !config.paused,
+          }
+        },
+      }
+    }
+  }
+}
+
 // ------------------------------------------------------------------- tests
-// spec/carrot.md §7.0 (continuation), §7.4, plan L2.4, EC-L2-05/06/07.
+// spec/carrot.md §7.0 (continuation), §7.4, §8, plan L2.4–L2.5,
+// EC-L2-05/06/07/08/09.
 
 const number: Int = 24
 
@@ -755,6 +834,459 @@ test unlist_datum_changes_withdraw_from() {
   !run_unlist(listed_ticket(), ticket_tx(listed_ticket(), next))
 }
 
+// --- BuyResale -------------------------------------------------------------------
+// The seller owns the listed ticket; `buyer` becomes the new owner. With
+// `sample_ticket` and `sample_config` the fees are organizer 500 000 (5 % of
+// the 10 ADA `original_price`) and platform 100 000 (1 %), whatever the
+// resale price.
+
+const seller: VerificationKeyHash =
+  #"07070707070707070707070707070707070707070707070707070707"
+
+fn resale_ticket(price: Int) -> TicketDatum {
+  TicketDatum { ..sample_ticket(Some(price)), owner: seller }
+}
+
+/// The continuation datum a sale of `datum` to `buyer` must produce.
+fn sold(datum: TicketDatum) -> TicketDatum {
+  TicketDatum { ..datum, owner: buyer, listed: None }
+}
+
+/// Appends a plain payment of `amount` to `pkh`; nothing when it is 0.
+fn pay(tx: Transaction, pkh: VerificationKeyHash, amount: Int) -> Transaction {
+  if amount > 0 {
+    with_output(tx, base.key_output(pkh, amount))
+  } else {
+    tx
+  }
+}
+
+/// `original_price × bp / BP`, written here independently of `resale_fees`.
+fn fee_on(datum: TicketDatum, bp: Int) -> Int {
+  datum.original_price * bp / 10_000
+}
+
+/// A tx buying `datum` (input 0) for `buyer`: the continuation with `sold`,
+/// the three payments as given, valid before `resale_close`, Settings
+/// `config`. Nobody signs: the buyer's signature is not required.
+fn resale_tx_paying(
+  datum: TicketDatum,
+  config: PlatformConfig,
+  to_seller: Int,
+  to_organizer: Int,
+  to_platform: Int,
+) -> Transaction {
+  mock_tx()
+    |> with_input(mock_input(0, ticket_output(datum)))
+    |> with_output(ticket_output(sold(datum)))
+    |> pay(datum.owner, to_seller)
+    |> pay(datum.organizer, to_organizer)
+    |> pay(config.platform_pkh, to_platform)
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+    |> with_settings(config)
+}
+
+/// Exact payments for `datum` (listed) under `config`.
+fn resale_tx_with(datum: TicketDatum, config: PlatformConfig) -> Transaction {
+  expect Some(price) = datum.listed
+  resale_tx_paying(
+    datum,
+    config,
+    price,
+    fee_on(datum, datum.resale_fee),
+    fee_on(datum, config.resale_fee_bp),
+  )
+}
+
+fn resale_tx(datum: TicketDatum) -> Transaction {
+  resale_tx_with(datum, sample_config())
+}
+
+fn run_buy(datum: TicketDatum, tx: Transaction) -> Bool {
+  validate_buy_resale(
+    settings_policy,
+    settings_name,
+    datum,
+    buyer,
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// Replaces the continuation (output 0) by `f(continuation)`.
+fn map_resale_continuation(
+  tx: Transaction,
+  f: fn(Output) -> Output,
+) -> Transaction {
+  expect [continuation, ..payments] = tx.outputs
+  with_outputs(tx, [f(continuation), ..payments])
+}
+
+/// The continuation carries `next` instead of `sold(datum)`.
+fn buy_with_datum(next: TicketDatum) -> Bool {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> map_resale_continuation(
+        fn(o) { Output { ..o, datum: InlineDatum(next) } },
+      )
+  run_buy(datum, tx)
+}
+
+test resale_fees_on_the_original_price() {
+  resale_fees(resale_ticket(11_000_000), sample_config()) == (500_000, 100_000)
+}
+
+test resale_fees_round_down() {
+  let datum = TicketDatum {
+    ..resale_ticket(0),
+    original_price: 2_000_001,
+    resale_fee: 333,
+  }
+  let config = PlatformConfig { ..sample_config(), resale_fee_bp: 7 }
+  resale_fees(datum, config) == (66_600, 1_400)
+}
+
+test buy_resale_happy() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx_paying(
+    datum,
+    sample_config(),
+    11_000_000,
+    500_000,
+    100_000,
+  )
+  run_buy(datum, tx)
+}
+
+/// The buyer's own inputs (wallet UTxOs) and change do not matter.
+test buy_resale_with_buyer_wallet_input_and_change() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> with_input(mock_input(1, base.key_output(buyer, 50_000_000)))
+    |> with_output(base.key_output(buyer, 38_000_000))
+  run_buy(datum, tx)
+}
+
+/// The fees follow `original_price`: at a resale price above it, paying the
+/// fees of the original price (lower than those of the resale price) passes.
+test buy_resale_fees_on_original_price_not_on_resale_price() {
+  let datum = resale_ticket(12_000_000)
+  run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 12_000_000, 500_000, 100_000),
+  )
+}
+
+/// EC-L2-08: price 0 (a transfer) requires no output to the seller; the fees
+/// on `original_price` still apply.
+test buy_resale_price_zero() {
+  let datum = resale_ticket(0)
+  let tx = resale_tx_paying(datum, sample_config(), 0, 500_000, 100_000)
+  and {
+    utils.paid_to(tx.outputs, seller) == 0,
+    run_buy(datum, tx),
+  }
+}
+
+test buy_resale_price_zero_without_fees() {
+  let datum = resale_ticket(0)
+  let tx = resale_tx_paying(datum, sample_config(), 0, 0, 0)
+  !run_buy(datum, tx)
+}
+
+/// EC-L2-08: `resale_fee = 0` and `resale_fee_bp = 0` require no outputs to
+/// the organizer or the platform.
+test buy_resale_zero_fees() {
+  let datum = TicketDatum { ..resale_ticket(11_000_000), resale_fee: 0 }
+  let config = PlatformConfig { ..sample_config(), resale_fee_bp: 0 }
+  let tx = resale_tx_paying(datum, config, 11_000_000, 0, 0)
+  and {
+    list.length(tx.outputs) == 2,
+    run_buy(datum, tx),
+  }
+}
+
+/// Price 0 and both fees 0: only the continuation.
+test buy_resale_free_transfer_without_fees() {
+  let datum = TicketDatum { ..resale_ticket(0), resale_fee: 0 }
+  let config = PlatformConfig { ..sample_config(), resale_fee_bp: 0 }
+  let tx = resale_tx_paying(datum, config, 0, 0, 0)
+  and {
+    list.length(tx.outputs) == 1,
+    run_buy(datum, tx),
+  }
+}
+
+/// EC-L2-08: seller = organizer, one output pays `price + organizer fee`
+/// (aggregated per PKH).
+fn seller_is_organizer_tx(to_organizer: Int) -> (TicketDatum, Transaction) {
+  let datum = TicketDatum { ..resale_ticket(11_000_000), owner: organizer }
+  let tx = resale_tx_paying(datum, sample_config(), 0, to_organizer, 100_000)
+  (datum, tx)
+}
+
+test buy_resale_seller_is_organizer() {
+  let (datum, tx) = seller_is_organizer_tx(11_500_000)
+  run_buy(datum, tx)
+}
+
+test buy_resale_seller_is_organizer_short_by_one() {
+  let (datum, tx) = seller_is_organizer_tx(11_499_999)
+  !run_buy(datum, tx)
+}
+
+/// EC-L2-08: organizer = platform, one output pays both fees.
+fn organizer_is_platform_tx(to_organizer: Int) -> (TicketDatum, Transaction) {
+  let datum = resale_ticket(11_000_000)
+  let config = PlatformConfig { ..sample_config(), platform_pkh: organizer }
+  (datum, resale_tx_paying(datum, config, 11_000_000, to_organizer, 0))
+}
+
+test buy_resale_organizer_is_platform() {
+  let (datum, tx) = organizer_is_platform_tx(600_000)
+  run_buy(datum, tx)
+}
+
+test buy_resale_organizer_is_platform_short_by_one() {
+  let (datum, tx) = organizer_is_platform_tx(599_999)
+  !run_buy(datum, tx)
+}
+
+test buy_resale_not_listed() {
+  let datum = TicketDatum { ..resale_ticket(11_000_000), listed: None }
+  let tx = resale_tx(resale_ticket(11_000_000))
+  expect [_, ..rest] = tx.inputs
+  let tx = Transaction {
+    ..tx,
+    inputs: [mock_input(0, ticket_output(datum)), ..rest],
+  }
+  !run_buy(datum, tx)
+}
+
+test buy_resale_upper_bound_at_resale_close() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> with_validity(Some(event_date - 10), Some(event_date))
+  run_buy(datum, tx)
+}
+
+test buy_resale_after_resale_close() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> with_validity(Some(event_date), Some(event_date + 1))
+  !run_buy(datum, tx)
+}
+
+test buy_resale_validity_crosses_resale_close() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> with_validity(Some(event_date - 10), Some(event_date + 1))
+  !run_buy(datum, tx)
+}
+
+test buy_resale_without_upper_bound() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum) |> with_validity(Some(event_date - 10), None)
+  !run_buy(datum, tx)
+}
+
+/// D-5: a resale is a new purchase, stopped by the pause.
+test buy_resale_paused() {
+  let datum = resale_ticket(11_000_000)
+  !run_buy(datum, resale_tx(datum) |> paused_settings)
+}
+
+test buy_resale_without_settings() fail {
+  let datum = resale_ticket(11_000_000)
+  run_buy(datum, resale_tx(datum) |> without_settings)
+}
+
+test buy_resale_seller_short_by_one() {
+  let datum = resale_ticket(11_000_000)
+  !run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 10_999_999, 500_000, 100_000),
+  )
+}
+
+/// The seller is paid nothing at a price above 0.
+test buy_resale_seller_unpaid() {
+  let datum = resale_ticket(11_000_000)
+  !run_buy(datum, resale_tx_paying(datum, sample_config(), 0, 500_000, 100_000))
+}
+
+/// The price goes to someone else (a stranger).
+test buy_resale_price_paid_to_a_stranger() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx_paying(datum, sample_config(), 0, 500_000, 100_000)
+    |> with_output(base.key_output(stranger, 11_000_000))
+  !run_buy(datum, tx)
+}
+
+test buy_resale_organizer_fee_short_by_one() {
+  let datum = resale_ticket(11_000_000)
+  !run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 11_000_000, 499_999, 100_000),
+  )
+}
+
+test buy_resale_platform_fee_short_by_one() {
+  let datum = resale_ticket(11_000_000)
+  !run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 11_000_000, 500_000, 99_999),
+  )
+}
+
+/// D-4: at a resale price below `original_price`, fees computed on the resale
+/// price (5 % and 1 % of 8 ADA) fall short of those on `original_price`.
+test buy_resale_organizer_fee_on_the_resale_price() {
+  let datum = resale_ticket(8_000_000)
+  !run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 8_000_000, 400_000, 100_000),
+  )
+}
+
+test buy_resale_platform_fee_on_the_resale_price() {
+  let datum = resale_ticket(8_000_000)
+  !run_buy(
+    datum,
+    resale_tx_paying(datum, sample_config(), 8_000_000, 500_000, 80_000),
+  )
+}
+
+/// The platform fee goes to Settings' `platform_pkh`: paying another key
+/// does not count.
+test buy_resale_platform_fee_to_another_key() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx_paying(datum, sample_config(), 11_000_000, 500_000, 0)
+    |> with_output(base.key_output(stranger, 100_000))
+  !run_buy(datum, tx)
+}
+
+/// The organizer fee goes to `d.organizer`: paying another key does not
+/// count.
+test buy_resale_organizer_fee_to_another_key() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx_paying(datum, sample_config(), 11_000_000, 0, 100_000)
+    |> with_output(base.key_output(stranger, 500_000))
+  !run_buy(datum, tx)
+}
+
+/// X-9, EC-L2-09: two tickets of the same seller, both listed at 11 ADA.
+fn two_tickets_of_one_seller(to_seller: Int) -> Transaction {
+  let first = resale_ticket(11_000_000)
+  let second = TicketDatum { ..first, number: 25 }
+  let second_value = assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(25), 1)
+    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+  resale_tx_paying(first, sample_config(), to_seller, 1_000_000, 200_000)
+    |> with_input(
+        mock_input(1, script_output(tickets_script, second_value, second)),
+      )
+    |> with_output(script_output(tickets_script, second_value, sold(second)))
+}
+
+/// One payment of the price for two tickets: each spend would see it.
+test buy_resale_two_tickets_of_one_seller_one_payment() {
+  !run_buy(resale_ticket(11_000_000), two_tickets_of_one_seller(11_000_000))
+}
+
+/// One ticket per tx, even when both prices are paid.
+test buy_resale_two_tickets_of_one_seller_both_paid() {
+  !run_buy(resale_ticket(11_000_000), two_tickets_of_one_seller(22_000_000))
+}
+
+/// Another input at the tickets script counts whatever its stake credential.
+test buy_resale_other_tickets_input_with_a_stake_credential() {
+  let datum = resale_ticket(11_000_000)
+  let staked = Output {
+    ..base.key_output(seller, 2_000_000),
+    address: Address {
+      payment_credential: Script(tickets_script),
+      stake_credential: Some(Inline(VerificationKey(stranger))),
+    },
+  }
+  !run_buy(datum, resale_tx(datum) |> with_input(mock_input(1, staked)))
+}
+
+/// The ticket stays with the seller.
+test buy_resale_continuation_keeps_the_seller() {
+  !buy_with_datum(TicketDatum { ..resale_ticket(11_000_000), listed: None })
+}
+
+test buy_resale_continuation_owner_is_not_the_buyer() {
+  !buy_with_datum(
+    TicketDatum { ..sold(resale_ticket(11_000_000)), owner: stranger },
+  )
+}
+
+/// The redeemer names another buyer than the continuation's owner.
+test buy_resale_redeemer_names_another_buyer() {
+  let datum = resale_ticket(11_000_000)
+  !validate_buy_resale(
+    settings_policy,
+    settings_name,
+    datum,
+    stranger,
+    mock_ref(0),
+    resale_tx(datum),
+  )
+}
+
+test buy_resale_continuation_stays_listed() {
+  !buy_with_datum(TicketDatum { ..resale_ticket(11_000_000), owner: buyer })
+}
+
+/// A lower `original_price` would lower every later resale fee.
+test buy_resale_continuation_changes_original_price() {
+  !buy_with_datum(
+    TicketDatum { ..sold(resale_ticket(11_000_000)), original_price: 0 },
+  )
+}
+
+test buy_resale_continuation_changes_max_price() {
+  !buy_with_datum(
+    TicketDatum { ..sold(resale_ticket(11_000_000)), max_price: 99_000_000 },
+  )
+}
+
+test buy_resale_continuation_without_vouchers() {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> map_resale_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            value: assets.from_lovelace(2_000_000)
+              |> assets.add(event_policy, cip68.user_token_name(number), 1),
+          }
+        },
+      )
+  !run_buy(datum, tx)
+}
+
+/// The 222 goes to the buyer's wallet instead of staying at the contract.
+test buy_resale_ticket_to_the_buyer_wallet() fail {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> map_resale_continuation(
+        fn(o) { Output { ..o, address: address.from_verification_key(buyer) } },
+      )
+  run_buy(datum, tx)
+}
+
+test buy_resale_continuation_lowers_the_lovelace() fail {
+  let datum = resale_ticket(11_000_000)
+  let tx = resale_tx(datum)
+    |> map_resale_continuation(
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", -1) } },
+      )
+  run_buy(datum, tx)
+}
+
 // --- Dispatch ------------------------------------------------------------------
 
 test dispatch_list() {
@@ -789,6 +1321,44 @@ test dispatch_list_cannot_unlist() {
     types.List { price: 11_000_000 },
     mock_ref(0),
     unlist_tx(listed_ticket()),
+  )
+}
+
+test dispatch_buy_resale() {
+  let datum = resale_ticket(11_000_000)
+  validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    BuyResale { buyer },
+    mock_ref(0),
+    resale_tx(datum),
+  )
+}
+
+/// The redeemer's buyer is the one checked against the continuation.
+test dispatch_buy_resale_for_another_buyer() {
+  let datum = resale_ticket(11_000_000)
+  !validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    BuyResale { buyer: stranger },
+    mock_ref(0),
+    resale_tx(datum),
+  )
+}
+
+/// An `Unlist` redeemer cannot hand the ticket to someone else.
+test dispatch_unlist_cannot_buy() {
+  let datum = resale_ticket(11_000_000)
+  !validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    Unlist,
+    mock_ref(0),
+    resale_tx(datum) |> with_signer(seller),
   )
 }
 
@@ -868,6 +1438,90 @@ test prop_continuation_voucher_count(delta via fuzz.int_between(-2, 1_000)) {
       )
   fuzz.label_when(delta == 0, @"same vouchers", @"other vouchers")
   run_unlist(datum, tx) == ( delta == 0 )
+}
+
+/// Resale terms `(price, original_price, resale_fee, resale_fee_bp)`: the
+/// price and both bps from `min`, `original_price` from the 2 ADA minimum up
+/// to 1 000 000 ADA. Half of the prices stay near the ticket price.
+fn resale_terms(min: Int) -> Fuzzer<(Int, Int, Int, Int)> {
+  fuzz.tuple4(
+    fuzz.either(
+      fuzz.int_between(min, 30_000_000),
+      fuzz.int_between(min, 1_000_000_000_000),
+    ),
+    fuzz.int_between(2_000_000, 1_000_000_000_000),
+    fuzz.int_between(min, utils.bp),
+    fuzz.int_between(min, utils.bp),
+  )
+}
+
+fn resale_case(
+  terms: (Int, Int, Int, Int),
+) -> (TicketDatum, PlatformConfig, Int, Int, Int) {
+  let (price, original_price, resale_fee, resale_fee_bp) = terms
+  let datum = TicketDatum { ..resale_ticket(price), original_price, resale_fee }
+  let config = PlatformConfig { ..sample_config(), resale_fee_bp }
+  (
+    datum,
+    config,
+    price,
+    original_price * resale_fee / 10_000,
+    original_price * resale_fee_bp / 10_000,
+  )
+}
+
+/// Exact payments always pass (zero amounts with no output).
+test prop_buy_resale_exact_payments(terms via resale_terms(0)) {
+  let (datum, config, price, organizer_fee, platform_fee) = resale_case(terms)
+  fuzz.label_when(
+    price == 0 || organizer_fee == 0 || platform_fee == 0,
+    @"some amount is 0",
+    @"every amount > 0",
+  )
+  run_buy(
+    datum,
+    resale_tx_paying(datum, config, price, organizer_fee, platform_fee),
+  )
+}
+
+/// Every amount ≥ 1 (bps ≥ 1 on ≥ 2 ADA); paying any one party 1 lovelace
+/// less fails, the other two being exact.
+test prop_buy_resale_one_lovelace_short(
+  input via fuzz.tuple(resale_terms(1), fuzz.int_between(0, 2)),
+) {
+  let (terms, party) = input
+  let (datum, config, price, organizer_fee, platform_fee) = resale_case(terms)
+  let short = fn(p) {
+    if p == party {
+      1
+    } else {
+      0
+    }
+  }
+  fuzz.label_when(party == 0, @"seller", @"organizer or platform")
+  !run_buy(
+    datum,
+    resale_tx_paying(
+      datum,
+      config,
+      price - short(0),
+      organizer_fee - short(1),
+      platform_fee - short(2),
+    ),
+  )
+}
+
+/// Seller = organizer = platform: one output must cover the sum of the three
+/// amounts; 1 lovelace less fails.
+test prop_buy_resale_aggregated_parties(terms via resale_terms(1)) {
+  let (datum, config, price, organizer_fee, platform_fee) = resale_case(terms)
+  let datum = TicketDatum { ..datum, owner: organizer }
+  let config = PlatformConfig { ..config, platform_pkh: organizer }
+  let total = price + organizer_fee + platform_fee
+  and {
+    run_buy(datum, resale_tx_paying(datum, config, 0, total, 0)),
+    !run_buy(datum, resale_tx_paying(datum, config, 0, total - 1, 0)),
+  }
 }
 
 // ------------------------------------------------------------------ vectors

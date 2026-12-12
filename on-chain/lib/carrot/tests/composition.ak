@@ -15,16 +15,19 @@ use carrot/cip68.{
   lot_token_name, reference_token_name, user_token_name, voucher_token_name,
 }
 use carrot/fixtures/base.{
-  buyer, distribution_date, event_date, sample_config, settings_name,
-  settings_policy, stranger, tickets_script, with_settings, with_signer,
-  with_validity,
+  buyer, distribution_date, escrow_script, event_date, mock_ref, platform_pkh,
+  reference_script, sample_config, settings_name, settings_policy, stranger,
+  tickets_script, with_settings, with_signer, with_validity,
 }
+use carrot/fixtures/event.{new_event}
+use carrot/fixtures/lot as lot_fixtures
+use carrot/lot.{LotParams, validate_buy}
 use carrot/ticket_mint.{
   validate_burn_ticket, validate_mint_ticket, validate_redeem_voucher,
 }
 use carrot/ticket_reference.{validate_burn_reference}
-use carrot/tickets.{validate_list, validate_unlist}
-use carrot/types.{Currency, PlatformConfig, TicketDatum}
+use carrot/tickets.{validate_buy_resale, validate_list, validate_unlist}
+use carrot/types.{Currency, LotDatum, PlatformConfig, TicketDatum}
 
 const policy_e: PolicyId =
   #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
@@ -471,4 +474,215 @@ test list_cannot_move_the_ticket_to_a_wallet() fail {
   )
     |> with_settings(sample_config())
   list_ok(0, 24, 5_000_000, t)
+}
+
+// --- Resale: BuyResale (tickets) ----------------------------------------------
+// `stranger` sells; `buyer` buys. Fees on the 10 ADA `original_price`:
+// organizer (`holder`) 5 % = 500 000, platform 1 % = 100 000. Nobody signs.
+
+fn resale_datum(n: Int, price: Int) -> TicketDatum {
+  TicketDatum { ..ticket_datum(n, Some(price)), owner: stranger }
+}
+
+fn resale_utxo(index: Int, n: Int, price: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: ticket_output(ticket_value(n, 2), resale_datum(n, price)),
+  }
+}
+
+/// Continuation of ticket `n` after the sale: owned by `buyer`, unlisted.
+fn sold_next(n: Int, price: Int) -> Output {
+  ticket_output(
+    ticket_value(n, 2),
+    TicketDatum { ..resale_datum(n, price), owner: buyer, listed: None },
+  )
+}
+
+fn paid(pkh: ByteArray, lovelace: Int) -> Output {
+  Output {
+    address: from_verification_key(pkh),
+    value: ada(lovelace),
+    datum: NoDatum,
+    reference_script: None,
+  }
+}
+
+/// A resale tx: valid before `resale_close`, Settings as a reference input,
+/// no signers.
+fn resale_tx(inputs: List<Input>, outputs: List<Output>) -> Transaction {
+  Transaction { ..placeholder, inputs, outputs }
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+    |> with_settings(sample_config())
+}
+
+fn buy_ok(index: Int, n: Int, price: Int, t: Transaction) -> Bool {
+  validate_buy_resale(
+    settings_policy,
+    settings_name,
+    resale_datum(n, price),
+    buyer,
+    out_ref(index),
+    t,
+  )
+}
+
+test buy_resale_alone() {
+  let t = resale_tx(
+    [resale_utxo(0, 24, 11_000_000)],
+    [
+      sold_next(24, 11_000_000),
+      paid(stranger, 11_000_000),
+      paid(holder, 500_000),
+      paid(platform_pkh, 100_000),
+    ],
+  )
+  buy_ok(0, 24, 11_000_000, t)
+}
+
+/// X-9, EC-L2-09: two tickets of the same seller, one output paying a single
+/// price. Each spend alone would see the price paid: both are rejected.
+test buy_resale_two_tickets_one_seller_payment_is_rejected() {
+  let t = resale_tx(
+    [resale_utxo(0, 1, 11_000_000), resale_utxo(1, 2, 11_000_000)],
+    [
+      sold_next(1, 11_000_000),
+      sold_next(2, 11_000_000),
+      paid(stranger, 11_000_000),
+      paid(holder, 1_000_000),
+      paid(platform_pkh, 200_000),
+    ],
+  )
+  and {
+    !buy_ok(0, 1, 11_000_000, t),
+    !buy_ok(1, 2, 11_000_000, t),
+  }
+}
+
+/// One ticket per `BuyResale` tx, even with both prices paid in full: the
+/// buyer makes two txs.
+test buy_resale_two_tickets_both_paid_is_rejected() {
+  let t = resale_tx(
+    [resale_utxo(0, 1, 11_000_000), resale_utxo(1, 2, 11_000_000)],
+    [
+      sold_next(1, 11_000_000),
+      sold_next(2, 11_000_000),
+      paid(stranger, 22_000_000),
+      paid(holder, 1_000_000),
+      paid(platform_pkh, 200_000),
+    ],
+  )
+  and {
+    !buy_ok(0, 1, 11_000_000, t),
+    !buy_ok(1, 2, 11_000_000, t),
+  }
+}
+
+/// `BuyResale` next to another `tickets` branch (the buyer unlists one of
+/// their own tickets): `Unlist` passes, `BuyResale` does not (one input at the
+/// tickets script), so the tx is rejected.
+test buy_resale_with_unlist_of_another_ticket_is_rejected() {
+  let t = resale_tx(
+    [resale_utxo(0, 24, 11_000_000), ticket_utxo(1, 25, Some(9_000_000))],
+    [
+      sold_next(24, 11_000_000),
+      ticket_next(25, None),
+      paid(stranger, 11_000_000),
+      paid(holder, 500_000),
+      paid(platform_pkh, 100_000),
+    ],
+  )
+    |> with_signer(buyer)
+  and {
+    unlist_ok(1, 25, 9_000_000, t),
+    !buy_ok(0, 24, 11_000_000, t),
+  }
+}
+
+/// `BuyResale` next to branches of other scripts: the buyer burns an old
+/// ticket of theirs from the wallet in the same tx. `tickets` (BuyResale),
+/// `E` (BurnTicket) and `ticket_reference` (BurnReference) all pass.
+test buy_resale_with_burn_of_a_wallet_ticket() {
+  let t = Transaction {
+    ..resale_tx(
+      [
+        resale_utxo(0, 24, 11_000_000),
+        wallet_utxo(1, policy_e, 7, 1),
+        reference_utxo(2, policy_e, 7),
+      ],
+      [
+        sold_next(24, 11_000_000),
+        paid(stranger, 11_000_000),
+        paid(holder, 500_000),
+        paid(platform_pkh, 100_000),
+      ],
+    ),
+    mint: mint_of(
+      list.concat(burn_pair(policy_e, 7), [(policy_e, voucher_token_name, -1)]),
+    ),
+  }
+  and {
+    buy_ok(0, 24, 11_000_000, t),
+    all_pass(validate_burn_ticket, [out_ref(2)], t),
+  }
+}
+
+/// The bought ticket cannot be burnt in the same tx: without a continuation
+/// holding its 222, `BuyResale` fails.
+test buy_resale_and_burn_the_bought_ticket() fail {
+  let t = Transaction {
+    ..resale_tx(
+      [resale_utxo(0, 24, 11_000_000), reference_utxo(1, policy_e, 24)],
+      [
+        paid(stranger, 11_000_000),
+        paid(holder, 500_000),
+        paid(platform_pkh, 100_000),
+      ],
+    ),
+    mint: mint_of(
+      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    ),
+  }
+  buy_ok(0, 24, 11_000_000, t)
+}
+
+/// Issue #1: a primary sale and a resale in one tx would let the single
+/// platform fee output (750 000 for the primary sale) also count for the
+/// resale's 100 000. `BuyResale` passes on its own; `lot.Buy` refuses any
+/// input at the tickets script, so the tx is rejected.
+test buy_resale_with_a_primary_sale_is_rejected() {
+  let primary = lot_fixtures.buy_tx(new_event(25, 10, []), 1, 3, 1)
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+  let t = Transaction {
+    ..primary,
+    inputs: list.concat(primary.inputs, [resale_utxo(5, 24, 11_000_000)]),
+    outputs: list.concat(
+      primary.outputs,
+      [
+        sold_next(24, 11_000_000),
+        paid(stranger, 11_000_000),
+        paid(holder, 500_000),
+      ],
+    ),
+  }
+  let lot_buy = fn(tx) {
+    validate_buy(
+      LotParams {
+        settings_policy,
+        settings_name,
+        tickets_script,
+        reference_script,
+        escrow_script,
+      },
+      LotDatum { event_policy: policy_e, first: 1, last: 3, sold: 1 },
+      buyer,
+      mock_ref(20),
+      tx,
+    )
+  }
+  and {
+    lot_buy(primary),
+    buy_ok(5, 24, 11_000_000, t),
+    !lot_buy(t),
+  }
 }
