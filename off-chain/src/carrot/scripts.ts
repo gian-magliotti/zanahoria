@@ -1,6 +1,7 @@
 import {
   applyParamsToScript,
   builtinByteString,
+  core,
   outputReference,
   resolveScriptHash,
   serializePlutusScript,
@@ -111,12 +112,19 @@ export type ResolvedScripts = {
   eventPolicyFor(seed: OutRef): ResolvedPolicy;
 };
 
-function resolveSpendScript(rawCode: string, networkId: 0 | 1): ResolvedScript {
-  // Aiken emits parameterless validators as single-CBOR, while Mesh's
-  // `applyParamsToScript` (used for parameterized scripts) and `spend.plutus`
-  // expect double-CBOR. `applyParamsToScript(code, [], "JSON")` is idempotent
-  // and normalizes both to double-CBOR so hashes match `blueprint/plutus.json`.
-  const code = applyParamsToScript(rawCode, [], "JSON");
+/**
+ * A blueprint's `compiledCode` is single-CBOR, while its `hash` (and the hash
+ * the ledger checks for a script witness, reference script or certificate) is
+ * over the double-CBOR form, which `applyParamsToScript` already returns.
+ * Bring a parameterless validator's code to that same form so its hash and
+ * address match the blueprint. Normalizing (rather than wrapping once more)
+ * leaves code that is already double-CBOR as it is.
+ */
+function parameterlessCode(blueprint: Blueprint, suffix: string): string {
+  return core.normalizePlutusScript(findValidator(blueprint, suffix), "DoubleCBOR");
+}
+
+function resolveSpendScript(code: string, networkId: 0 | 1): ResolvedScript {
   const hash = resolveScriptHash(code, LANGUAGE_VERSION);
   const { address } = serializePlutusScript(
     { code, version: LANGUAGE_VERSION },
@@ -143,11 +151,11 @@ export function resolveScripts(
   const settingsRef = settingsRefFor(deployment.settings, networkId);
 
   // 1. ticket_reference (no parameters)
-  const ticketReferenceCode = findValidator(blueprint, "ticket_reference.spend");
+  const ticketReferenceCode = parameterlessCode(blueprint, "ticket_reference.spend");
   const ticketReference = resolveSpendScript(ticketReferenceCode, networkId);
 
   // 2. escrow (no parameters)
-  const escrowCode = findValidator(blueprint, "escrow.spend");
+  const escrowCode = parameterlessCode(blueprint, "escrow.spend");
   const escrow = resolveSpendScript(escrowCode, networkId);
 
   // 3. tickets(settings_policy, settings_name)
@@ -178,7 +186,7 @@ export function resolveScripts(
   const lot = resolveSpendScript(lotCode, networkId);
 
   // 5. event (no parameters)
-  const eventCode = findValidator(blueprint, "event.spend");
+  const eventCode = parameterlessCode(blueprint, "event.spend");
   const event = resolveSpendScript(eventCode, networkId);
 
   // 6. event_policy(seed, event_script, lot_script)
