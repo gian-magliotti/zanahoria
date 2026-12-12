@@ -8,7 +8,9 @@
 // subpath so they never reach a browser bundle.
 export * from "./carrot/blueprint.js";
 export * from "./carrot/codec.js";
+export * from "./carrot/deploy.js";
 export * from "./carrot/deployment.js";
 export * from "./carrot/mock.js";
+export * from "./carrot/platform.js";
 export * from "./carrot/scripts.js";
 export * from "./settings.js";

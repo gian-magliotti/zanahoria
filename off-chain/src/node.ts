@@ -15,6 +15,7 @@ import {
   parseCarrotDeployment,
   serializeCarrotDeployment,
 } from "./carrot/deployment.js";
+import { CarrotPlatform } from "./carrot/platform.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -220,6 +221,31 @@ export async function createWalletFromEnv(env: CarrotEnv): Promise<{
   });
   await wallet.init();
   return { wallet, provider };
+}
+
+/**
+ * Wire up the provider, wallet, resolved network, and `CarrotPlatform` from
+ * a persisted `CarrotDeployment`.
+ */
+export async function createPlatformFromEnv(options: {
+  env: CarrotEnv;
+  deployment: CarrotDeployment;
+}): Promise<{
+  platform: CarrotPlatform;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+  network: NetworkInput;
+}> {
+  const { env, deployment } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const platform = new CarrotPlatform({
+    provider,
+    wallet,
+    network,
+    deployment: deployment.settings,
+  });
+  return { platform, wallet, provider, network };
 }
 
 /**
