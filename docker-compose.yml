@@ -1,0 +1,23 @@
+# Optional local Postgres for the Carrot API (backend/). Without it the API
+# uses PGlite, an embedded Postgres, so `just test` and `just frontend` work
+# with no Docker. To use this one:
+#   docker compose up -d
+#   DATABASE_URL=postgres://carrot:carrot@localhost:5432/carrot   (in .env)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: carrot
+      POSTGRES_PASSWORD: carrot
+      POSTGRES_DB: carrot
+    ports:
+      - "5432:5432"
+    volumes:
+      - carrot-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carrot"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  carrot-pg:

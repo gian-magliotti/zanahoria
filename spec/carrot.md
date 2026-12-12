@@ -265,8 +265,12 @@ Common: the spent input holds exactly one `d.event_policy."LOT"`;
 
 ### 7.4 `tickets` (spend)
 
-Common: the spent input holds `d.event_policy.222(d.number)`. Continuation =
-the single output holding that 222.
+Common: the spent input holds exactly one `d.event_policy.222(d.number)`
+(otherwise it can never be spent: garbage or a copied datum, EC-L2-05).
+Continuation = the single output holding that 222, with the §7.0 checks (same
+address, stake credential included; inline datum decoding as `TicketDatum`;
+same `reference_script`; lovelace not lower). "Same value" means the same
+non-ADA value (the 222 and the vouchers); lovelace may only grow.
 
 | Redeemer | Must hold |
 |---|---|
