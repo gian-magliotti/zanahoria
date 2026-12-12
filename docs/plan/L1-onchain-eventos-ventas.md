@@ -76,7 +76,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR p
   - `Cancel`: happy; después de `event_date` (D-6); con estado `Cancelled` o `Distributing`; sin firma.
   - `Distribute`: happy sin firma; antes de `distribution_date`; exactamente en `distribution_date` (borde, según §7.0); dos veces (el estado ya es `Distributing`); evento cancelado.
   - `UpdateVouchers`: happy; `amount < 0`; cambia otro campo.
-- **Green:** `lib/carrot/event.ak` + `validators/event.ak`. Helper `continuing_output(tx, own_input, auth_token)`.
+- **Green:** `lib/carrot/event.ak` + `validators/event.ak`. Helper `continuing_output(outputs, own, policy, name)` en `utils.ak` (L2 lo reutiliza); el datum de la continuación se compara como `Data` contra el esperado, sin decodificarlo.
 - **Verificación:** `just test-on-chain`.
 - **PR:** "on-chain: event validator (L1.4)".
 

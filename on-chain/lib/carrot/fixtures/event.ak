@@ -9,7 +9,7 @@ use cardano/transaction.{Input, Output, OutputReference, Transaction}
 use carrot/cip68.{event_token_name, lot_token_name}
 use carrot/fixtures/base.{
   distribution_date, event_date, event_policy, event_script, key_output,
-  lot_script, mock_tx, organizer, script_output, with_input, with_mint,
+  lot_script, mock_ref, mock_tx, organizer, script_output, with_input, with_mint,
   with_output, with_signer, with_validity,
 }
 use carrot/types.{
@@ -118,6 +118,27 @@ pub fn create_event_tx(
     |> with_signer(organizer)
     |> with_validity(
         Some(event_date - 24 * one_hour),
+        Some(event_date - one_hour),
+      )
+}
+
+// --- Event UTxO spends -------------------------------------------------------
+
+/// The event UTxO as the input being spent (output reference `mock_ref(10)`).
+pub fn event_input(datum: EventDatum) -> Input {
+  Input { output_reference: mock_ref(10), output: event_output(datum) }
+}
+
+/// A transaction that spends the event UTxO holding `old` and recreates it
+/// with `new`, signed by the organizer, valid in the hour that ends one hour
+/// before `event_date`.
+pub fn event_spend_tx(old: EventDatum, new: EventDatum) -> Transaction {
+  mock_tx()
+    |> with_input(event_input(old))
+    |> with_output(event_output(new))
+    |> with_signer(organizer)
+    |> with_validity(
+        Some(event_date - 2 * one_hour),
         Some(event_date - one_hour),
       )
 }
