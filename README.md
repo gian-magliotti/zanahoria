@@ -70,6 +70,19 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 just test-integration
 ```
 
+## App: API + web (`backend/`, `web/`)
+
+Carrot's portals (participants, organizers, staff, platform) run with one command:
+
+```bash
+just frontend        # builds backend + web, then serves http://localhost:3000 (API on :4000), on preprod
+```
+
+- Config: copy `web/.env.example` to `web/.env.local`. It holds the network, the chain provider key (Koios or Blockfrost) and the optional UTXOS project id for Google/email sign-in.
+- Until the off-chain SDK talks to preprod, the app runs on the SDK's in-memory mock chain (`NEXT_PUBLIC_CARROT_CHAIN=mock`) and offers demo identities on the sign-in page.
+- Database: embedded Postgres (PGlite) by default; `docker compose up -d` plus `DATABASE_URL` uses a real Postgres.
+- End-to-end tests of the portals: `just -f web/Justfile e2e` (Playwright).
+
 ## Network
 
 The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:

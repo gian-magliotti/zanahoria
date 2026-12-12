@@ -1,0 +1,284 @@
+// HTTP contract between backend/ and web/ (owned by L4).
+// Rule: every endpoint declares a request schema from here, and amounts travel
+// as decimal strings (bigint is not JSON, EC-L4-15).
+import { z } from "zod";
+
+export const hex = z.string().regex(/^[0-9a-fA-F]*$/, "must be hex").transform((s) => s.toLowerCase());
+export const pkh = z.string().regex(/^[0-9a-f]{56}$/, "must be a 28-byte hex key hash");
+export const policy = z.string().regex(/^[0-9a-f]{56}$/, "must be a 28-byte hex policy id");
+export const lovelace = z.string().regex(/^\d+$/, "must be an integer amount in lovelace");
+export const txHash = z.string().regex(/^[0-9a-f]{64}$/, "must be a 32-byte hex tx hash");
+export const ticketNumber = z.coerce.number().int().min(1);
+export const empty = z.object({}).strict();
+
+// ---------- params ----------
+export const eventParams = z.object({ policy });
+export const eventStaffParams = z.object({ policy, pkh });
+export const ticketParams = z.object({ policy, number: ticketNumber });
+export const redemptionParams = z.object({ id: z.string().uuid() });
+
+// ---------- health ----------
+export const echoRequest = z.object({ message: z.string().min(1).max(200) }).strict();
+export type EchoRequest = z.infer<typeof echoRequest>;
+
+// ---------- auth ----------
+/** CIP-30 addresses come as hex bytes; bech32 is accepted too. */
+export const walletAddress = z.string().min(10).max(300);
+
+export const nonceRequest = z.object({ address: walletAddress }).strict();
+export type NonceRequest = z.infer<typeof nonceRequest>;
+export const nonceResponse = z.object({ nonce: z.string(), message: z.string(), expiresAt: z.string() });
+export type NonceResponse = z.infer<typeof nonceResponse>;
+
+export const verifyRequest = z
+  .object({
+    address: walletAddress,
+    nonce: z.string().min(16).max(128),
+    signature: hex.pipe(z.string().min(2)),
+    key: hex.pipe(z.string().min(2)),
+    loginType: z.enum(["extension", "social"]).default("extension"),
+    email: z.string().email().optional(),
+  })
+  .strict();
+export type VerifyRequest = z.input<typeof verifyRequest>;
+
+/** Only available while the chain is the in-memory mock (never in production). */
+export const devLoginRequest = z.object({ pkh, displayName: z.string().min(1).max(60).optional() }).strict();
+export type DevLoginRequest = z.infer<typeof devLoginRequest>;
+
+export const userDto = z.object({
+  id: z.string(),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  walletAddress: z.string(),
+  walletPkh: pkh,
+  loginType: z.enum(["extension", "social", "dev"]),
+});
+export type UserDto = z.infer<typeof userDto>;
+
+export const updateMeRequest = z.object({ displayName: z.string().min(1).max(60) }).strict();
+export type UpdateMeRequest = z.infer<typeof updateMeRequest>;
+
+// ---------- events ----------
+export const registerEventRequest = z
+  .object({
+    eventPolicy: policy,
+    name: z.string().min(1).max(120),
+    description: z.string().max(4000).optional(),
+    location: z.string().max(200).optional(),
+    imageUrl: z.string().url().max(500).optional(),
+    createdTxHash: txHash.optional(),
+  })
+  .strict();
+export type RegisterEventRequest = z.infer<typeof registerEventRequest>;
+
+export const staffMemberDto = z.object({
+  pkh,
+  bp: z.number().int(),
+  active: z.boolean(),
+  displayName: z.string().nullable(),
+  role: z.string().nullable(),
+});
+export type StaffMemberDto = z.infer<typeof staffMemberDto>;
+
+export const eventStatus = z.enum(["OnSale", "Cancelled", "Distributing"]);
+
+export const eventDto = z.object({
+  eventPolicy: policy,
+  name: z.string(),
+  description: z.string().nullable(),
+  location: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  organizerPkh: pkh,
+  // on-chain state
+  onChain: z.boolean(),
+  status: eventStatus.nullable(),
+  ticketPrice: lovelace.nullable(),
+  maxTickets: z.number().nullable(),
+  soldCount: z.number().nullable(),
+  vouchersPerTicket: z.number().nullable(),
+  resaleFee: z.number().nullable(),
+  maxResaleSurcharge: z.number().nullable(),
+  eventDate: z.number().nullable(),
+  distributionDate: z.number().nullable(),
+  /** Gross ticket sales (price × sold) held in escrow until the split. */
+  ticketSales: lovelace.nullable(),
+  staff: z.array(staffMemberDto),
+});
+export type EventDto = z.infer<typeof eventDto>;
+
+export const putStaffProfileRequest = z
+  .object({ displayName: z.string().min(1).max(60), role: z.string().min(1).max(40) })
+  .strict();
+export type PutStaffProfileRequest = z.infer<typeof putStaffProfileRequest>;
+
+export const staffViewDto = z.object({
+  eventPolicy: policy,
+  pkh,
+  active: z.boolean(),
+  bp: z.number(),
+  eventDate: z.number(),
+  distributionDate: z.number(),
+  status: eventStatus,
+  soldCount: z.number(),
+  maxTickets: z.number(),
+  expectedShare: lovelace,
+  displayName: z.string().nullable(),
+  role: z.string().nullable(),
+});
+export type StaffViewDto = z.infer<typeof staffViewDto>;
+
+// ---------- tickets ----------
+export const ticketStatus = z.enum(["locked", "listed", "resold", "retired", "burned"]);
+export type TicketStatus = z.infer<typeof ticketStatus>;
+
+export const ticketDto = z.object({
+  eventPolicy: policy,
+  eventName: z.string().nullable(),
+  number: z.number(),
+  owner: pkh,
+  location: z.enum(["contract", "wallet", "burned"]),
+  listed: lovelace.nullable(),
+  originalPrice: lovelace,
+  maxPrice: lovelace,
+  vouchers: z.number(),
+  resaleClose: z.number(),
+  withdrawFrom: z.number(),
+  eventStatus,
+  refundable: z.boolean(),
+  /** Datum disagrees with the event (EC-L4-19): not resellable. */
+  suspicious: z.boolean(),
+});
+export type TicketDto = z.infer<typeof ticketDto>;
+
+export const historyEntryDto = z.object({
+  eventPolicy: policy,
+  eventName: z.string().nullable(),
+  number: z.number(),
+  status: ticketStatus,
+  txHash: z.string(),
+  updatedAt: z.string(),
+});
+export type HistoryEntryDto = z.infer<typeof historyEntryDto>;
+
+export const myTicketsDto = z.object({ current: z.array(ticketDto), history: z.array(historyEntryDto) });
+export type MyTicketsDto = z.infer<typeof myTicketsDto>;
+
+/** The web reports a confirmed tx so the history is updated before the indexer catches up. */
+export const recordTicketEventRequest = z
+  .object({ eventPolicy: policy, number: z.number().int().min(1), status: ticketStatus, txHash: z.string().min(8).max(128) })
+  .strict();
+export type RecordTicketEventRequest = z.infer<typeof recordTicketEventRequest>;
+
+// ---------- check-ins ----------
+export const checkInRequest = z.object({ qr: z.string().min(10).max(4000) }).strict();
+export type CheckInRequest = z.infer<typeof checkInRequest>;
+
+export const checkInDto = z.object({
+  eventPolicy: policy,
+  ticketNumber: z.number(),
+  staffPkh: pkh,
+  checkedInAt: z.string(),
+});
+export type CheckInDto = z.infer<typeof checkInDto>;
+
+export const checkInBatchRequest = z
+  .object({ items: z.array(z.object({ qr: z.string().min(10).max(4000), scannedAt: z.number().int() })).min(1).max(200) })
+  .strict();
+export type CheckInBatchRequest = z.infer<typeof checkInBatchRequest>;
+
+export const checkInBatchResult = z.object({
+  accepted: z.array(checkInDto),
+  conflicts: z.array(z.object({ index: z.number(), reason: z.string() })),
+});
+export type CheckInBatchResult = z.infer<typeof checkInBatchResult>;
+
+// ---------- voucher redemption (D-16) ----------
+// The guest shows a QR with REDEEM_PREFIX + amount + their signed ticket QR;
+// the bartender scans it, the guest approves (signs) on their phone, the
+// bartender co-signs and submits.
+export const REDEEM_PREFIX = "carrot-redeem:";
+export const redeemCode = (amount: number, ticketQr: string): string => `${REDEEM_PREFIX}${amount}:${ticketQr}`;
+export function parseRedeemCode(code: string): { amount: number; ticketQr: string } | null {
+  const m = /^carrot-redeem:([1-9]\d{0,2}):(\S+)$/.exec(code.trim());
+  return m ? { amount: Number(m[1]), ticketQr: m[2]! } : null;
+}
+
+export const redemptionStatus = z.enum(["awaiting_owner", "pending", "taken", "submitted", "expired", "cancelled"]);
+
+export const scanRedemptionRequest = z.object({ code: z.string().min(10).max(4_000) }).strict();
+export type ScanRedemptionRequest = z.infer<typeof scanRedemptionRequest>;
+
+export const signRedemptionRequest = z
+  .object({ unsignedTx: z.string().min(2).max(40_000), ownerWitness: z.string().max(4_000).default("") })
+  .strict();
+export type SignRedemptionRequest = z.input<typeof signRedemptionRequest>;
+
+export const completeRedemptionRequest = z
+  .object({ txHash: z.string().min(8).max(128), bodyHash: z.string().min(8).max(128) })
+  .strict();
+export type CompleteRedemptionRequest = z.infer<typeof completeRedemptionRequest>;
+
+export const redemptionDto = z.object({
+  id: z.string(),
+  eventPolicy: policy,
+  ticketNumber: z.number(),
+  ownerPkh: pkh,
+  staffPkh: pkh,
+  amount: z.number(),
+  unsignedTx: z.string(),
+  ownerWitness: z.string(),
+  bodyHash: z.string(),
+  status: redemptionStatus,
+  txHash: z.string().nullable(),
+  expiresAt: z.string(),
+});
+export type RedemptionDto = z.infer<typeof redemptionDto>;
+
+// ---------- dev chain bridge (mock only) ----------
+export * from "./json.js";
+
+/** CarrotClient methods the web may call through /dev/chain (createTicketQr needs a signer: /dev/ticket-qr). */
+export const CHAIN_RPC_METHODS = [
+  "getPlatformConfig",
+  "listEvents",
+  "getEvent",
+  "getStaffView",
+  "getTicketsByOwner",
+  "getTicket",
+  "getListedTickets",
+  "quoteBuy",
+  "quoteResale",
+  "createEvent",
+  "buyTicket",
+  "markAbsent",
+  "cancelEvent",
+  "distribute",
+  "releaseNextBatch",
+  "closeLots",
+  "listTicket",
+  "unlistTicket",
+  "buyResale",
+  "buildRedeem",
+  "withdrawTicket",
+  "burnTicket",
+  "claimRefund",
+  "submit",
+] as const;
+export type ChainRpcMethod = (typeof CHAIN_RPC_METHODS)[number];
+export const ticketQrRequest = z.object({ policy, number: z.number().int().min(1) }).strict();
+export type TicketQrRequest = z.infer<typeof ticketQrRequest>;
+export const chainRpcRequest = z.object({ method: z.enum(CHAIN_RPC_METHODS), args: z.array(z.unknown()).max(6) }).strict();
+/** Mock stand-in for Settings propose/apply: fee and pause changes, bigints as {"$bigint"}. */
+export const devPlatformRequest = z.object({ method: z.literal("setPlatformConfig"), args: z.array(z.unknown()).max(1) }).strict();
+export type DevPlatformRequest = z.infer<typeof devPlatformRequest>;
+export type ChainRpcRequest = z.infer<typeof chainRpcRequest>;
+
+// ---------- errors ----------
+export const apiError = z.object({
+  statusCode: z.number(),
+  error: z.string(),
+  message: z.string(),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+});
+export type ApiError = z.infer<typeof apiError>;

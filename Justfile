@@ -28,24 +28,71 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Shared (TypeScript: API DTOs + provisional SDK contract) ---
+build-shared:
+    @echo '{{BOLD + CYAN}}▶ shared · building · TypeScript{{NORMAL}}'
+    @just -f shared/Justfile build
+
+test-shared:
+    @echo '{{BOLD + CYAN}}▶ shared · testing · TypeScript{{NORMAL}}'
+    @just -f shared/Justfile test
+
+# --- App backend (Nest + Postgres) ---
+build-backend:
+    @echo '{{BOLD + CYAN}}▶ backend · building · Nest{{NORMAL}}'
+    @just -f backend/Justfile build
+
+test-backend:
+    @echo '{{BOLD + CYAN}}▶ backend · testing · Nest{{NORMAL}}'
+    @just -f backend/Justfile test
+
+# --- App web (Next.js) ---
+build-web:
+    @echo '{{BOLD + CYAN}}▶ web · building · Next.js{{NORMAL}}'
+    @just -f web/Justfile build
+
+test-web:
+    @echo '{{BOLD + CYAN}}▶ web · testing · Next.js{{NORMAL}}'
+    @just -f web/Justfile test
+
+# The app against preprod in one command: API on :4000, web on http://localhost:3000.
+# Stops both with Ctrl+C. Config: web/.env.example (provider key) and the root .env.
+frontend: build-backend build-web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARDANO_NETWORK=preprod
+    (cd backend && PGLITE_DIR="${PGLITE_DIR:-.data/pglite}" CARROT_SEED_DEMO="${CARROT_SEED_DEMO:-1}" node dist/main.js) &
+    api=$!
+    trap 'kill $api 2>/dev/null || true' EXIT INT TERM
+    for _ in $(seq 1 60); do
+      if ! kill -0 $api 2>/dev/null; then echo "✗ the backend stopped, see the error above" >&2; exit 1; fi
+      curl -fs "http://localhost:${BACKEND_PORT:-4000}/api/health" >/dev/null 2>&1 && break
+      sleep 1
+    done
+    echo "✓ API on http://localhost:${BACKEND_PORT:-4000} · web on http://localhost:${WEB_PORT:-3000}"
+    cd web && NEXT_TELEMETRY_DISABLED=1 npx next start -p "${WEB_PORT:-3000}"
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-shared build-backend build-web
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-shared test-backend test-web test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
+    just -f shared/Justfile clean
+    just -f backend/Justfile clean
+    just -f web/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

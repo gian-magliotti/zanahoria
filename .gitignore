@@ -5,6 +5,14 @@ dist/
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
 
+# Next.js / app
+.next/
+next-env.d.ts
+*.tsbuildinfo
+# Embedded Postgres data of the local backend
+.data/
+test-results/
+
 # Dependencies
 node_modules/
 
@@ -23,3 +31,6 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Playwright
+web/playwright-report/

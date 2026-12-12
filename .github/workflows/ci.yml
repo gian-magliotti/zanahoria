@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: extractions/setup-just@v2
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+      - name: Build
+        run: just build
+      - name: Test
+        run: just test
+      - name: Portals end to end (Playwright)
+        run: |
+          (cd web && npx playwright install --with-deps chromium)
+          just -f web/Justfile e2e

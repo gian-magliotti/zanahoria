@@ -1,7 +1,7 @@
 {
   "name": "zanahoria-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for zanahoria — importable as a library",
+  "description": "Off-chain Carrot protocol SDK (MeshJS + contracts-library Settings) for zanahoria — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -36,7 +36,8 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
-    "dotenv": "^16.4.0"
+    "dotenv": "^16.4.0",
+    "zanahoria-shared": "file:../shared"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
