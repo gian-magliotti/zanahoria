@@ -1,5 +1,6 @@
 //// Deferred tests of the escrow contract (issue #25): the coverage that the
-//// L2.8 PR (`Release`, withdraw-zero) left out (spec/carrot.md §7.6, §8).
+//// L2.8 PR (`Release`, withdraw-zero) and the L2.9 PR (`Refund`) left out
+//// (spec/carrot.md §7.6, §8).
 ////
 //// The shared builders come from `carrot/fixtures/*`; the few local ones are
 //// defined below. Validator modules cannot be imported, so the handlers are
@@ -27,15 +28,16 @@ use carrot/escrow.{
   validate_escrow_withdraw,
 }
 use carrot/fixtures/base.{
-  escrow_script, event_policy, key_output, lot_script, mock_input, mock_ref,
-  organizer, other_policy, script_output, staff_a, staff_b, stranger,
-  tickets_script, with_event_ref,
+  buyer, drink, escrow_script, event_policy, key_output, lot_script, mock_input,
+  mock_ref, organizer, other_policy, platform_pkh, script_output, staff_a,
+  staff_b, stranger, tickets_script, with_event_ref, with_output, with_signer,
 }
 use carrot/fixtures/escrow.{
-  distributing_event, escrow_batch, escrow_output, escrow_utxo, price,
-  release_tx,
+  cancelled_event, distributing_event, escrow_batch, escrow_output, escrow_utxo,
+  price, refund_tx, release_tx, wallet_ticket_utxo,
 } as escrow_fixtures
-use carrot/fixtures/event.{staff_list}
+use carrot/fixtures/event.{new_event, staff_list}
+use carrot/fixtures/lot as lot_fixtures
 use carrot/types.{
   EscrowDatum, EventDatum, Percentage, Refund, Release, StaffMember,
 }
@@ -750,6 +752,224 @@ test publish_rejects_a_vote_delegation_to_a_drep() {
   )
 }
 
+// ------------------------------------------------------------------ Refund
+// spec/carrot.md §7.6 (Refund) [D-2]: the refund follows the ticket. Deferred
+// list of #25, section L2.9. The escrow of ticket `n` is input
+// `mock_ref(100 + n)`.
+
+/// The spend handler with `Refund` on `escrow`, with the datum it holds.
+fn refund_of(tx: Transaction, escrow: Input) -> Bool {
+  expect InlineDatum(raw) = escrow.output.datum
+  expect datum: EscrowDatum = raw
+  validate_escrow_spend(datum, Refund, escrow.output_reference, tx)
+}
+
+fn escrow_of(n: Int) -> Input {
+  escrow_utxo(event_policy, n, price)
+}
+
+/// Ticket `n` at the tickets script (`E.222(n)` and 2 vouchers, the primary
+/// sale's datum), as input `mock_ref(index)`.
+fn ticket_utxo(index: Int, n: Int) -> Input {
+  mock_input(
+    index,
+    script_output(
+      tickets_script,
+      assets.from_lovelace(2_000_000)
+        |> assets.add(event_policy, cip68.user_token_name(n), 1)
+        |> assets.add(event_policy, drink, 2),
+      lot_fixtures.ticket_datum(new_event(100, 1, []), n, buyer),
+    ),
+  )
+}
+
+/// A wallet input of `buyer` holding `value`, as input `mock_ref(index)`.
+fn wallet_with(index: Int, value: assets.Assets) -> Input {
+  mock_input(index, Output { ..key_output(buyer, 0), value })
+}
+
+/// The refund of ticket 7 with the 222 from `buyer`'s wallet.
+fn wallet_refund_tx() -> Transaction {
+  refund_tx(
+    [escrow_of(7), wallet_ticket_utxo(500, event_policy, 7)],
+    cancelled_event(),
+  )
+}
+
+/// The holder spends the ticket UTxO with `Withdraw` (its 222 goes to the
+/// wallet) next to the escrow: the ticket input counts as "another input
+/// holding the 222". Unit twin of
+/// `composition.refund_withdraw_and_burn_in_one_tx`.
+test refund_with_the_222_in_a_ticket_utxo_spent_with_withdraw() {
+  let tx = refund_tx([escrow_of(7), ticket_utxo(0, 7)], cancelled_event())
+    |> with_output(
+        Output {
+          ..key_output(buyer, 0),
+          value: assets.from_lovelace(12_000_000)
+            |> assets.add(event_policy, cip68.user_token_name(7), 1)
+            |> assets.add(event_policy, drink, 2),
+        },
+      )
+    |> with_signer(buyer)
+  refund_of(tx, escrow_of(7))
+}
+
+/// Two escrows of the same event, each with its own 222: both refunds pass.
+test refund_two_escrows_with_their_two_222() {
+  let tx = refund_tx(
+    [
+      escrow_of(7),
+      escrow_of(8),
+      wallet_ticket_utxo(500, event_policy, 7),
+      wallet_ticket_utxo(501, event_policy, 8),
+    ],
+    cancelled_event(),
+  )
+  refund_of(tx, escrow_of(7)) && refund_of(tx, escrow_of(8))
+}
+
+/// Two escrows with a single 222 (of ticket 7): the escrow of ticket 8 is not
+/// refunded; each spend looks for the 222 of **its** number.
+test refund_two_escrows_with_one_222() {
+  let tx = refund_tx(
+    [escrow_of(7), escrow_of(8), wallet_ticket_utxo(500, event_policy, 7)],
+    cancelled_event(),
+  )
+  refund_of(tx, escrow_of(7)) && !refund_of(tx, escrow_of(8))
+}
+
+/// Anyone can send the escrow address a UTxO with a forged `EscrowDatum` of
+/// the same number. The holder of the 222 refunds both: the forged one is a
+/// donation of whoever paid for it, nobody else loses anything (documented
+/// behaviour, hallazgos L2.9).
+test refund_forged_escrow_of_the_same_number_is_a_donation() {
+  let forged = mock_input(300, escrow_output(event_policy, 7, 3_000_000))
+  let tx = refund_tx(
+    [escrow_of(7), forged, wallet_ticket_utxo(500, event_policy, 7)],
+    cancelled_event(),
+  )
+  refund_of(tx, escrow_of(7)) && refund_of(tx, forged)
+}
+
+/// Another policy's event, cancelled, as reference input next to the escrow's
+/// own event `OnSale`: only the event of `datum.event_policy` counts.
+test refund_cancelled_event_of_another_policy_and_own_on_sale() {
+  let tx = refund_tx(
+    [escrow_of(7), wallet_ticket_utxo(500, event_policy, 7)],
+    new_event(100, 1, []),
+  )
+    |> with_event_ref(
+        EventDatum { ..cancelled_event(), event_policy: other_policy },
+      )
+  !refund_of(tx, escrow_of(7))
+}
+
+/// ...and with that other event as the only reference input there is no event
+/// of `datum.event_policy` at all.
+test refund_only_a_cancelled_event_of_another_policy() fail {
+  let tx = refund_tx(
+    [escrow_of(7), wallet_ticket_utxo(500, event_policy, 7)],
+    EventDatum { ..cancelled_event(), event_policy: other_policy },
+  )
+  refund_of(tx, escrow_of(7))
+}
+
+/// The holder's input has two copies of the 222 (they cannot exist on-chain,
+/// but the rule only asks that the input holds it): passes.
+test refund_with_two_copies_of_the_222() {
+  let tx = refund_tx(
+    [
+      escrow_of(7),
+      wallet_with(
+        500,
+        assets.from_lovelace(2_000_000)
+          |> assets.add(event_policy, cip68.user_token_name(7), 2),
+      ),
+    ],
+    cancelled_event(),
+  )
+  refund_of(tx, escrow_of(7))
+}
+
+/// The 222 next to other tokens (vouchers, another ticket, another policy).
+test refund_with_the_222_next_to_other_tokens() {
+  let tx = refund_tx(
+    [
+      escrow_of(7),
+      wallet_with(
+        500,
+        assets.from_lovelace(2_000_000)
+          |> assets.add(event_policy, cip68.user_token_name(7), 1)
+          |> assets.add(event_policy, cip68.user_token_name(8), 1)
+          |> assets.add(event_policy, drink, 3)
+          |> assets.add(other_policy, "junk", 5),
+      ),
+    ],
+    cancelled_event(),
+  )
+  refund_of(tx, escrow_of(7))
+}
+
+/// Outputs are the holder's choice: everything to a stranger and the
+/// platform, nothing to the owner nor to the escrow's `buyer`.
+test refund_with_arbitrary_outputs() {
+  let tx = wallet_refund_tx()
+    |> with_output(key_output(stranger, 9_000_000))
+    |> with_output(key_output(platform_pkh, 1_000_000))
+  refund_of(tx, escrow_of(7))
+}
+
+/// ...and with no output at all.
+test refund_without_outputs() {
+  let tx = wallet_refund_tx()
+  tx.outputs == [] && refund_of(tx, escrow_of(7))
+}
+
+/// `Refund` of ticket 7 next to a `Release` batch (tickets 1 and 2), the 222
+/// of ticket 7 in the wallet, paying the release of the 3 escrows.
+fn refund_and_release_tx(event: EventDatum) -> Transaction {
+  release_tx(
+    [
+      escrow_of(7),
+      ..list.concat(escrow_batch(2), [wallet_ticket_utxo(500, event_policy, 7)])
+    ],
+    event,
+    payouts(3 * price, event),
+  )
+}
+
+/// With the event cancelled the refund passes, but the release cannot:
+/// `Release` demands `Distributing` (one `EVENT`, one status).
+test refund_and_release_in_one_tx_cancelled() fail {
+  let tx = refund_and_release_tx(cancelled_event())
+  refund_of(tx, escrow_of(7)) && release_ok(tx)
+}
+
+/// With the event distributing the release would pass, but the refund does
+/// not.
+test refund_and_release_in_one_tx_distributing() {
+  let tx = refund_and_release_tx(distributing_event(two_members()))
+  release_ok(tx) && !refund_of(tx, escrow_of(7))
+}
+
+/// The 222 in an input locked by another script (here a lot address): the
+/// rule asks for any input other than the escrow itself.
+test refund_with_the_222_in_an_input_of_another_script() {
+  let elsewhere = mock_input(
+    500,
+    script_output(
+      lot_script,
+      assets.from_lovelace(2_000_000)
+        |> assets.add(event_policy, cip68.user_token_name(7), 1),
+      Void,
+    ),
+  )
+  refund_of(
+    refund_tx([escrow_of(7), elsewhere], cancelled_event()),
+    escrow_of(7),
+  )
+}
+
 // ------------------------------------------------------------------ properties
 
 /// Staff of 0..10 members, each with 0..1000 bp (so Σ bp ≤ 10 000, the bound
@@ -834,5 +1054,50 @@ test prop_release_exact_payouts(
   and {
     release_ok(release_tx(inputs, event, exact)),
     organizer_share == 0 || !release_ok(release_tx(inputs, event, short)),
+  }
+}
+
+/// For any `n ≠ m`, the 222 of ticket `m` never unlocks the escrow of ticket
+/// `n`; the 222 of `n` does.
+test prop_refund_needs_the_222_of_its_own_number(
+  (n, m) via fuzz.both(
+    fuzz.int_between(1, 1_000_000),
+    fuzz.int_between(1, 1_000_000),
+  ),
+) {
+  let with_222 = fn(k) {
+    refund_tx(
+      [escrow_of(n), wallet_ticket_utxo(500, event_policy, k)],
+      cancelled_event(),
+    )
+  }
+  fuzz.label_when(n == m, @"same number", @"another number")
+  and {
+    refund_of(with_222(n), escrow_of(n)),
+    n == m || !refund_of(with_222(m), escrow_of(n)),
+  }
+}
+
+/// The same property where `m` is a near neighbour of `n` (`n ± 1..9`, and
+/// `10·n`, which shares the decimal prefix): the most likely confusions.
+test prop_refund_222_of_a_neighbour_number(
+  (n, delta) via fuzz.both(
+    fuzz.int_between(1, 1_000_000),
+    fuzz.int_between(1, 9),
+  ),
+) {
+  let refund_with = fn(k) {
+    refund_of(
+      refund_tx(
+        [escrow_of(n), wallet_ticket_utxo(500, event_policy, k)],
+        cancelled_event(),
+      ),
+      escrow_of(n),
+    )
+  }
+  and {
+    !refund_with(n + delta),
+    n - delta < 1 || !refund_with(n - delta),
+    !refund_with(10 * n),
   }
 }

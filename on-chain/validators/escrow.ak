@@ -87,6 +87,17 @@ test spend_refund() {
   escrow.spend(Some(datum), Refund, utxo.output_reference, tx)
 }
 
+/// `Refund` on a UTxO without datum fails before any rule runs, even with the
+/// event cancelled and the 222 present (deferred test of #25, L2.9).
+test spend_refund_without_datum() fail {
+  let utxo = escrow_utxo(event_policy, 7, price)
+  let tx = refund_tx(
+    [utxo, wallet_ticket_utxo(500, event_policy, 7)],
+    cancelled_event(),
+  )
+  escrow.spend(None, Refund, utxo.output_reference, tx)
+}
+
 test withdraw_release() {
   escrow.withdraw(Release, Script(escrow_script), sample_release())
 }
