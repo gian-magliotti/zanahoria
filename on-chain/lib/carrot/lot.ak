@@ -16,8 +16,8 @@ use carrot/fixtures/base.{
   buyer, distribution_date, escrow_script, event_date, event_policy,
   event_ref_input, key_output, long_pkh, lot_script, mock_input, mock_ref,
   other_policy, platform_pkh, reference_script, sample_config, settings_input,
-  settings_name, settings_policy, short_pkh, stranger, tickets_script,
-  with_input, with_validity,
+  settings_name, settings_policy, short_pkh, signed_only_by, stranger,
+  tickets_script, with_input, with_settings, with_validity,
 }
 use carrot/fixtures/event.{
   close_lots_tx, lot_input, lot_output, new_event, one_hour,
@@ -1049,4 +1049,44 @@ test vector_max_price_rounds_down() {
 
 test vector_max_price_double() {
   max_price_of(5_000_000, 10_000) == 10000000
+}
+
+// ------------------------------------------------------------ invariants
+// spec/carrot.md §10. 2: supply; 5: the platform cannot act for the
+// organizer; 6: CloseLot never reads Settings.
+
+test invariant_2_a_lot_sells_each_of_its_numbers_once() {
+  // Lot [4, 6]: sales 0, 1 and 2 mint tickets 4, 5 and 6, in that order.
+  list.all(
+    [0, 1, 2],
+    fn(sold) {
+      let tx = buy_tx(on_sale(), 4, 6, sold)
+      and {
+        assets.quantity_of(tx.mint, event_policy, user_token_name(4 + sold)) == 1,
+        run_buy(lot_datum(4, 6, sold), tx),
+      }
+    },
+  )
+}
+
+test invariant_2_a_sold_out_lot_sells_nothing() fail {
+  run_buy(lot_datum(4, 6, 3), buy_tx(on_sale(), 4, 6, 3))
+}
+
+test invariant_5_platform_cannot_close_lots() fail {
+  run_close(
+    lot_datum(1, 3, 3),
+    0,
+    close_lots_tx([lot_input(0, 1, 3, 3)], on_sale())
+      |> signed_only_by(platform_pkh),
+  )
+}
+
+test invariant_6_close_lot_works_while_paused() {
+  run_close(
+    lot_datum(1, 3, 3),
+    0,
+    close_lots_tx([lot_input(0, 1, 3, 3)], on_sale())
+      |> with_settings(PlatformConfig { ..sample_config(), paused: True }),
+  )
 }
