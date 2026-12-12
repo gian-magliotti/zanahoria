@@ -409,3 +409,88 @@ tests nuevos se confirmaron en rojo comentando la condición que cubren.
   datum on-chain a partir del evento.
 - **`List` con el evento cancelado.** Sigue permitido (no lee el evento).
   Ya no tiene efecto, porque `BuyResale` falla; L3/L4 deberían ocultarlo.
+
+## L2.12 (#PR) · Vouchers por tipo, con reparto en ronda
+
+Parte L1 (#1) y parte L2 (#2) en un solo PR. Cobertura reducida (ver #25):
+una sola property nueva (la equivalencia de la ronda) y sin mutation testing
+sistemático. Los tests nuevos se confirmaron en rojo rompiendo a mano cada
+condición nueva, una por vez: los 15 mutantes murieron (tenencia en
+`Redeem`, `is_voucher_name` en las tres ramas de `E`, cada condición de
+`valid_vouchers`, el inicio y el resto de la ronda, el largo del código y la
+lista en el datum de `UpdateVouchers`).
+
+### Diseño
+
+- **La ronda se calcula por código, no por voucher.** La regla de #1
+  enumera `vouchers_per_ticket` índices. `utils.ticket_vouchers` cuenta
+  cuántas veces cae cada posición de la lista en la ventana:
+  `full = k / len` vueltas completas, más 1 para las `rest = k mod len`
+  posiciones que siguen a `s = (n−1)·k mod len`. El costo depende de
+  `len ≤ 10` y no de `k`. La property
+  `lot.prop_round_matches_the_enumeration` compara contra la enumeración
+  literal de la regla (`fixtures/lot.round_vouchers`, que también arma las
+  txs de los tests).
+- **`MintTicket` ya no fija los vouchers.** Acepta el par 100/222 más cero o
+  más nombres de voucher con cantidad `≥ 1`. Sigue exigiendo exactamente un
+  input con `E.LOT`, así que siempre corre `lot.Buy`, que compara el mint
+  completo de `E` con `{222, 100} ∪ ticket_vouchers(ev, n)`. Sin `LOT` no se
+  puede mintear ningún voucher, y `CloseLot` quema `LOT`, que `MintTicket`
+  rechaza. El test `buy_round_minting_an_extra_type_fails` muestra que
+  `MintTicket` solo acepta un tipo de más y `lot.Buy` lo frena.
+- **`is_voucher_name`.** `"VOUCHER_"` + un código de 1 a 16 bytes (cualquier
+  contenido). Empieza con `V` (0x56), así que nunca coincide con `EVENT`,
+  `LOT` ni con un nombre 222/100 (0x00…), y ordena después de ellos, que es
+  lo que necesita el patrón posicional de `MintTicket`
+  (`cip68.prop_voucher_names_sort_after_the_pair`). El `"VOUCHER"` anterior
+  ya no es un voucher.
+- **`Redeem{code, amount}` comprueba la tenencia explícitamente.** Además
+  del mint exacto `{voucher_token_name(code): −amount}` y de la
+  continuación sin ese tipo, exige
+  `quantity_of(input, voucher) ≥ amount`. Con valores del ledger esa
+  condición ya se deduce de la continuación (no hay cantidades negativas),
+  pero así la regla no depende de eso. Los tests
+  `redeem_a_type_the_ticket_does_not_have_fails` y
+  `redeem_more_of_a_type_than_held_fails` arman una continuación con
+  cantidad negativa para que solo la frene este chequeo.
+- **`UpdateVouchers` aplica solo a las ventas futuras.** Las entradas
+  vendidas conservan sus tokens. La ronda sigue por número de entrada con la
+  lista nueva: no vuelve a empezar desde el índice 0. Es lo que dice la regla
+  de #1, que indexa por `n`.
+- **Validación compartida.** `utils.valid_vouchers` la usan `CreateEvent` y
+  `UpdateVouchers`: como mucho 10 códigos (los repetidos cuentan), cada uno
+  de 1 a 16 bytes, y la lista vacía si y solo si `vouchers_per_ticket == 0`.
+
+### Costo
+
+ExUnits del validador `lot.Buy` solo, medidos como la diferencia entre armar
+la tx y armarla y validarla:
+
+| Caso | mem | cpu |
+|---|---|---|
+| main, `VOUCHER: 2` | 913 644 | 323 762 387 |
+| `["DRINK"]`, 2 por entrada | 949 590 | 333 998 989 |
+| 10 códigos, 1 por entrada | 1 069 013 | 369 185 599 |
+| 10 códigos, 10 por entrada (10 tipos) | 1 260 803 | 431 490 034 |
+| 10 códigos, 1 000 000 por entrada | 1 260 803 | 431 490 034 |
+| 10 códigos de 16 bytes, 10 por entrada | 1 260 813 | 432 038 685 |
+
+El peor caso usa alrededor del 9 % de la memoria máxima de una tx (14 M).
+`redeem_happy` pasa de 736 834 a 774 624 de mem. Tamaños: `lot` 4 832 →
+5 041 bytes, `event` 2 288 → 2 543, `event_policy` 3 874 → 4 039,
+`tickets` 5 369 → 5 427 y `escrow` 2 490 → 2 536 (`escrow` decodifica
+`EventDatum` a través de `event_ref`).
+
+### Decisiones de diseño sin resolver
+
+- **Tope de `vouchers_per_ticket`.** El spec no tiene tope y el costo no lo
+  necesita. Hay un único límite real: una cantidad de mint mayor que
+  2⁶³ − 1 no entra en el ledger. Con ese valor, el propio organizador deja
+  su evento sin poder vender, y lo puede corregir con `UpdateVouchers`. No
+  afecta a terceros. Opciones: (a) dejarlo así; (b) un tope razonable en
+  `valid_vouchers`, por ejemplo `≤ 100`, que acota el min-ADA de la salida
+  de la entrada y evita errores de carga.
+- **Código por defecto off-chain.** `CreateEventInput.vouchers` es opcional
+  y, si falta con `vouchersPerTicket > 0`, el off-chain usa `["GENERAL"]`
+  (`DEFAULT_VOUCHER_CODE`). Queda hasta que L3/L4 permitan elegir los
+  códigos.
