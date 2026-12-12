@@ -6,7 +6,7 @@ use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/interval.{Finite, Interval, IntervalBound}
 use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
-use cardano/assets.{PolicyId}
+use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, Transaction, ValidityRange,
 }
@@ -169,6 +169,31 @@ pub fn event_ref(tx: Transaction, event_policy: PolicyId) -> EventDatum {
   expect InlineDatum(raw_datum) = event_input.output.datum
   expect datum: EventDatum = raw_datum
   datum
+}
+
+/// Continuation of a spent script UTxO `own` (§7.0): the only output that
+/// holds `policy.name`, at the same address, with an inline datum, the same
+/// reference script, the same non-ADA value and no less lovelace. Fails
+/// otherwise; returns the continuation so the caller can check its datum.
+pub fn continuing_output(
+  outputs: List<Output>,
+  own: Output,
+  policy: PolicyId,
+  name: AssetName,
+) -> Output {
+  expect [continuation] = list.filter(
+    outputs,
+    fn(output) { assets.quantity_of(output.value, policy, name) > 0 },
+  )
+  expect continuation.address == own.address
+  expect InlineDatum(_) = continuation.datum
+  expect continuation.reference_script == own.reference_script
+  expect
+    assets.without_lovelace(continuation.value) == assets.without_lovelace(
+      own.value,
+    )
+  expect assets.lovelace_of(continuation.value) >= assets.lovelace_of(own.value)
+  continuation
 }
 
 // --- is_pkh ------------------------------------------------------------------
