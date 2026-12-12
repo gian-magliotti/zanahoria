@@ -1,21 +1,24 @@
 "use client";
 // Staff credential on a lanyard, from the identity board. Opens the scanner of its event.
 import Link from "next/link";
+import { BrandArt } from "./brand-art";
+import { brandColors } from "@/lib/brand-colors";
 import { usePictureColors } from "@/lib/hooks";
 
 interface Props {
+  eventPolicy: string;
   event: string;
   name?: string | null;
   when: string;
-  /** The event's cover. Without it the credential uses the stripes of the board. */
+  /** The event's cover. Without it the credential uses a drawing in the colors of the brand. */
   image?: string | null;
   href: string;
 }
 
-export function StaffBadge({ event, name, when, image, href }: Props) {
+export function StaffBadge({ eventPolicy, event, name, when, image, href }: Props) {
   const picture = usePictureColors();
   return (
-    <Link href={href} className={`lanyard${image ? " with-picture" : ""}`} style={picture.style}>
+    <Link href={href} className={`lanyard${image ? " with-picture" : ""}`} style={image ? picture.style : brandColors(eventPolicy)}>
       <svg className="lanyard-strap" viewBox="0 0 120 84" aria-hidden="true">
         <g stroke="var(--line)" strokeWidth="3" strokeLinejoin="round">
           <path d="M22 -4H42L64 48H50Z" className="strap-event" />
@@ -30,12 +33,7 @@ export function StaffBadge({ event, name, when, image, href }: Props) {
           {image ? (
             <img src={image} alt="" {...picture.img} />
           ) : (
-            <svg viewBox="0 0 260 190" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-              <rect width="260" height="190" fill="#e84a27" />
-              <path d="M190 -10H270V30L60 200H-20V160Z" fill="#1a369c" />
-              <path d="M270 30V110L170 200H60Z" fill="#e3a814" />
-              <path d="M270 110V200H170Z" fill="#1a1a1a" />
-            </svg>
+            <BrandArt eventPolicy={eventPolicy} />
           )}
         </div>
         <div className="credential-body">

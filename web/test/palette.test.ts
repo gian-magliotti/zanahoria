@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { brandColors, SCHEMES } from "@/lib/brand-colors";
 import { contrast, mainColor, passColors, type Rgb } from "@/lib/palette";
 
 const pixels = (...runs: [Rgb, number][]) => runs.flatMap(([c, n]) => Array.from({ length: n }, () => [...c, 255]).flat());
@@ -21,5 +22,20 @@ describe("ticket colors", () => {
           const c = passColors([r, g, b]);
           expect(contrast(parse(c.background), parse(c.text)), `${r} ${g} ${b}`).toBeGreaterThanOrEqual(4.5);
         }
+  });
+});
+
+describe("brand colors of events without a picture", () => {
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+
+  it("the text reads on every paper (WCAG AA)", () => {
+    for (const s of SCHEMES) expect(contrast(rgb(s.paper), rgb(s.ink)), s.paper).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("an event always gets the same scheme, and different events use them all", () => {
+    const id = (n: number) => n.toString(16).padStart(6, "0").padEnd(56, "0");
+    expect(brandColors(id(3))).toEqual(brandColors(id(3)));
+    expect(new Set(SCHEMES.map((_, i) => JSON.stringify(brandColors(id(i))))).size).toBe(SCHEMES.length);
+    expect(brandColors("")).toEqual(brandColors(id(0)));
   });
 });

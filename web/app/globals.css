@@ -1552,7 +1552,6 @@ th {
 /* The wrapper casts the hard shadow: the paper itself is cut with a mask. */
 .pass {
   display: block;
-  color: #1a1a1a;
   text-decoration: none;
   filter: drop-shadow(5px 5px 0 var(--line));
   transition: transform 0.14s ease, filter 0.14s ease;
@@ -1568,7 +1567,10 @@ a.pass:hover {
   position: relative;
   overflow: hidden;
   min-height: 250px;
-  background: #e84a27;
+  /* Set from the picture (lib/palette.ts) or the event id (lib/brand-colors.ts); dark paper until it is known. */
+  background: var(--pass, #1a1a1a);
+  color: var(--pass-ink, #fffdf7);
+  transition: background-color 0.25s ease;
   /* Bites: both sides, the two ends of the perforation and the corners. */
   -webkit-mask:
     radial-gradient(circle at 0 50%, var(--hole)),
@@ -1637,7 +1639,7 @@ a.pass:hover {
 }
 .pass-band {
   inset: 0 0 0 54%;
-  background: #1a369c;
+  background: var(--band);
   clip-path: polygon(61% 0, 100% 0, 100% 100%, 0 100%);
 }
 .pass-band svg {
@@ -1660,7 +1662,7 @@ a.pass:hover {
   height: 50px;
   border-radius: 50%;
   transform: translate(-50%, -50%) rotate(-45deg);
-  background: linear-gradient(#f6f3eb 50%, #e3a814 50%);
+  background: linear-gradient(#f6f3eb 50%, var(--mark) 50%);
 }
 .pass-wheel {
   left: 59%;
@@ -1669,7 +1671,7 @@ a.pass:hover {
   height: 46px;
   border-radius: 50%;
   transform: translate(-50%, -50%) rotate(-45deg);
-  background: conic-gradient(#1a369c 0 25%, #0000 0 50%, #e84a27 0 75%, #0000 0);
+  background: conic-gradient(var(--band) 0 25%, #0000 0 50%, var(--pass) 0 75%, #0000 0);
 }
 .pass-holes {
   right: calc(var(--stub) - 4px);
@@ -1684,6 +1686,7 @@ a.pass:hover {
   bottom: 30px;
   padding: calc(4px + var(--optical)) 10px calc(4px - var(--optical));
   background: #f6f3eb;
+  color: #1a1a1a;
   border: 2px solid #1a1a1a;
   font-family: var(--font-mono);
   font-size: 0.8rem;
@@ -1691,13 +1694,24 @@ a.pass:hover {
   text-transform: uppercase;
   transform: rotate(-8deg);
 }
+.pass-art .brand-art {
+  inset: 0 0 0 50%;
+  width: 50%;
+  height: 100%;
+  clip-path: polygon(24% 0, 100% 0, 100% 100%, 0 100%);
+}
+.with-drawing .pass-name {
+  max-width: 54%;
+}
+.with-drawing .pass-meta {
+  max-width: 48%;
+}
+.with-drawing .pass-badges {
+  max-width: 43%;
+}
 /* With the event's picture, the stub is the picture: a square at full height. */
 .pass.with-picture .pass-paper {
   --stub: 250px;
-  /* Color of the picture (lib/palette.ts); dark paper until it is known. */
-  background: var(--pass, #1a1a1a);
-  color: var(--pass-ink, #fffdf7);
-  transition: background-color 0.25s ease;
 }
 .pass-picture {
   position: absolute;
@@ -2729,12 +2743,13 @@ main:focus {
   border-bottom: var(--border);
 }
 .credential-top svg {
+  background: var(--pass);
   display: block;
   width: 100%;
   height: 100%;
 }
 .strap-event {
-  fill: var(--pass, #e84a27);
+  fill: var(--pass, #1a1a1a);
 }
 .credential-top img {
   display: block;
@@ -2760,15 +2775,15 @@ main:focus {
   margin-top: 10px;
 }
 
-.with-picture .credential-body {
+.credential-body {
   background: var(--pass, var(--surface));
   color: var(--pass-ink, var(--fg));
 }
-.with-picture .credential-body .muted {
+.credential-body .muted {
   color: inherit;
 }
 /* The event's colors the other way round, so the button stands out on them. */
-.with-picture .credential-body .btn {
+.credential-body .btn {
   background: var(--pass-ink, var(--carrot-mustard));
   color: var(--pass, var(--carrot-charcoal));
   border-color: transparent;

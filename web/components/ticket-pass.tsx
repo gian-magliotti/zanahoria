@@ -1,15 +1,18 @@
-// The ticket from the identity board (docs/identidad.jpeg): die-cut vermilion paper,
+// The ticket from the identity board (docs/identidad.jpeg): die-cut colored paper,
 // a diagonal band of shapes, a perforated stub and a rubber stamp.
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrandArt, usesBoardDesign } from "./brand-art";
+import { brandColors } from "@/lib/brand-colors";
 import { usePictureColors } from "@/lib/hooks";
 
 interface Props {
+  eventPolicy: string;
   name: string;
   when: string;
   where?: string | null;
   number: number;
-  /** The event's square picture. Without it the ticket uses the shapes of the board. */
+  /** The event's square picture. Without it the ticket uses shapes and colors of the brand. */
   image?: string | null;
   badges?: ReactNode;
   /** Text of the rubber stamp. */
@@ -20,8 +23,10 @@ interface Props {
   href?: string;
 }
 
-export function TicketPass({ name, when, where, number, image, badges, stamp = image ? undefined : "Staff revenue-split", faded = false, href }: Props) {
+export function TicketPass({ eventPolicy, name, when, where, number, image, badges, stamp = image ? undefined : "Staff revenue-split", faded = false, href }: Props) {
   const picture = usePictureColors();
+  const style = image ? picture.style : brandColors(eventPolicy);
+  const drawing = !image && !usesBoardDesign(eventPolicy);
   const Name = href ? "h3" : "h1";
   const paper = (
     <div className="pass-paper">
@@ -32,6 +37,11 @@ export function TicketPass({ name, when, where, number, image, badges, stamp = i
           <span className="pass-stub-no" aria-hidden="true">
             #{String(number).padStart(4, "0")}
           </span>
+          <i className="pass-holes" />
+        </div>
+      ) : drawing ? (
+        <div className="pass-art" aria-hidden="true">
+          <BrandArt eventPolicy={eventPolicy} />
           <i className="pass-holes" />
         </div>
       ) : (
@@ -49,13 +59,13 @@ export function TicketPass({ name, when, where, number, image, badges, stamp = i
       {stamp && <span className="pass-stamp">{stamp}</span>}
     </div>
   );
-  const className = `pass${faded ? " faded" : ""}${image ? " with-picture" : ""}`;
+  const className = `pass${faded ? " faded" : ""}${image ? " with-picture" : drawing ? " with-drawing" : ""}`;
   return href ? (
-    <Link href={href} className={className} style={picture.style}>
+    <Link href={href} className={className} style={style}>
       {paper}
     </Link>
   ) : (
-    <div className={className} style={picture.style}>
+    <div className={className} style={style}>
       {paper}
     </div>
   );
@@ -66,15 +76,15 @@ function PassArt() {
     <div className="pass-art" aria-hidden="true">
       <div className="pass-band">
         <svg viewBox="0 0 200 180" preserveAspectRatio="xMaxYMax slice">
-          <path d="M30 180 104 76 176 180Z" fill="#e3a814" />
+          <path d="M30 180 104 76 176 180Z" fill="var(--mark)" />
           <g transform="translate(148 18)">
             <path d="M0 0H17V17H0Z" fill="#f6f3eb" />
-            <path d="M0 0H17A17 17 0 0 1 0 17Z" fill="#e84a27" />
+            <path d="M0 0H17A17 17 0 0 1 0 17Z" fill="var(--pop)" />
             <path d="M34 0V17H17Z" fill="#f6f3eb" />
             <circle cx="25.5" cy="25.5" r="8.5" fill="#f6f3eb" />
             <path d="M0 34A17 17 0 0 1 17 17V34Z" fill="#f6f3eb" />
-            <path d="M17 51 34 34V51Z" fill="#e84a27" />
-            <path d="M0 34H17L0 51Z" fill="#e3a814" />
+            <path d="M17 51 34 34V51Z" fill="var(--pop)" />
+            <path d="M0 34H17L0 51Z" fill="var(--mark)" />
           </g>
         </svg>
       </div>

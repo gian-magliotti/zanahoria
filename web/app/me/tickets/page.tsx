@@ -33,6 +33,7 @@ function MyTickets() {
             {data.current.map((t) => (
               <TicketPass
                 key={`${t.eventPolicy}-${t.number}`}
+                eventPolicy={t.eventPolicy}
                 href={`/me/tickets/${t.eventPolicy}/${t.number}`}
                 name={t.eventName ?? `Event ${short(t.eventPolicy)}`}
                 when={date(t.resaleClose)}

@@ -87,6 +87,7 @@ function TicketDetail() {
   return (
     <div className="ticket-page stack">
       <TicketPass
+        eventPolicy={policy}
         name={e?.name ?? short(policy)}
         when={date(e?.eventDate)}
         where={e?.location}

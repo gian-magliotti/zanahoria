@@ -26,6 +26,7 @@ function StaffHome() {
             return (
               <StaffBadge
                 key={e.eventPolicy}
+                eventPolicy={e.eventPolicy}
                 event={e.name}
                 name={mine?.displayName}
                 when={date(e.eventDate)}
