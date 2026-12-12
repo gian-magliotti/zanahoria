@@ -1,0 +1,44 @@
+{
+  "description": "Lot datum and redeemer (spec/carrot.md \u00a75: LotDatum, LotAction). Asserted in on-chain/lib/carrot/types.ak. value uses the field names of spec/carrot.md \u00a75 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; Bool is true/false; Option is null (None) or the inner value; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the \u00a75 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "lot_datum_fresh",
+      "type": "LotDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "first": 1,
+        "last": 3,
+        "sold": 0
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0010300ff"
+    },
+    {
+      "name": "lot_datum_partially_sold",
+      "type": "LotDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "first": 16,
+        "last": 18,
+        "sold": 2
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0101202ff"
+    },
+    {
+      "name": "lot_action_buy",
+      "type": "LotAction",
+      "value": {
+        "constructor": "Buy",
+        "buyer": "04040404040404040404040404040404040404040404040404040404"
+      },
+      "cbor": "d8799f581c04040404040404040404040404040404040404040404040404040404ff"
+    },
+    {
+      "name": "lot_action_close_lot",
+      "type": "LotAction",
+      "value": {
+        "constructor": "CloseLot"
+      },
+      "cbor": "d87a80"
+    }
+  ]
+}

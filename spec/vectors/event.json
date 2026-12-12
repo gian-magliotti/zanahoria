@@ -1,0 +1,208 @@
+{
+  "description": "Event datum and redeemer (spec/carrot.md \u00a75: EventDatum, EventStatus, StaffMember, Payment, Currency, EventAction). Asserted in on-chain/lib/carrot/types.ak. value uses the field names of spec/carrot.md \u00a75 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; Bool is true/false; Option is null (None) or the inner value; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the \u00a75 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "event_datum_on_sale",
+      "type": "EventDatum",
+      "value": {
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "ticket_price": 10000000,
+        "max_resale_surcharge": 2000,
+        "resale_fee": 500,
+        "max_tickets": 25,
+        "lot_count": 10,
+        "vouchers_per_ticket": 2,
+        "staff": [
+          {
+            "pkh": "02020202020202020202020202020202020202020202020202020202",
+            "payment": {
+              "constructor": "Percentage",
+              "bp": 1500
+            },
+            "active": true
+          },
+          {
+            "pkh": "03030303030303030303030303030303030303030303030303030303",
+            "payment": {
+              "constructor": "Percentage",
+              "bp": 0
+            },
+            "active": false
+          }
+        ],
+        "event_date": 1798761600000,
+        "distribution_date": 1798848000000,
+        "status": {
+          "constructor": "OnSale"
+        }
+      },
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffd8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ffff1b000001a2ce8bd4001b000001a2d3b23000d87980ff"
+    },
+    {
+      "name": "event_datum_cancelled_no_staff",
+      "type": "EventDatum",
+      "value": {
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "ticket_price": 10000000,
+        "max_resale_surcharge": 2000,
+        "resale_fee": 500,
+        "max_tickets": 25,
+        "lot_count": 10,
+        "vouchers_per_ticket": 2,
+        "staff": [],
+        "event_date": 1798761600000,
+        "distribution_date": 1798848000000,
+        "status": {
+          "constructor": "Cancelled"
+        }
+      },
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a02801b000001a2ce8bd4001b000001a2d3b23000d87a80ff"
+    },
+    {
+      "name": "event_datum_distributing",
+      "type": "EventDatum",
+      "value": {
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "ticket_price": 10000000,
+        "max_resale_surcharge": 2000,
+        "resale_fee": 500,
+        "max_tickets": 25,
+        "lot_count": 10,
+        "vouchers_per_ticket": 2,
+        "staff": [
+          {
+            "pkh": "02020202020202020202020202020202020202020202020202020202",
+            "payment": {
+              "constructor": "Percentage",
+              "bp": 1500
+            },
+            "active": true
+          }
+        ],
+        "event_date": 1798761600000,
+        "distribution_date": 1798848000000,
+        "status": {
+          "constructor": "Distributing"
+        }
+      },
+      "cbor": "d8799f581c01010101010101010101010101010101010101010101010101010101581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d8799f4040ff1a009896801907d01901f418190a029fd8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ffff1b000001a2ce8bd4001b000001a2d3b23000d87b80ff"
+    },
+    {
+      "name": "event_status_on_sale",
+      "type": "EventStatus",
+      "value": {
+        "constructor": "OnSale"
+      },
+      "cbor": "d87980"
+    },
+    {
+      "name": "event_status_cancelled",
+      "type": "EventStatus",
+      "value": {
+        "constructor": "Cancelled"
+      },
+      "cbor": "d87a80"
+    },
+    {
+      "name": "event_status_distributing",
+      "type": "EventStatus",
+      "value": {
+        "constructor": "Distributing"
+      },
+      "cbor": "d87b80"
+    },
+    {
+      "name": "staff_member_active",
+      "type": "StaffMember",
+      "value": {
+        "pkh": "02020202020202020202020202020202020202020202020202020202",
+        "payment": {
+          "constructor": "Percentage",
+          "bp": 1500
+        },
+        "active": true
+      },
+      "cbor": "d8799f581c02020202020202020202020202020202020202020202020202020202d8799f1905dcffd87a80ff"
+    },
+    {
+      "name": "staff_member_absent",
+      "type": "StaffMember",
+      "value": {
+        "pkh": "03030303030303030303030303030303030303030303030303030303",
+        "payment": {
+          "constructor": "Percentage",
+          "bp": 0
+        },
+        "active": false
+      },
+      "cbor": "d8799f581c03030303030303030303030303030303030303030303030303030303d8799f00ffd87980ff"
+    },
+    {
+      "name": "payment_percentage",
+      "type": "Payment",
+      "value": {
+        "constructor": "Percentage",
+        "bp": 1500
+      },
+      "cbor": "d8799f1905dcff"
+    },
+    {
+      "name": "currency_ada",
+      "type": "Currency",
+      "value": {
+        "policy": "",
+        "name": ""
+      },
+      "cbor": "d8799f4040ff"
+    },
+    {
+      "name": "event_action_mark_absent",
+      "type": "EventAction",
+      "value": {
+        "constructor": "MarkAbsent",
+        "staff_pkh": "02020202020202020202020202020202020202020202020202020202"
+      },
+      "cbor": "d8799f581c02020202020202020202020202020202020202020202020202020202ff"
+    },
+    {
+      "name": "event_action_update_vouchers",
+      "type": "EventAction",
+      "value": {
+        "constructor": "UpdateVouchers",
+        "amount": 3
+      },
+      "cbor": "d87a9f03ff"
+    },
+    {
+      "name": "event_action_cancel",
+      "type": "EventAction",
+      "value": {
+        "constructor": "Cancel"
+      },
+      "cbor": "d87b80"
+    },
+    {
+      "name": "event_action_distribute",
+      "type": "EventAction",
+      "value": {
+        "constructor": "Distribute"
+      },
+      "cbor": "d87c80"
+    }
+  ]
+}
