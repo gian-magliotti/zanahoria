@@ -111,7 +111,12 @@ export type ResolvedScripts = {
   eventPolicyFor(seed: OutRef): ResolvedPolicy;
 };
 
-function resolveSpendScript(code: string, networkId: 0 | 1): ResolvedScript {
+function resolveSpendScript(rawCode: string, networkId: 0 | 1): ResolvedScript {
+  // Aiken emits parameterless validators as single-CBOR, while Mesh's
+  // `applyParamsToScript` (used for parameterized scripts) and `spend.plutus`
+  // expect double-CBOR. `applyParamsToScript(code, [], "JSON")` is idempotent
+  // and normalizes both to double-CBOR so hashes match `blueprint/plutus.json`.
+  const code = applyParamsToScript(rawCode, [], "JSON");
   const hash = resolveScriptHash(code, LANGUAGE_VERSION);
   const { address } = serializePlutusScript(
     { code, version: LANGUAGE_VERSION },

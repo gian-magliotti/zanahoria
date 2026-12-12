@@ -62,6 +62,7 @@ import {
   buildCloseLotsTx,
   buildDistributeTx,
   buildMarkAbsentTx,
+  buildUpdateVouchersTx,
 } from "./tx/eventAdmin.js";
 import { buildReleaseNextBatchTx } from "./tx/release.js";
 import {
@@ -290,6 +291,30 @@ export function createCarrotClient(
       ]);
     },
 
+    async updateVouchers(
+      eventPolicy: PolicyId,
+      vouchers: string[],
+      amount: number,
+    ): Promise<TxPlan> {
+      const ev = await getEvent(provider, addresses, eventPolicy);
+      if (!ev) throw new EventNotFoundError(eventPolicy);
+      const built = await buildUpdateVouchersTx({
+        provider,
+        wallet,
+        network,
+        scripts,
+        eventPolicy,
+        vouchers,
+        amount,
+        eventReferenceScript: deployment.referenceScripts.event,
+      });
+      return toTxPlan(
+        built,
+        `UpdateVouchers (${amount}, ${vouchers.length} code(s)) (${eventPolicy})`,
+        [ev.organizer],
+      );
+    },
+
     async cancelEvent(eventPolicy: PolicyId): Promise<TxPlan> {
       const ev = await getEvent(provider, addresses, eventPolicy);
       if (!ev) throw new EventNotFoundError(eventPolicy);
@@ -426,6 +451,7 @@ export function createCarrotClient(
       number: number,
       amount: number,
       staffPkh: VerificationKeyHash,
+      code?: string,
     ): Promise<TxPlan> {
       const [eventUtxo, ticketUtxo, now] = await Promise.all([
         fetchEventUtxo(eventPolicy),
@@ -439,6 +465,7 @@ export function createCarrotClient(
         eventUtxo,
         ticket,
         ticketUtxo,
+        code,
         amount,
         staffPkh,
         scripts,
@@ -450,7 +477,7 @@ export function createCarrotClient(
       });
       return toTxPlan(
         built,
-        `Redeem ${amount} voucher(s) on ticket #${number}`,
+        `Redeem ${amount} voucher(s)${code ? ` (${code})` : ""} on ticket #${number}`,
         requiredSigners,
       );
     },

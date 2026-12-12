@@ -10,6 +10,7 @@ import {
   type TicketDatum,
   type TicketView,
   type VerificationKeyHash,
+  type VoucherBalance,
   voucherCodeOf,
 } from "zanahoria-shared/domain";
 
@@ -31,15 +32,28 @@ function assetQuantity(utxo: UTxO, unit: string): bigint {
   return total;
 }
 
-/** Total voucher tokens of policy `E` (every type, L2.12) in `utxo`. */
-function voucherQuantity(utxo: UTxO, E: string): bigint {
-  let total = 0n;
-  for (const a of utxo.output.amount) {
-    if (a.unit.startsWith(E) && voucherCodeOf(a.unit.slice(E.length)) !== null) {
-      total += BigInt(a.quantity);
+/**
+ * Read per-type voucher balances of policy `E` from one or more UTxOs
+ * (L2.12: works both for a ticket UTxO in the contract and for withdrawn
+ * vouchers sitting across a user's wallet UTxOs).
+ */
+export function readVouchersFromUtxos(
+  utxos: readonly UTxO[],
+  eventPolicy: PolicyId,
+): VoucherBalance[] {
+  const totals = new Map<string, bigint>();
+  for (const utxo of utxos) {
+    for (const a of utxo.output.amount) {
+      if (!a.unit.startsWith(eventPolicy)) continue;
+      const code = voucherCodeOf(a.unit.slice(eventPolicy.length));
+      if (code === null) continue;
+      const qty = BigInt(a.quantity);
+      if (qty > 0n) totals.set(code, (totals.get(code) ?? 0n) + qty);
     }
   }
-  return total;
+  return Array.from(totals.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, qty]) => ({ code, amount: Number(qty) }));
 }
 
 /**
@@ -205,12 +219,13 @@ export async function listTickets(
     const ticketUnit = datum.eventPolicy + userTokenName(datum.number);
     if (assetQuantity(utxo, ticketUnit) !== 1n) continue;
 
-    // Every voucher type added up (L2.12); the per-type breakdown is L3's.
-    const vouchersRemaining = Number(voucherQuantity(utxo, datum.eventPolicy));
+    const vouchers = readVouchersFromUtxos([utxo], datum.eventPolicy);
+    const vouchersRemaining = vouchers.reduce((sum, v) => sum + v.amount, 0);
     const suspicious = isTicketSuspicious(datum, events.get(datum.eventPolicy));
 
     results.push({
       ...datum,
+      vouchers,
       vouchersRemaining,
       suspicious,
       withdrawn: false,

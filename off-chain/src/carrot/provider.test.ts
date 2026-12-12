@@ -26,10 +26,36 @@ describe("Carrot provider selection, backoff, and pagination (L3.6)", () => {
   it("falls back to public KoiosProvider when INDEXER_URL is blank (Golden rule 3)", () => {
     const preview = resolveProviderConfig({ INDEXER_URL: "", CARDANO_NETWORK: "preview" });
     expect(preview).toEqual({ kind: "koios", network: "preview", token: "" });
-    expect(createCarrotProvider(preview)).toBeInstanceOf(KoiosProvider);
+    const publicProvider = createCarrotProvider(preview);
+    expect(publicProvider).toBeInstanceOf(KoiosProvider);
+    // Public tier must NOT send an empty `Authorization: Bearer ` header
+    const publicHeaders = (
+      publicProvider as unknown as {
+        _axiosInstance: { defaults: { headers: Record<string, unknown> } };
+      }
+    )._axiosInstance.defaults.headers;
+    expect(publicHeaders.Authorization).toBeUndefined();
 
     const mainnet = resolveProviderConfig({ CARDANO_NETWORK: "mainnet" });
     expect(mainnet).toEqual({ kind: "koios", network: "api", token: "" });
+  });
+
+  it("wires KOIOS_API_KEY as Bearer Authorization header when provided (stripping accidental Bearer prefix)", () => {
+    const cfg = resolveProviderConfig({
+      INDEXER_URL: "",
+      CARDANO_NETWORK: "preprod",
+      KOIOS_API_KEY: "  Bearer eyJ.test.jwt  ",
+    });
+    expect(cfg).toEqual({ kind: "koios", network: "preprod", token: "eyJ.test.jwt" });
+
+    const authed = createCarrotProvider(cfg);
+    expect(authed).toBeInstanceOf(KoiosProvider);
+    const headers = (
+      authed as unknown as {
+        _axiosInstance: { defaults: { headers: Record<string, unknown> } };
+      }
+    )._axiosInstance.defaults.headers;
+    expect(headers.Authorization).toBe("Bearer eyJ.test.jwt");
   });
 
   it("retries with exponential backoff on HTTP 429 rate-limit errors", async () => {

@@ -38,7 +38,7 @@ export function resolveProviderConfig(
   }
 
   const cardanoNetwork = (env.CARDANO_NETWORK ?? "preview").trim().toLowerCase();
-  const token = (env.KOIOS_API_KEY ?? "").trim();
+  const token = (env.KOIOS_API_KEY ?? "").trim().replace(/^Bearer\s+/i, "");
   return {
     kind: "koios",
     network: koiosNetworkFor(cardanoNetwork),
@@ -53,7 +53,12 @@ export function createCarrotProvider(config: CarrotProviderConfig): ChainProvide
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  return new KoiosProvider(config.network, config.token);
+  // Mesh's KoiosProvider sets `Authorization: Bearer <arg1>` whenever arg1 is
+  // any string (even ""), which Koios rejects with 401 on the public tier.
+  // Only pass the token when non-empty.
+  return config.token
+    ? new KoiosProvider(config.network, config.token)
+    : new KoiosProvider(config.network, undefined as unknown as string);
 }
 
 export type RetryOptions = {

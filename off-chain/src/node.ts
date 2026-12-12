@@ -326,20 +326,30 @@ export async function topupOnDevnet(
   address: string,
   ada: string,
   maxAttempts = 6,
+  attemptTimeoutMs = 20_000,
 ): Promise<boolean> {
   if (provider instanceof YaciProvider) {
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await provider.addressTopup(address, ada);
+        await Promise.race([
+          provider.addressTopup(address, ada),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`Yaci faucet topup timed out after ${attemptTimeoutMs}ms`)),
+              attemptTimeoutMs,
+            );
+          }),
+        ]);
         return true;
       } catch (err) {
         lastError = err;
         if (attempt < maxAttempts) {
-          // Parallel tests hitting Yaci's single-UTxO faucet can get HTTP 500
-          // until the previous faucet tx confirms in the next 1s block.
           await wait(2_000 + Math.floor(Math.random() * 1_500));
         }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
     }
     throw lastError;

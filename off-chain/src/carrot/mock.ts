@@ -29,10 +29,14 @@ import {
   TicketNotFoundError,
   TicketNotListedError,
   type TicketView,
+  ticketVouchers,
   type TxPlan,
   UnauthorizedError,
   ValidationError,
   type VerificationKeyHash,
+  type VoucherBalance,
+  voucherCodeSchema,
+  voucherCodesSchema,
 } from "zanahoria-shared/domain";
 
 export type MockCarrotClientOptions = {
@@ -200,6 +204,15 @@ export function createMockCarrotClient(
     };
   }
 
+  function cloneTicketView(t: StoredTicket): TicketView {
+    const { burned: _b, ...rest } = t;
+    return {
+      ...rest,
+      currency: { ...rest.currency },
+      vouchers: rest.vouchers.map((v) => ({ ...v })),
+    };
+  }
+
   return {
     setPlatformConfig(patch: Partial<PlatformConfig>): void {
       config = { ...config, ...patch };
@@ -247,14 +260,13 @@ export function createMockCarrotClient(
     async getTicketsByOwner(pkh: VerificationKeyHash): Promise<TicketView[]> {
       return Array.from(tickets.values())
         .filter((t) => !t.burned && t.owner === pkh)
-        .map(({ burned: _b, ...rest }) => ({ ...rest }));
+        .map(cloneTicketView);
     },
 
     async getTicket(eventPolicy: PolicyId, number: number): Promise<TicketView | null> {
       const t = tickets.get(ticketKey(eventPolicy, number));
       if (!t || t.burned) return null;
-      const { burned: _b, ...rest } = t;
-      return { ...rest };
+      return cloneTicketView(t);
     },
 
     async getListedTickets(eventPolicy?: PolicyId): Promise<TicketView[]> {
@@ -267,7 +279,7 @@ export function createMockCarrotClient(
             t.listed !== null &&
             (eventPolicy === undefined || t.eventPolicy === eventPolicy),
         )
-        .map(({ burned: _b, ...rest }) => ({ ...rest }));
+        .map(cloneTicketView);
     },
 
     async quoteBuy(eventPolicy: PolicyId): Promise<BuyQuote> {
@@ -369,6 +381,12 @@ export function createMockCarrotClient(
       const number = availableLot.first + availableLot.sold;
       const plan = scheduleTx(`Buy ticket #${number} (${eventPolicy})`, [], () => {
         availableLot.sold += 1;
+        const assigned: VoucherBalance[] = Array.from(
+          ticketVouchers(ev.vouchers, ev.vouchersPerTicket, number).entries(),
+        )
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([code, qty]) => ({ code, amount: Number(qty) }));
+        const vouchersRemaining = assigned.reduce((sum, v) => sum + v.amount, 0);
         tickets.set(ticketKey(eventPolicy, number), {
           eventPolicy,
           number,
@@ -381,7 +399,8 @@ export function createMockCarrotClient(
           resaleClose: ev.eventDate,
           withdrawFrom: ev.distributionDate,
           listed: null,
-          vouchersRemaining: ev.vouchersPerTicket,
+          vouchers: assigned,
+          vouchersRemaining,
           suspicious: false,
           withdrawn: false,
           burned: false,
@@ -415,6 +434,35 @@ export function createMockCarrotClient(
       return scheduleTx(`MarkAbsent ${staffPkh} (${eventPolicy})`, [ev.organizer], () => {
         member.active = false;
       });
+    },
+
+    async updateVouchers(
+      eventPolicy: PolicyId,
+      vouchers: string[],
+      amount: number,
+    ): Promise<TxPlan> {
+      const ev = requireEvent(eventPolicy);
+      if (ev.status !== "OnSale") {
+        throw new InvalidEventStateError(`Cannot updateVouchers when event is ${ev.status}.`);
+      }
+      if (!Number.isInteger(amount) || amount < 0) {
+        throw new ValidationError("vouchersPerTicket amount must be an integer >= 0.");
+      }
+      if (!voucherCodesSchema.safeParse(vouchers).success) {
+        throw new ValidationError("vouchers must be at most 10 codes of 1 to 16 bytes (hex).");
+      }
+      if ((vouchers.length === 0) !== (amount === 0)) {
+        throw new ValidationError("vouchers must be empty if and only if amount is 0.");
+      }
+      const nextCodes = [...vouchers];
+      return scheduleTx(
+        `UpdateVouchers (${amount}, ${nextCodes.length} code(s)) (${eventPolicy})`,
+        [ev.organizer],
+        () => {
+          ev.vouchers = nextCodes;
+          ev.vouchersPerTicket = amount;
+        },
+      );
     },
 
     async cancelEvent(eventPolicy: PolicyId): Promise<TxPlan> {
@@ -511,6 +559,10 @@ export function createMockCarrotClient(
       buyer: Party,
     ): Promise<TxPlan> {
       if (config.paused) throw new PlatformPausedError();
+      const ev = requireEvent(eventPolicy);
+      if (ev.status !== "OnSale") {
+        throw new InvalidEventStateError(`Event ${eventPolicy} is ${ev.status}, not OnSale.`);
+      }
       const ticket = requireTicket(eventPolicy, number);
       if (ticket.listed === null) throw new TicketNotListedError(eventPolicy, number);
       if (nowFn() >= ticket.resaleClose) {
@@ -527,6 +579,7 @@ export function createMockCarrotClient(
       number: number,
       amount: number,
       staffPkh: VerificationKeyHash,
+      code?: string,
     ): Promise<TxPlan> {
       // Invariant 6: Redeem never reads Settings.
       if (!Number.isInteger(amount) || amount <= 0) {
@@ -551,17 +604,39 @@ export function createMockCarrotClient(
       if (staffPkh === ticket.owner) {
         throw new UnauthorizedError("Staff member cannot co-sign their own ticket (D-7).");
       }
-      if (amount > ticket.vouchersRemaining) {
+
+      let targetCode: string;
+      if (code !== undefined) {
+        if (!voucherCodeSchema.safeParse(code).success) {
+          throw new ValidationError("Invalid voucher code (expected 1 to 16 bytes lowercase hex).");
+        }
+        targetCode = code;
+      } else if (ticket.vouchers.length === 1) {
+        targetCode = ticket.vouchers[0]!.code;
+      } else if (ticket.vouchers.length === 0) {
+        throw new ValidationError("Ticket has no vouchers remaining.");
+      } else {
         throw new ValidationError(
-          `Requested ${amount} voucher(s) but only ${ticket.vouchersRemaining} remain.`,
+          "Ticket holds multiple voucher types; specify the voucher code to redeem.",
+        );
+      }
+
+      const entry = ticket.vouchers.find((v) => v.code === targetCode);
+      const held = entry?.amount ?? 0;
+      if (amount > held) {
+        throw new ValidationError(
+          `Requested ${amount} voucher(s) of type ${targetCode} but only ${held} remain.`,
         );
       }
 
       return scheduleTx(
-        `Redeem ${amount} voucher(s) on ticket #${number}`,
+        `Redeem ${amount} voucher(s) (${targetCode}) on ticket #${number}`,
         [ticket.owner, staffPkh],
         () => {
-          ticket.vouchersRemaining -= amount;
+          ticket.vouchers = ticket.vouchers
+            .map((v) => (v.code === targetCode ? { ...v, amount: v.amount - amount } : v))
+            .filter((v) => v.amount > 0);
+          ticket.vouchersRemaining = ticket.vouchers.reduce((sum, v) => sum + v.amount, 0);
         },
       );
     },

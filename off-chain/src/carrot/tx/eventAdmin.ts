@@ -38,6 +38,7 @@ import {
   mintActionToData,
 } from "../codec.js";
 import type { OutRef } from "../deployment.js";
+import { estimateMinUtxo } from "../quote.js";
 import type { ResolvedScripts } from "../scripts.js";
 import type { LotCandidate } from "./buyTicket.js";
 
@@ -64,6 +65,17 @@ function eventScriptSource(
     : { code: scripts.event.code, version: LANGUAGE_VERSION };
 }
 
+function extractPlutusScriptRef(
+  scriptRefHex: string | undefined,
+): { code: string; version: "V1" | "V2" | "V3" } | undefined {
+  if (!scriptRefHex) return undefined;
+  const hex = scriptRefHex.toLowerCase();
+  if (hex.startsWith("8203")) return { code: hex.slice(4), version: "V3" };
+  if (hex.startsWith("8202")) return { code: hex.slice(4), version: "V2" };
+  if (hex.startsWith("8201")) return { code: hex.slice(4), version: "V1" };
+  return undefined;
+}
+
 function buildEventContinuationParts(params: {
   eventUtxo: UTxO;
   nextEventDatum: EventDatum;
@@ -80,7 +92,35 @@ function buildEventContinuationParts(params: {
   const E = nextEventDatum.eventPolicy;
   const scriptRef = params.preserveScriptRefCode
     ? { code: params.preserveScriptRefCode, version: LANGUAGE_VERSION }
-    : undefined;
+    : extractPlutusScriptRef(eventUtxo.output.scriptRef);
+
+  const prevLovelace = eventLovelace(eventUtxo);
+  const probeOutput = output({
+    address: scripts.event.address,
+    value: {
+      lovelace: prevLovelace,
+      [E + EVENT_TOKEN_NAME]: 1n,
+    },
+    datum: { type: "inline", data: eventDatumToData(nextEventDatum) },
+    ...(scriptRef ? { scriptRef } : {}),
+    label: "eventContinuation",
+  });
+  // UpdateVouchers can grow EventDatum (e.g. adding voucher codes), raising
+  // min-UTxO above prevLovelace; never drop below prevLovelace (§7.0).
+  const minNeeded = estimateMinUtxo(probeOutput);
+  const continuationOutput =
+    minNeeded > prevLovelace
+      ? output({
+          address: scripts.event.address,
+          value: {
+            lovelace: minNeeded,
+            [E + EVENT_TOKEN_NAME]: 1n,
+          },
+          datum: { type: "inline", data: eventDatumToData(nextEventDatum) },
+          ...(scriptRef ? { scriptRef } : {}),
+          label: "eventContinuation",
+        })
+      : probeOutput;
 
   const parts: TxPart[] = [
     spend.plutus({
@@ -89,16 +129,7 @@ function buildEventContinuationParts(params: {
       redeemer: { data: eventActionToData(params.action) },
       label: "event",
     }),
-    output({
-      address: scripts.event.address,
-      value: {
-        lovelace: eventLovelace(eventUtxo),
-        [E + EVENT_TOKEN_NAME]: 1n,
-      },
-      datum: { type: "inline", data: eventDatumToData(nextEventDatum) },
-      ...(scriptRef ? { scriptRef } : {}),
-      label: "eventContinuation",
-    }),
+    continuationOutput,
   ];
 
   if (params.requireOrganizer) {
@@ -277,7 +308,7 @@ export function buildDistributeParts(input: {
     eventReferenceScript: input.eventReferenceScript,
     preserveScriptRefCode: input.preserveScriptRefCode,
     requireOrganizer: false,
-    validFrom: event.distributionDate,
+    validFrom: Math.ceil(event.distributionDate / 1_000) * 1_000,
   });
   return { parts, nextEventDatum };
 }
@@ -358,7 +389,7 @@ export function buildCloseLotsParts(input: {
   ];
 
   if (needsAfterEventBound) {
-    parts.push(validity({ from: event.eventDate }));
+    parts.push(validity({ from: Math.ceil(event.eventDate / 1_000) * 1_000 }));
   }
 
   return { parts, closedCount: closable.length };
@@ -405,6 +436,29 @@ export async function buildMarkAbsentTx(
     staffPkh: ctx.staffPkh,
     scripts: ctx.scripts,
     now,
+    eventReferenceScript: ctx.eventReferenceScript,
+    preserveScriptRefCode: ctx.eventPolicyCode,
+  });
+  return new TxBuilder({ network: ctx.network, provider: ctx.provider }).build(
+    parts,
+    { payer: ctx.wallet },
+  );
+}
+
+export async function buildUpdateVouchersTx(
+  ctx: EventAdminContext & { amount: number; vouchers?: string[] },
+): Promise<BuiltTx> {
+  const { eventUtxo, event } = await fetchEventUtxo(
+    ctx.provider,
+    ctx.scripts,
+    ctx.eventPolicy,
+  );
+  const { parts } = buildUpdateVouchersParts({
+    event,
+    eventUtxo,
+    amount: ctx.amount,
+    vouchers: ctx.vouchers,
+    scripts: ctx.scripts,
     eventReferenceScript: ctx.eventReferenceScript,
     preserveScriptRefCode: ctx.eventPolicyCode,
   });

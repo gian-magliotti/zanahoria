@@ -166,11 +166,31 @@ describe("Carrot script registry (L3.3)", () => {
   });
 
   it.runIf(hasBundledBlueprint())(
-    "bundled blueprint satisfies the §6 contract (titles and parameter order)",
+    "bundled blueprint satisfies the §6 contract and parameterless hashes match plutus.json",
     () => {
       assertBlueprintContract(bundledBlueprint!);
       const resolved = resolveBundledScripts(makeDeployment(0));
       expect(resolved.lot.hash).toMatch(/^[0-9a-f]{56}$/);
+
+      // Parameterless validators must match Aiken's exact blueprint hash
+      // (catches single-CBOR vs double-CBOR mismatches before devnet).
+      const byTitle = new Map(
+        bundledBlueprint!.validators.map((v) => [
+          v.title,
+          (v as { hash?: string }).hash,
+        ]),
+      );
+      if (byTitle.get("event.event.spend")) {
+        expect(resolved.event.hash).toBe(byTitle.get("event.event.spend"));
+      }
+      if (byTitle.get("escrow.escrow.spend")) {
+        expect(resolved.escrow.hash).toBe(byTitle.get("escrow.escrow.spend"));
+      }
+      if (byTitle.get("ticket_reference.ticket_reference.spend")) {
+        expect(resolved.ticketReference.hash).toBe(
+          byTitle.get("ticket_reference.ticket_reference.spend"),
+        );
+      }
     },
   );
 });
