@@ -28,7 +28,10 @@ against: if the code and the spec disagree, one of them is wrong.
   both the Aiken tests and the off-chain encoders. One file per topic:
   - `event.json`, `lot.json`, `platform-settings.json`, `mint-actions.json`
     (L1, asserted in `on-chain/lib/carrot/types.ak`);
-  - `token-names.json` and the ticket and escrow files (L2).
+  - `token-names.json`, `ticket-reference.json`, `tickets.json` and the escrow
+    file (L2);
+  - `formulas.json`: the §8 formulas (`platform_fee`, `lot_ranges` and
+    `max_price`, from L1, asserted next to each formula).
 
   Every file is `{ "description", "vectors": [...] }`. A data vector is
   `{ "name", "type", "value", "cbor" }`: `type` names the §5 type, `cbor` is
@@ -36,6 +39,8 @@ against: if the code and the spec disagree, one of them is wrong.
   In `value`, records are JSON objects; sum types are objects with a
   `"constructor"` key plus their fields; `Bool` is `true`/`false`; `Option` is
   `null` or the inner value; byte strings are lowercase hex (`""` when empty);
-  integers are JSON numbers.
+  integers are JSON numbers. A formula vector is
+  `{ "name", "formula", "value", "expected" }`: `value` holds the inputs with
+  the spec names and `expected` the result (`/` is floor division).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. It is removed together with the gift-card code in Phase 0.

@@ -48,7 +48,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR p
   - `paid_to`: suma varias salidas al mismo PKH sin importar la parte de stake; **no** cuenta salidas cuya credencial de pago es `Script(pkh)` aunque el hash coincida.
   - `payments_ok([(p1, a), (p1, b), (p2, c)])`: agrega por PKH (requiere `a+b` a `p1`); un monto 0 no exige salida.
   - `before(t)` / `after(t)`: rango infinito → falla; bordes t−1, t, t+1 según la semántica del §7.0.
-  - `event_ref(E)`: lo encuentra; falla si no hay ref input con `E."EVENT"`; falla si el NFT es de otra policy; falla si el datum no decodifica.
+  - `event_ref(E)`: lo encuentra; falla si no hay ref input con `E."EVENT"`; falla si el NFT es de otra policy; falla si el datum no decodifica. Se implementa en L1.3, porque necesita el nombre `EVENT` de `carrot/cip68` (L2.1).
   - `read_config`: lee `PlatformSettings` envuelto en `SettingsDatum`; falla sin el ref input de Settings; falla con un `current` malformado (por ejemplo, el viejo `ProtocolSettings { pause_protocol }`).
   - Property (`aiken/fuzz`): `platform_fee(price) ≥ fee_fixed`, nunca supera `fee_fixed + price` y es monótona en `price`. Vectores de `platform_fee` en `spec/vectors/formulas.json` (`{ name, formula, value, expected }`).
 - **Green:**
@@ -63,11 +63,11 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR p
 ### L1.3: Policy del evento · `CreateEvent` (§7.1)
 - **Red** (`lib/carrot/event_mint.ak`; los tests construyen la tx con `fixtures/event.ak`):
   - Happy path: K=10 y max=25 (rangos 3,3,3,3,3,2,2,2,2,2); K=1; max=3 y K=3; staff vacío; staff de 10 con Σ = 10 000.
-  - Negativos, uno por regla: seed no gastado; minteo extra (otro nombre, `EVENT` 2, `LOT` ≠ K); `EVENT` en una dirección distinta a la canónica (incluida la de `event_script` **con** stake credential); salida del evento con un `LOT` adentro; `d.event_policy ≠ E`; `status ≠ OnSale`; moneda ≠ ADA; precio 1 999 999 (y que 2 000 000 pase); `max_tickets = 0`; `lot_count = 0`; `lot_count > max_tickets`; `lot_count = 21`; `vouchers_per_ticket < 0`; `resale_fee > 10 000`; surcharge negativo; 11 miembros de staff; PKH de staff duplicado; miembro con `active = False`; `bp` negativo; Σ bp = 10 001; `event_date > distribution_date`; tx no anterior a `event_date`; falta la firma del organizador; lote con `sold ≠ 0`; lote con `event_policy` ajeno; lote con 2 `LOT`; rangos con hueco, con solapamiento, fuera de orden, `first > last`, o un último `last` distinto de `max_tickets`.
+  - Negativos, uno por regla: seed no gastado; minteo extra (otro nombre, `EVENT` 2, `LOT` ≠ K); `EVENT` en una dirección distinta a la canónica (incluida la de `event_script` **con** stake credential); salida del evento con un `LOT` adentro; `d.event_policy ≠ E`; `status ≠ OnSale`; moneda ≠ ADA; precio 1 999 999 (y que 2 000 000 pase); `max_tickets = 0`; `lot_count = 0`; `lot_count > max_tickets`; `lot_count = 21`; `vouchers_per_ticket < 0`; `resale_fee > 10 000`; surcharge negativo; 11 miembros de staff; PKH de staff duplicado; PKH del organizador o de un miembro de 27 o 29 bytes (y que uno de 28 pase); miembro con `active = False`; `bp` negativo; Σ bp = 10 001; `event_date > distribution_date`; tx no anterior a `event_date`; falta la firma del organizador; lote con `sold ≠ 0`; lote con `event_policy` ajeno; lote con 2 `LOT`; rangos con hueco, con solapamiento, fuera de orden, `first > last`, o un último `last` distinto de `max_tickets`.
   - Property (`aiken/fuzz`): para `max ∈ [1, 10 000]` y `K ∈ [1, min(max, 20)]`, los rangos de `lot_ranges(max, K)` (implementación de referencia del §8 en `event_mint.ak`) pasan la validación; una mutación aleatoria (±1 en un borde) falla. Vectores de `lot_ranges` en `spec/vectors/formulas.json`.
-- **Green:** `validate_create_event(seed, event_script, lot_script, own_policy, tx)` y la rama en el dispatcher de `validators/event_policy.ak`. Los lotes se recorren en el orden de las salidas.
+- **Green:** `validate_create_event(seed, event_script, lot_script, own_policy, tx)` y la rama en el dispatcher de `validators/event_policy.ak`. Los lotes se recorren en el orden de las salidas. La rama `BurnLot` (`validate_burn_lot`) entra en este mismo PR: es corta y deja el dispatcher completo para L1; sus tests de L1.6 también van acá.
 - **Verificación:** `just test-on-chain`; anotar las ExUnits de `CreateEvent` con K=20 y 10 de staff (X-5) en el PR.
-- **PR:** "on-chain: event policy CreateEvent (L1.3)".
+- **PR:** "on-chain: event policy CreateEvent and BurnLot (L1.3)".
 
 ### L1.4: Validador `event` (`MarkAbsent`, `Cancel`, `Distribute`; `UpdateVouchers` como stretch) (§7.2)
 - **Red:**
@@ -76,14 +76,14 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR p
   - `Cancel`: happy; después de `event_date` (D-6); con estado `Cancelled` o `Distributing`; sin firma.
   - `Distribute`: happy sin firma; antes de `distribution_date`; exactamente en `distribution_date` (borde, según §7.0); dos veces (el estado ya es `Distributing`); evento cancelado.
   - `UpdateVouchers`: happy; `amount < 0`; cambia otro campo.
-- **Green:** `lib/carrot/event.ak` + `validators/event.ak`. Helper `continuing_output(tx, own_input, auth_token)`.
+- **Green:** `lib/carrot/event.ak` + `validators/event.ak`. Helper `continuing_output(outputs, own, policy, name)` en `utils.ak` (L2 lo reutiliza); el datum de la continuación se compara como `Data` contra el esperado, sin decodificarlo.
 - **Verificación:** `just test-on-chain`.
 - **PR:** "on-chain: event validator (L1.4)".
 
 ### L1.5: Validador `lot` · `Buy` (§7.3). Requiere L2.1
 - **Red:**
   - Happy path: con v=2 vouchers y con v=0 (sin entrada `VOUCHER`); primera venta (`n = first`) y última (`sold = size−1`).
-  - Negativos, uno por regla: `paused`; falta el ref de Settings; evento `Cancelled` o `Distributing`; ref de evento sin NFT o de otra policy; `lot.event_policy ≠ ev.event_policy`; **dos inputs de lote** en la tx (X-9); lote agotado; número `≠ first + sold`; la continuación cambia `first`/`last`, sube `sold` en 2, saca el `LOT`, cambia la dirección o baja el lovelace; minteo con 2 entradas o con vouchers ≠ v; entrada en una dirección no canónica; entrada con tokens extra o sin vouchers; datum de entrada con `owner ≠ buyer`, `max_price` mal redondeado, `listed = Some`, `resale_close ≠ event_date`, `withdraw_from ≠ distribution_date`; falta la salida del 100, está en otra dirección o su datum no es un `Cip68Datum`; escrow faltante, con monto menor al precio, con tokens, con stake credential, o con `number`/`buyer`/`event_policy` incorrectos; fee de plataforma menor a `platform_fee` (y que una fee exacta pase).
+  - Negativos, uno por regla: `paused`; `buyer` de 27 o 29 bytes (y que uno de 28 pase); falta el ref de Settings; evento `Cancelled` o `Distributing`; ref de evento sin NFT o de otra policy; `lot.event_policy ≠ ev.event_policy`; **dos inputs de lote** en la tx (X-9); lote agotado; número `≠ first + sold`; la continuación cambia `first`/`last`, sube `sold` en 2, saca el `LOT`, cambia la dirección o baja el lovelace; minteo con 2 entradas o con vouchers ≠ v; entrada en una dirección no canónica; entrada con tokens extra o sin vouchers; datum de entrada con `owner ≠ buyer`, `max_price` mal redondeado, `listed = Some`, `resale_close ≠ event_date`, `withdraw_from ≠ distribution_date`; falta la salida del 100, está en otra dirección o su datum no es un `Cip68Datum`; escrow faltante, con monto menor al precio, con tokens, con stake credential, con reference script, o con `number`/`buyer`/`event_policy` incorrectos; fee de plataforma menor a `platform_fee` (y que una fee exacta pase); un input en `tickets_script` o en `escrow_script` en la misma tx (doble satisfacción de la fee, decisión del issue #1).
   - Composición (cuando L2.2 esté en main): la misma tx pasa `lot.Buy` **y** `event_policy.MintTicket`.
 - **Green:** `lib/carrot/lot.ak` (`expected_ticket_datum(ev, n, buyer)`, `max_price`, checks de salidas) + `validators/lot.ak`. Importa los nombres de `lib/carrot/cip68.ak` (L2).
 - **Verificación:** `just test-on-chain`; ExUnits de `Buy` en el PR.
@@ -93,9 +93,9 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR p
 - **Red:**
   - Happy por cada condición: agotado; `after(event_date)`; evento cancelado. Cerrar 3 lotes en una tx (D-11).
   - Negativos: ninguna condición se cumple; sin la firma del organizador; `LOT` no quemado; quema de 1 `LOT` con 2 lotes gastados; salida que recrea un lote con su `LOT`; `BurnLot` con una cantidad positiva o con un nombre ≠ `LOT`.
-- **Green:** rama `CloseLot` en `lot.ak` y rama `BurnLot` en `event_mint.ak`.
+- **Green:** rama `CloseLot` en `lot.ak` (la rama `BurnLot` ya entró en L1.3).
 - **Verificación:** `just test-on-chain`.
-- **PR:** "on-chain: CloseLot and BurnLot (L1.6)".
+- **PR:** "on-chain: lot CloseLot (L1.6)".
 
 ### L1.7: Endurecimiento
 - Tests de los invariantes 1, 2, 3, 5, 6 y 9 del spec. Por ejemplo, para el 6: ninguna acción de L1 que devuelve valor (`CloseLot`) falla sin el ref de Settings.
