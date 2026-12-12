@@ -63,5 +63,11 @@ pause: _install
 unpause: _install
     npx tsx src/cli.ts unpause
 
+# End-to-end M2 + M3 run on preprod (L2.11). Spends test ADA from MNEMONIC's
+# wallets, so it is never part of `test`: it also needs CARROT_PREPROD_E2E=1.
+# Progress and tx hashes go to e2e-preprod.state.json (archive it for a fresh run).
+e2e-preprod: _install
+    CARDANO_NETWORK=preprod INDEXER_URL= npx tsx src/e2e/preprod.ts
+
 clean:
     @rm -rf node_modules dist

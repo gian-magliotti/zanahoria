@@ -4,8 +4,10 @@ export const CELL = 32;
 
 export type Point = [number, number];
 
-export const REACH = 230;
-const PUSH = 24;
+export const REACH = 128;
+const PUSH = 15;
+/** The furthest the grid is pulled the way the mouse goes (px); its bounce may pass it a little. */
+export const MAX_DRAG = 32;
 export const RIPPLE_LIFE = 1.7;
 const RIPPLE_SPEED = 560;
 const RIPPLE_WIDTH = 110;

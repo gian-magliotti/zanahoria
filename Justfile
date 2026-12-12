@@ -56,20 +56,27 @@ test-web:
     @just -f web/Justfile test
 
 # The app against preprod in one command: API on :4000, web on http://localhost:3000.
-# Stops both with Ctrl+C. Config: web/.env.example (provider key) and the root .env.
-frontend: build-backend build-web
+# Stops both with Ctrl+C. Config: web/.env.local (see web/.env.example: your provider key).
+# `CARROT_CHAIN=mock just frontend` runs it on the simulated chain with demo accounts.
+frontend: build-on-chain
     #!/usr/bin/env bash
     set -euo pipefail
-    export CARDANO_NETWORK=preprod
-    (cd backend && PGLITE_DIR="${PGLITE_DIR:-.data/pglite}" CARROT_SEED_DEMO="${CARROT_SEED_DEMO:-1}" node dist/main.js) &
+    chain="${CARROT_CHAIN:-real}"
+    if [ -f web/.env.local ]; then set -a; source <(tr -d '\r' < web/.env.local); set +a; fi
+    export CARDANO_NETWORK=preprod NEXT_PUBLIC_CARDANO_NETWORK=preprod
+    export CARROT_CHAIN="$chain" NEXT_PUBLIC_CARROT_CHAIN="$chain"
+    export INDEXER_URL= NEXT_PUBLIC_INDEXER_URL= # preprod, even if a devnet ran before
+    export BACKEND_URL="http://localhost:${BACKEND_PORT:-4000}"
+    just build-backend build-web
+    (cd backend && PGLITE_DIR="${PGLITE_DIR:-.data/pglite-$chain}" CARROT_SEED_DEMO="${CARROT_SEED_DEMO:-1}" node dist/main.js) &
     api=$!
     trap 'kill $api 2>/dev/null || true' EXIT INT TERM
     for _ in $(seq 1 60); do
       if ! kill -0 $api 2>/dev/null; then echo "✗ the backend stopped, see the error above" >&2; exit 1; fi
-      curl -fs "http://localhost:${BACKEND_PORT:-4000}/api/health" >/dev/null 2>&1 && break
+      curl -fs "$BACKEND_URL/api/health" >/dev/null 2>&1 && break
       sleep 1
     done
-    echo "✓ API on http://localhost:${BACKEND_PORT:-4000} · web on http://localhost:${WEB_PORT:-3000}"
+    echo "✓ API on $BACKEND_URL · web on http://localhost:${WEB_PORT:-3000} · chain: $chain (preprod)"
     cd web && NEXT_TELEMETRY_DISABLED=1 npx next start -p "${WEB_PORT:-3000}"
 
 # --- Devnet (Yaci DevKit) ---

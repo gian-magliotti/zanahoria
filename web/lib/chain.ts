@@ -1,17 +1,13 @@
 // The CarrotClient the web uses. In mock mode it drives the backend's copy of
 // L3's in-memory chain through /api/dev/chain, so the UI, the API checks and
 // the history all see the same state. In real mode (L4.12) it lazily wires L3's
-// `createCarrotClient` with Koios / Blockfrost / Yaci, the deployed
+// `createCarrotClient` with the API's chain provider (or Yaci), the deployed
 // `carrot.deployment.json`, and the connected browser wallet (CIP-30 or UTXOS).
 import { api, type CarrotClient, CarrotError, type PlatformConfig } from "zanahoria-shared";
 import { API_DOWN, parseJson } from "./api";
 import {
-  BLOCKFROST_PROJECT_ID,
-  CARROT_DEPLOYMENT_JSON,
   CHAIN_MODE,
-  CHAIN_PROVIDER,
   INDEXER_URL,
-  KOIOS_API_KEY,
   NETWORK,
 } from "./config";
 
@@ -55,15 +51,21 @@ function remoteMockClient(): CarrotClient {
 
 // ── real Cardano client (NEXT_PUBLIC_CARROT_CHAIN=real, L4.12) ──
 
+/** The API a public provider speaks (Demeter speaks Blockfrost's). */
+type ProviderKind = "koios" | "blockfrost";
+
+type ResolvedDeployment = { deployment: unknown; indexerUrl: string | null; provider: ProviderKind };
+
 type DeploymentResponse = {
   network: "preprod" | "preview" | "mainnet";
   deployment: unknown;
   indexerUrl?: string | null;
+  provider?: ProviderKind;
 };
 
 let activeWallet: unknown = null;
 let cachedClient: Promise<CarrotClient> | null = null;
-let cachedDeployment: Promise<{ deployment: unknown; indexerUrl: string | null }> | null = null;
+let cachedDeployment: Promise<ResolvedDeployment> | null = null;
 
 /** Bind or clear the connected browser wallet (CIP-30 API or UTXOS Mesh wallet). */
 export function setBrowserWallet(wallet: unknown | null): void {
@@ -93,16 +95,10 @@ export async function applyWalletSignature(
   return mergePartialWitnesses(txHex, [clean]);
 }
 
-async function loadBrowserDeployment(): Promise<{ deployment: unknown; indexerUrl: string | null }> {
+async function loadBrowserDeployment(): Promise<ResolvedDeployment> {
   if (!cachedDeployment) {
     cachedDeployment = (async () => {
       const { parseCarrotDeployment } = await import("zanahoria-off-chain");
-      if (CARROT_DEPLOYMENT_JSON) {
-        return {
-          deployment: parseCarrotDeployment(CARROT_DEPLOYMENT_JSON),
-          indexerUrl: INDEXER_URL || null,
-        };
-      }
       let res: Response;
       try {
         res = await fetch("/api/chain/deployment", { credentials: "include" });
@@ -112,13 +108,14 @@ async function loadBrowserDeployment(): Promise<{ deployment: unknown; indexerUr
       if (!res.ok) {
         throw new CarrotError(
           "BLUEPRINT_MISSING",
-          "No on-chain Carrot deployment found. Run `just -f off-chain/Justfile deploy` or set NEXT_PUBLIC_CARROT_DEPLOYMENT.",
+          "No on-chain Carrot deployment found. Run `just -f off-chain/Justfile deploy`.",
         );
       }
       const body = (await res.json()) as DeploymentResponse;
       return {
         deployment: parseCarrotDeployment(JSON.stringify(body.deployment)),
         indexerUrl: INDEXER_URL || body.indexerUrl?.trim() || null,
+        provider: body.provider ?? "koios",
       };
     })().catch((err) => {
       cachedDeployment = null;
@@ -128,19 +125,30 @@ async function loadBrowserDeployment(): Promise<{ deployment: unknown; indexerUr
   return cachedDeployment;
 }
 
+/**
+ * The provider behind our API (/api/chain/provider), which holds its key: Koios
+ * sends no CORS headers, so the browser can't call it. Mesh takes a base URL in
+ * place of Koios's network.
+ */
+function providerThroughApi(offChain: typeof import("zanahoria-off-chain"), kind: ProviderKind) {
+  const origin = typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
+  const url = `${origin}/api/chain/provider`;
+  return kind === "blockfrost"
+    ? offChain.createBlockfrostProvider(url)
+    : offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" });
+}
+
 export interface RealBrowserClientOptions {
   wallet?: unknown;
   deployment?: unknown;
   indexerUrl?: string | null;
-  providerKind?: "koios" | "blockfrost";
+  providerKind?: ProviderKind;
   network?: "preprod" | "preview" | "mainnet";
-  koiosApiKey?: string;
-  blockfrostProjectId?: string;
 }
 
 /**
  * Construct a real browser `CarrotClient` backed by `zanahoria-off-chain`
- * (Koios / Blockfrost / Yaci devnet + deployed blueprint + connected wallet).
+ * (the API's provider or a Yaci devnet + deployed blueprint + connected wallet).
  */
 export async function initRealBrowserClient(
   opts: RealBrowserClientOptions = {},
@@ -150,32 +158,15 @@ export async function initRealBrowserClient(
     ? {
         deployment: offChain.parseCarrotDeployment(JSON.stringify(opts.deployment)),
         indexerUrl: opts.indexerUrl ?? (INDEXER_URL || null),
+        provider: opts.providerKind ?? "koios",
       }
     : await loadBrowserDeployment();
 
   const net = opts.network ?? NETWORK;
-  const providerKind = opts.providerKind ?? CHAIN_PROVIDER;
-  const koiosKey = opts.koiosApiKey ?? KOIOS_API_KEY;
-  const bfKey = opts.blockfrostProjectId ?? BLOCKFROST_PROJECT_ID;
 
   const provider = resolved.indexerUrl
     ? offChain.createCarrotProvider({ kind: "yaci", url: resolved.indexerUrl })
-    : providerKind === "blockfrost"
-      ? (() => {
-          if (!bfKey) {
-            throw new CarrotError(
-              "VALIDATION_ERROR",
-              "NEXT_PUBLIC_BLOCKFROST_PROJECT_ID is required when NEXT_PUBLIC_CHAIN_PROVIDER=blockfrost.",
-            );
-          }
-          return offChain.createBlockfrostProvider(bfKey);
-        })()
-      : offChain.createCarrotProvider(
-          offChain.resolveProviderConfig({
-            CARDANO_NETWORK: net,
-            KOIOS_API_KEY: koiosKey,
-          }),
-        );
+    : providerThroughApi(offChain, resolved.provider);
 
   const networkInput = resolved.indexerUrl
     ? await offChain.resolveYaciDevnetNetwork(provider)

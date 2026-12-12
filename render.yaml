@@ -1,11 +1,16 @@
-# Render Blueprint: hosted Carrot demo (API + web) on Render's free plan.
+# Render Blueprint: hosted Carrot (API + web) on preprod, on Render's free plan.
 # Render → New → Blueprint → pick this repo. See README, "Hosted demo (Render)".
 #
 # Free web services sleep after 15 min without traffic (~50 s to wake up).
-# The API stores its data in Render Postgres (carrot-db). While it runs on the
-# SDK's in-memory mock chain (CARROT_CHAIN=mock), the chain resets on restart
-# and the demo event is seeded again; users persist.
+# Events, tickets and money live on preprod; the API keeps users and the events'
+# names and pictures in Render Postgres (carrot-db).
+#
+# For a demo without wallets, on the SDK's simulated chain, set on the API
+# CARROT_CHAIN=mock and CARROT_PUBLIC_DEMO=1, and on the web
+# NEXT_PUBLIC_CARROT_CHAIN=mock.
 
+# The SDK carries the compiled contracts, so both builds compile them first with
+# the Aiken version of on-chain/aiken.toml.
 # Builds use `npm ci --include=dev`: NODE_ENV=production would otherwise skip
 # the devDependencies (TypeScript, @types/*) that the builds need.
 services:
@@ -16,7 +21,8 @@ services:
     # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
     autoDeployTrigger: checksPass
     buildCommand: >-
-      cd shared && npm ci --include=dev && npm run build &&
+      cd on-chain && npx -y @aiken-lang/aiken@1.1.24 build && cp plutus.json ../blueprint/ &&
+      cd ../shared && npm ci --include=dev && npm run build &&
       cd ../off-chain && npm ci --include=dev && npm run build &&
       cd ../backend && npm ci --include=dev && npm run build
     startCommand: node backend/dist/main.js
@@ -29,10 +35,11 @@ services:
       - key: CARDANO_NETWORK
         value: preprod
       - key: CARROT_CHAIN
-        value: mock
-      # Opt-in: allows the mock chain and demo identities in production.
-      - key: CARROT_PUBLIC_DEMO
-        value: "1"
+        value: real
+      # Optional provider key (or BLOCKFROST_PROJECT_ID / DEMETER_API_KEY). Without
+      # one the API shares Koios's public rate limit with Render's other apps.
+      - key: KOIOS_API_KEY
+        sync: false
       - key: CARROT_SEED_DEMO
         value: "1"
       - key: JWT_SECRET
@@ -54,7 +61,9 @@ services:
     # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
     autoDeployTrigger: checksPass
     buildCommand: >-
-      cd shared && npm ci --include=dev && npm run build &&
+      cd on-chain && npx -y @aiken-lang/aiken@1.1.24 build && cp plutus.json ../blueprint/ &&
+      cd ../shared && npm ci --include=dev && npm run build &&
+      cd ../off-chain && npm ci --include=dev && npm run build &&
       cd ../web && npm ci --include=dev && npm run build
     startCommand: cd web && npx next start -p $PORT
     envVars:
@@ -69,7 +78,7 @@ services:
       - key: NEXT_PUBLIC_CARDANO_NETWORK
         value: preprod
       - key: NEXT_PUBLIC_CARROT_CHAIN
-        value: mock
+        value: real
       # Optional: Google/email sign-in (UTXOS project id, with the web's URL whitelisted).
       - key: NEXT_PUBLIC_UTXOS_PROJECT_ID
         sync: false

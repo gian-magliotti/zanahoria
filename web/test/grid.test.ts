@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bend, type Mouse, REACH, RIPPLE_LIFE } from "@/lib/grid";
+import { bend, MAX_DRAG, type Mouse, REACH, RIPPLE_LIFE } from "@/lib/grid";
 
 const still: Mouse = { x: 300, y: 300, dragX: 0, dragY: 0, force: 1 };
 
@@ -10,7 +10,7 @@ describe("bend", () => {
   });
 
   it("never folds: points keep their order along a line through the mouse", () => {
-    const xs = Array.from({ length: 600 }, (_, i) => bend(i, 310, { ...still, dragX: 18 }, [{ x: 100, y: 300, age: 0.3 }])[0]);
+    const xs = Array.from({ length: 600 }, (_, i) => bend(i, 310, { ...still, dragX: MAX_DRAG * 1.4 }, [{ x: 100, y: 300, age: 0.3 }])[0]);
     xs.slice(1).forEach((x, i) => expect(x).toBeGreaterThan(xs[i]!));
   });
 
