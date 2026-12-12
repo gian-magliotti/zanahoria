@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Carrot · pitch</title>
+<!-- Source of docs/pitch/carrot-pitch.pdf. Export with:
+     google-chrome --headless=new --no-pdf-header-footer --print-to-pdf=docs/pitch/carrot-pitch.pdf docs/pitch/carrot-pitch.html
+     Structure: Sequoia Capital, "Writing a business plan". Every figure cites its source on the last slide. -->
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  :root {
+    --vermilion: #d33d1b; --blue: #1a369c; --mustard: #e3a814;
+    --charcoal: #1a1a1a; --canvas: #f6f3eb; --green: #27804f; --muted: #5b5750;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "DejaVu Sans", sans-serif; color: var(--charcoal); background: var(--canvas); }
+  .slide { width: 1280px; height: 720px; padding: 64px 80px; position: relative; overflow: hidden;
+           page-break-after: always; break-after: page; background: var(--canvas); }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; background: var(--vermilion); }
+  .kicker { font-size: 18px; letter-spacing: 3px; text-transform: uppercase; color: var(--vermilion); font-weight: bold; }
+  h1 { font-size: 72px; line-height: 1.05; margin-top: 16px; }
+  h2 { font-size: 44px; line-height: 1.15; margin: 14px 0 30px; max-width: 1080px; }
+  p, li { font-size: 24px; line-height: 1.45; }
+  ul { list-style: none; }
+  ul li { padding-left: 34px; position: relative; margin-bottom: 14px; }
+  ul li::before { content: ""; position: absolute; left: 0; top: 11px; width: 14px; height: 14px; background: var(--charcoal); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; }
+  .card { border: 3px solid var(--charcoal); background: #fffdf7; padding: 26px 28px; box-shadow: 6px 6px 0 var(--charcoal); }
+  .card h3 { font-size: 24px; margin-bottom: 10px; }
+  .card p, .card li { font-size: 20px; }
+  .big { font-size: 84px; font-weight: bold; line-height: 1; }
+  .big.v { color: var(--vermilion); } .big.b { color: var(--blue); } .big.g { color: var(--green); }
+  .note { position: absolute; left: 80px; right: 80px; bottom: 34px; font-size: 15px; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 21px; }
+  th, td { border: 2px solid var(--charcoal); padding: 10px 14px; text-align: left; vertical-align: top; }
+  th { background: var(--charcoal); color: var(--canvas); }
+  td.n { text-align: right; white-space: nowrap; }
+  .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-top: 10px; }
+  .step { border: 3px solid var(--charcoal); padding: 18px; min-height: 250px; background: #fffdf7; }
+  .step b { display: block; font-size: 21px; margin-bottom: 8px; }
+  .step span { font-size: 18px; line-height: 1.4; display: block; }
+  .step:nth-child(1) { border-top: 14px solid var(--vermilion); }
+  .step:nth-child(2) { border-top: 14px solid var(--mustard); }
+  .step:nth-child(3) { border-top: 14px solid var(--blue); }
+  .step:nth-child(4) { border-top: 14px solid var(--green); }
+  .step:nth-child(5) { border-top: 14px solid var(--charcoal); }
+  .src li { font-size: 16px; margin-bottom: 9px; line-height: 1.35; }
+  .src li::before { top: 7px; width: 10px; height: 10px; }
+  .logo { height: 120px; }
+  .title { background: var(--charcoal); color: var(--canvas); }
+  .title .kicker { color: var(--mustard); }
+  .title p { color: #d9d4c7; }
+  .title .bar { background: var(--mustard); }
+</style>
+</head>
+<body>
+
+<!-- 1. Title -->
+<section class="slide title">
+  <div class="bar"></div>
+  <img class="logo" src="../../web/public/brand/carrot-horizontal-oscuro.svg" alt="Carrot">
+  <h1 style="margin-top:56px">Event tickets whose rules<br>live in the contract.</h1>
+  <p style="margin-top:28px; font-size:28px">Escrowed payments · capped resale · automatic staff payouts · on Cardano</p>
+  <p class="note" style="color:#b9b3a8">alwaystrue hackathon · December 2026 · github.com/gian-magliotti/zanahoria</p>
+</section>
+
+<!-- 2. Company purpose -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Company purpose</div>
+  <h2 style="font-size:52px; margin-top:60px">Carrot lets any organizer sell tickets whose price cap, royalties, refunds and staff payouts are enforced by a Cardano contract, for a 2.5% platform fee.</h2>
+  <p class="note">The 2.5% is the default the platform launches with; the admin can change it through contracts-library Settings.</p>
+</section>
+
+<!-- 3. Problem -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Problem</div>
+  <h2>Ticket fees are high, and the rules of a ticket belong to the intermediary.</h2>
+  <div class="grid3">
+    <div class="card"><div class="big v">27%</div><p style="margin-top:14px">average total fees on <b>primary</b> sales, as a share of the ticket's price (range 13% to 58%).</p></div>
+    <div class="card"><div class="big v">31%</div><p style="margin-top:14px">average total fees on <b>secondary</b> (resale) sales (range 20% to 56%).</p></div>
+    <div class="card"><h3>Bots and scalpers</h3><p>In 2025 a U.S. executive order told the FTC to enforce the BOTS Act and act against unfair practices in the secondary market.</p></div>
+  </div>
+  <p class="note">Fees: GAO-18-347 (2018), sample of 31 events across five primary ticketers and 11 secondary ticketers, as reported by CRS R48179 (2025). Executive order: EO 14254, March 31, 2025.</p>
+</section>
+
+<!-- 4. Solution -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Solution</div>
+  <h2>One contract holds the ticket, the payment and the rules.</h2>
+  <div class="flow">
+    <div class="step"><b>1 · Create</b><span>The organizer sets price, lots, staff and their percentages, resale cap and royalty, and vouchers.</span></div>
+    <div class="step"><b>2 · Buy</b><span>The buyer gets a CIP-68 ticket. The payment waits in an escrow; the platform fee is paid in the same transaction.</span></div>
+    <div class="step"><b>3 · Resell</b><span>Only through the contract, up to the cap. The organizer earns a royalty on the original price.</span></div>
+    <div class="step"><b>4 · Attend</b><span>Staff scan the ticket at the door; vouchers (drinks, merch) are burned at the bar with a staff co-signature.</span></div>
+    <div class="step"><b>5 · Settle</b><span>After the distribution date anyone splits the escrow between active staff and organizer. If cancelled, each holder takes a refund.</span></div>
+  </div>
+  <p class="note">Rules and invariants: spec/carrot.md (§7 and §10). The platform can never move tickets or escrowed funds, and pausing sales never freezes user value.</p>
+</section>
+
+<!-- 5. Why now -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Why now</div>
+  <h2>Regulators are pushing for honest prices, and Cardano has the building blocks.</h2>
+  <div class="grid3">
+    <div class="card"><h3>May 12, 2025</h3><p>The FTC Rule on Unfair or Deceptive Fees takes effect: live-event tickets must show the total price up front.</p></div>
+    <div class="card"><h3>March 31, 2025</h3><p>Executive Order 14254 targets unfair practices in the live entertainment market, including the secondary market and bots.</p></div>
+    <div class="card"><h3>Standard tooling</h3><p>cardano-init scaffolds the project; contracts-library Settings gives the platform its fee configuration and emergency pause.</p></div>
+  </div>
+  <p class="note">Sources: ftc.gov (Rule on Unfair or Deceptive Fees, FAQ); federalregister.gov (EO 14254, published April 3, 2025).</p>
+</section>
+
+<!-- 6. Market -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Market potential</div>
+  <h2>U.S. online ticket sales alone were estimated at $12.7 billion in 2024.</h2>
+  <div class="grid2">
+    <table>
+      <tr><th>Segment (U.S., 2024)</th><th>Revenue</th><th>Share</th></tr>
+      <tr><td>Sporting events</td><td class="n">$4.2 B</td><td class="n">33.3%</td></tr>
+      <tr><td>Music concerts</td><td class="n">$3.9 B</td><td class="n">30.7%</td></tr>
+      <tr><td>Dance, opera and theatre</td><td class="n">$1.5 B</td><td class="n">11.8%</td></tr>
+      <tr><td><b>Total online ticket sales</b></td><td class="n"><b>$12.7 B</b></td><td class="n">100%</td></tr>
+    </table>
+    <div class="card"><h3>Where we start</h3><p>Independent events whose staff are paid a share of the take: festivals, clubs and venues that want resale under their own rules and transparent payouts. Every ticket sold through Carrot pays the platform fee.</p></div>
+  </div>
+  <p class="note">Source: IBISWorld estimate cited by the Congressional Research Service, "Tickets for Live Entertainment Events", R48179, updated April 22, 2025. Segments do not add up to the total.</p>
+</section>
+
+<!-- 7. Competition -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Competition and alternatives</div>
+  <h2>Against traditional ticketing, Carrot competes on fees and on who sets the rules.</h2>
+  <table>
+    <tr><th></th><th>Traditional primary ticketing</th><th>Resale marketplaces</th><th>Carrot (defaults)</th></tr>
+    <tr><td>Fees on a sale</td><td>27% average total fees</td><td>31% average total fees</td><td>2.5% platform fee + Cardano network fee</td></tr>
+    <tr><td>Resale price</td><td>Set by the reseller</td><td>Set by the reseller</td><td>Capped by the organizer, enforced on-chain</td></tr>
+    <tr><td>Organizer's share of resale</td><td>Depends on the ticketer</td><td>Depends on the marketplace</td><td>Royalty on the original price, enforced on-chain</td></tr>
+    <tr><td>Who holds the payment</td><td>The ticketing company</td><td>The marketplace</td><td>An escrow script until the distribution date</td></tr>
+  </table>
+  <p class="note">Fee averages: GAO-18-347 sample (2018); they include every fee charged, so the comparison is indicative. Carrot also requires refundable min-ADA deposits for the ticket outputs, returned when the ticket is burned.</p>
+</section>
+
+<!-- 8. Business model -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Business model</div>
+  <h2>Revenue is a fee on every primary sale and every resale, paid in the same transaction.</h2>
+  <div class="grid2">
+    <div>
+      <ul>
+        <li><b>Primary sale:</b> fee_fixed + price × fee_bp / 10 000. Default: 2.5% of the price.</li>
+        <li><b>Resale:</b> original price × resale_fee_bp / 10 000. Default: 1% of the original price.</li>
+        <li>The buyer pays the network fee, so a sale costs the platform nothing on chain.</li>
+        <li>The admin tunes fees through contracts-library Settings, with an apply delay.</li>
+      </ul>
+    </div>
+    <table>
+      <tr><th colspan="2">Illustrative event (our assumptions)</th></tr>
+      <tr><td>1,000 tickets × 20 ADA</td><td class="n">20,000 ADA sold</td></tr>
+      <tr><td>Primary fees (2.5%)</td><td class="n">500 ADA</td></tr>
+      <tr><td>200 resales (1% of 20 ADA)</td><td class="n">40 ADA</td></tr>
+      <tr><td><b>Platform revenue per event</b></td><td class="n"><b>540 ADA</b></td></tr>
+      <tr><td>Break-even events per month</td><td class="n">monthly costs ÷ 540 ADA</td></tr>
+    </table>
+  </div>
+  <p class="note">Formulas: spec/carrot.md §8. Default parameters: off-chain/src/cli.ts (deploy). Ticket count, price and resale rate are assumptions for illustration, not projections.</p>
+</section>
+
+<!-- 9. Team -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Team</div>
+  <h2>Four lines, one specification.</h2>
+  <div class="grid2">
+    <div class="card"><h3>L1 · On-chain: platform, events, lots, primary sale</h3><p>@FrancoMorales1</p></div>
+    <div class="card"><h3>L2 · On-chain: CIP-68 tickets, vouchers, resale, escrow</h3><p>Iván Adolfo Ahumada (@i-ahumada)</p></div>
+    <div class="card"><h3>L3 · Off-chain SDK (MeshJS)</h3><p>Ezequiel Arce (@EzequielArce)</p></div>
+    <div class="card"><h3>L4 · App: API (NestJS) and web (Next.js)</h3><p>Gian Franco (@gian-magliotti)</p></div>
+  </div>
+  <p class="note">spec/carrot.md is the contract between the lines; every pull request runs the full build and test suite in CI.</p>
+</section>
+
+<!-- 10. Status -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Where we are</div>
+  <h2>Built during the hackathon, tested before it ships.</h2>
+  <div class="grid2">
+    <ul>
+      <li>Six Aiken validators (Plutus V3): event policy, event, lot, tickets, ticket reference, escrow.</li>
+      <li>871 Aiken unit and property tests pass on main.</li>
+      <li>MeshJS SDK with end-to-end tests on a local Yaci devnet.</li>
+    </ul>
+    <ul>
+      <li>Portals for participants, organizers, staff and the platform, with an API, runnable with <b>just frontend</b>.</li>
+      <li>Hosted demo ready for Render (render.yaml), on the SDK's mock chain.</li>
+      <li>Next: deployment to preprod.</li>
+    </ul>
+  </div>
+  <p class="note">No revenue yet. Test count from aiken check on commit fbd4b2c (main, December 12, 2026). The contracts have not been audited.</p>
+</section>
+
+<!-- 11. Vision -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Vision</div>
+  <h2>The default way to sell a ticket that the organizer, the staff and the fan can trust.</h2>
+  <ul>
+    <li>Mainnet with independent venues and festivals.</li>
+    <li>Extensions the data model already anticipates: free events, currencies other than ADA, fixed or per-sale staff payments, ticket tiers, early payouts with withheld reserves.</li>
+    <li>Card payments for fans without a wallet, through an on-ramp.</li>
+  </ul>
+  <p class="note">Extension points: spec/carrot.md §11.</p>
+</section>
+
+<!-- 12. Sources -->
+<section class="slide">
+  <div class="bar"></div>
+  <div class="kicker">Sources</div>
+  <h2 style="margin-bottom:22px">Every figure in this deck comes from these documents.</h2>
+  <ul class="src">
+    <li>U.S. GAO, "Event Ticket Sales: Market Characteristics and Consumer Protection Issues", GAO-18-347, April 2018. gao.gov/products/GAO-18-347</li>
+    <li>Congressional Research Service, "Tickets for Live Entertainment Events", R48179, updated April 22, 2025 (cites IBISWorld for 2024 revenue and GAO for fees). everycrsreport.com/files/2025-04-22_R48179_cd0e6982c75e41850c007457526ff96c2371fa63.html</li>
+    <li>U.S. FTC, "The Rule on Unfair or Deceptive Fees: Frequently Asked Questions" (16 C.F.R. Part 464, effective May 12, 2025). ftc.gov/business-guidance/resources/rule-unfair-or-deceptive-fees-frequently-asked-questions</li>
+    <li>Executive Order 14254, "Combating Unfair Practices in the Live Entertainment Market", March 31, 2025. federalregister.gov/documents/2025/04/03/2025-05906</li>
+    <li>Carrot protocol specification, spec/carrot.md (formulas §8, invariants §10, extension points §11); fee defaults in off-chain/src/cli.ts.</li>
+    <li>Deck structure: Sequoia Capital, "Writing a business plan". sequoiacap.com/article/writing-a-business-plan</li>
+  </ul>
+</section>
+
+</body>
+</html>
