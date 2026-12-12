@@ -7,6 +7,8 @@
 # restart. Once the real SDK is in (CARROT_CHAIN=real), uncomment the database
 # below and DATABASE_URL so users, check-ins and history persist.
 
+# Builds use `npm ci --include=dev`: NODE_ENV=production would otherwise skip
+# the devDependencies (TypeScript, @types/*) that the builds need.
 services:
   - type: web
     name: carrot-api
@@ -15,9 +17,9 @@ services:
     # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
     autoDeployTrigger: checksPass
     buildCommand: >-
-      cd shared && npm ci && npm run build &&
-      cd ../off-chain && npm ci && npm run build &&
-      cd ../backend && npm ci && npm run build
+      cd shared && npm ci --include=dev && npm run build &&
+      cd ../off-chain && npm ci --include=dev && npm run build &&
+      cd ../backend && npm ci --include=dev && npm run build
     startCommand: node backend/dist/main.js
     healthCheckPath: /api/health
     envVars:
@@ -51,8 +53,8 @@ services:
     # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
     autoDeployTrigger: checksPass
     buildCommand: >-
-      cd shared && npm ci && npm run build &&
-      cd ../web && npm ci && npm run build
+      cd shared && npm ci --include=dev && npm run build &&
+      cd ../web && npm ci --include=dev && npm run build
     startCommand: cd web && npx next start -p $PORT
     envVars:
       - key: NODE_VERSION
