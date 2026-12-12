@@ -28,7 +28,8 @@ against: if the code and the spec disagree, one of them is wrong.
   both the Aiken tests and the off-chain encoders. One file per topic:
   - `event.json`, `lot.json`, `platform-settings.json`, `mint-actions.json`
     (L1, asserted in `on-chain/lib/carrot/types.ak`);
-  - `token-names.json` and the ticket and escrow files (L2).
+  - `token-names.json`, `ticket-reference.json`, `tickets.json` and the escrow
+    file (L2).
 
   Every file is `{ "description", "vectors": [...] }`. A data vector is
   `{ "name", "type", "value", "cbor" }`: `type` names the §5 type, `cbor` is
