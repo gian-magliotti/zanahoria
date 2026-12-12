@@ -13,7 +13,8 @@
 ////   - `single_ticket_input`: the spent ticket is the only input at the
 ////     tickets script (X-9).
 //// `List`/`Unlist` (L2.4), `BuyResale` (L2.5) and `Redeem` (L2.6, with
-//// `redeem_staff`) are built from them; `Withdraw` is added by L2.7.
+//// `redeem_staff`) are built from them; `Withdraw` (L2.7) only needs
+//// `own_ticket`: the 222 leaves the contract, so there is no continuation.
 
 use aiken/cbor
 use aiken/collection/dict
@@ -65,7 +66,7 @@ pub fn validate_tickets(
         tx,
       )
     Redeem { amount } -> validate_redeem(datum, amount, own_ref, tx)
-    Withdraw -> fail @"Withdraw: not implemented (L2.7)"
+    Withdraw -> validate_withdraw(datum, own_ref, tx)
   }
 }
 
@@ -280,6 +281,40 @@ pub fn validate_redeem(
         |> assets.add(datum.event_policy, cip68.voucher_token_name, -amount)
     ),
     new_datum == datum,
+  }
+}
+
+/// `Withdraw` (§7.4, EC-L2-13/14): the owner signs; the tx is after
+/// `d.withdraw_from` **or** the event (`event_ref`, authenticated by
+/// `E."EVENT"`) is `Cancelled`; and no output whose payment credential is the
+/// tickets script (any stake credential) holds `d.event_policy.222(d.number)`,
+/// so the ticket leaves the contract instead of rewriting its datum for free.
+/// A listed ticket can be withdrawn (the listing ends with it). The event is
+/// only read when the date has not been reached, so a late withdraw needs no
+/// event reference. Never reads Settings (invariant 6).
+pub fn validate_withdraw(
+  datum: TicketDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let own = own_ticket(datum, own_ref, tx)
+  let user_token = cip68.user_token_name(datum.number)
+  and {
+    utils.signed_by(tx, datum.owner),
+    or {
+      utils.after(tx.validity_range, datum.withdraw_from),
+      utils.event_ref(tx, datum.event_policy).status == Cancelled,
+    },
+    !list.any(
+      tx.outputs,
+      fn(output) {
+        output.address.payment_credential == own.address.payment_credential && assets.quantity_of(
+          output.value,
+          datum.event_policy,
+          user_token,
+        ) > 0
+      },
+    ),
   }
 }
 
@@ -2261,4 +2296,100 @@ test vector_ticket_action_redeem() {
 
 test vector_ticket_action_withdraw() {
   cbor.serialise(Withdraw) == #"d87d80"
+}
+
+// ---------------------------------------------------------------- Withdraw
+// spec/carrot.md §7.4 (Withdraw), plan L2.7, EC-L2-13/14. The owner moves the
+// ticket (222 and vouchers) to their wallet, after `withdraw_from` (no event
+// reference) or before it with the event `Cancelled`.
+
+/// The ticket and its vouchers in the owner's wallet.
+fn withdrawn_output(datum: TicketDatum) -> Output {
+  Output { ..base.key_output(datum.owner, 0), value: ticket_value() }
+}
+
+/// `datum` withdrawn to the owner's wallet, signed by the owner, valid in the
+/// hour from `lower`. No Settings and no event reference.
+fn withdraw_tx_from(datum: TicketDatum, lower: Int) -> Transaction {
+  mock_tx()
+    |> with_input(mock_input(0, ticket_output(datum)))
+    |> with_output(withdrawn_output(datum))
+    |> with_signer(datum.owner)
+    |> with_validity(Some(lower), Some(lower + 3_600_000))
+}
+
+/// Before `withdraw_from` (the hour before it), with `event` referenced.
+fn early_withdraw_tx(datum: TicketDatum, event: EventDatum) -> Transaction {
+  withdraw_tx_from(datum, datum.withdraw_from - 3_600_000)
+    |> with_event_ref(event)
+}
+
+fn run_withdraw(datum: TicketDatum, tx: Transaction) -> Bool {
+  validate_withdraw(datum, mock_ref(0), tx)
+}
+
+fn cancelled_event() -> EventDatum {
+  EventDatum { ..new_event(100, 1, []), status: Cancelled }
+}
+
+/// Plan L2.7: after `withdraw_from`, no event reference needed.
+test withdraw_after_withdraw_from() {
+  let datum = sample_ticket(None)
+  run_withdraw(datum, withdraw_tx_from(datum, datum.withdraw_from))
+}
+
+/// Before the date, the event (authenticated by `E.EVENT`) is cancelled.
+test withdraw_before_the_date_event_cancelled() {
+  let datum = sample_ticket(None)
+  run_withdraw(datum, early_withdraw_tx(datum, cancelled_event()))
+}
+
+/// A listed ticket can be withdrawn: the listing ends with it.
+test withdraw_listed_ticket() {
+  let datum = listed_ticket()
+  run_withdraw(datum, withdraw_tx_from(datum, datum.withdraw_from))
+}
+
+test withdraw_before_the_date_event_on_sale() {
+  let datum = sample_ticket(None)
+  !run_withdraw(datum, early_withdraw_tx(datum, new_event(100, 1, [])))
+}
+
+/// A fake "cancelled event": a `Cancelled` datum at the event address without
+/// `E.EVENT`. `event_ref` finds no event.
+test withdraw_fake_cancelled_event_without_the_nft() fail {
+  let datum = sample_ticket(None)
+  let tx = withdraw_tx_from(datum, datum.withdraw_from - 3_600_000)
+    |> base.with_reference_input(
+        mock_input(
+          901,
+          script_output(
+            base.event_script,
+            assets.from_lovelace(2_000_000),
+            cancelled_event(),
+          ),
+        ),
+      )
+  run_withdraw(datum, tx)
+}
+
+test withdraw_without_the_owner_signature() {
+  let datum = sample_ticket(None)
+  !run_withdraw(
+    datum,
+    withdraw_tx_from(datum, datum.withdraw_from)
+      |> signed_by_only([stranger]),
+  )
+}
+
+/// EC-L2-13: the 222 goes back to the tickets address (a free datum change).
+test withdraw_222_back_to_the_tickets_address() {
+  let datum = sample_ticket(None)
+  !run_withdraw(
+    datum,
+    withdraw_tx_from(datum, datum.withdraw_from)
+      |> with_outputs(
+          [ticket_output(TicketDatum { ..datum, withdraw_from: 0 })],
+        ),
+  )
 }

@@ -7,7 +7,7 @@
 
 use aiken/collection/list
 use cardano/assets.{AssetName, PolicyId}
-use cardano/transaction.{OutputReference, Transaction}
+use cardano/transaction.{Output, OutputReference, Transaction}
 use carrot/cip68
 use carrot/fixtures/base.{
   buyer, distribution_date, event_date, event_policy, key_output, mock_input,
@@ -20,7 +20,7 @@ use carrot/fixtures/event.{new_event}
 use carrot/tickets.{validate_tickets} as ticket_rules
 use carrot/types.{
   BuyResale, Currency, Percentage, Redeem, StaffMember, TicketAction,
-  TicketDatum, Unlist,
+  TicketDatum, Unlist, Withdraw,
 }
 
 validator tickets(settings_policy: PolicyId, settings_name: AssetName) {
@@ -154,6 +154,27 @@ test spend_redeem() {
     settings_name,
     Some(datum),
     Redeem { amount: 1 },
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// The owner withdraws ticket 7 to their wallet after `withdraw_from`, without
+/// an event reference nor Settings.
+test spend_withdraw() {
+  let datum = sample_ticket(Some(5_000_000))
+  let value = assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(7), 1)
+  let tx = mock_tx()
+    |> with_input(mock_input(0, script_output(tickets_script, value, datum)))
+    |> with_output(Output { ..key_output(buyer, 0), value })
+    |> with_signer(buyer)
+    |> with_validity(Some(distribution_date), None)
+  tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(datum),
+    Withdraw,
     mock_ref(0),
     tx,
   )
