@@ -57,8 +57,17 @@ export class EventsController {
   }
 
   @Get(":policy/image")
-  async image(@ZParams(api.eventParams) p: z.infer<typeof api.eventParams>, @Res() res: Response) {
-    const img = await this.events.image(p.policy);
+  image(@ZParams(api.eventParams) p: z.infer<typeof api.eventParams>, @Res() res: Response) {
+    return this.sendImage(p.policy, "cover", res);
+  }
+
+  @Get(":policy/ticket-image")
+  ticketImage(@ZParams(api.eventParams) p: z.infer<typeof api.eventParams>, @Res() res: Response) {
+    return this.sendImage(p.policy, "ticket", res);
+  }
+
+  private async sendImage(policy: string, kind: api.EventImageKind, res: Response) {
+    const img = await this.events.image(policy, kind);
     res.setHeader("Content-Type", img.contentType);
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     res.setHeader("X-Content-Type-Options", "nosniff");

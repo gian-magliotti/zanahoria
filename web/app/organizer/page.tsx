@@ -22,7 +22,7 @@ function Organizer() {
       ) : data?.organizing.length ? (
         <div className="grid">
           {data.organizing.map((e) => (
-            <EventCard key={e.eventPolicy} event={e} href={`/organizer/${e.eventPolicy}`} />
+            <EventCard heading="h2" key={e.eventPolicy} event={e} href={`/organizer/${e.eventPolicy}`} />
           ))}
         </div>
       ) : (

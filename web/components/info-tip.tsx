@@ -1,7 +1,9 @@
 "use client";
 // Help icon (ⓘ) next to a section title: explains each field in plain words.
-// Click (or tap) to open; Escape, a click outside or a second click closes it.
+// Opens a pop-up over the page; Escape, the ✕ or a click outside closes it.
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "./icons";
 
 export interface InfoItem {
   term: string;
@@ -10,54 +12,79 @@ export interface InfoItem {
 
 export function InfoTip({ label, items }: { label: string; items: InfoItem[] }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const id = useId();
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const opener = button.current;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+      // The close button is the only control inside: keep the focus on it.
+      if (e.key === "Tab") {
+        e.preventDefault();
+        close.current?.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
+    document.documentElement.classList.add("modal-open");
+    close.current?.focus();
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
+      document.documentElement.classList.remove("modal-open");
+      opener?.focus({ preventScroll: true });
     };
   }, [open]);
 
   return (
-    <span className="info-tip" ref={ref}>
+    <span className="info-tip">
       <button
+        ref={button}
         type="button"
         className="info-tip-btn"
         aria-label={`About ${label}`}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={id}
         onClick={() => setOpen((o) => !o)}
       >
         i
       </button>
-      {open && (
-        <div id={id} role="dialog" aria-label={label} className="info-tip-panel">
-          <dl>
-            {items.map((it) => (
-              <div key={it.term}>
-                <dt>{it.term}</dt>
-                <dd>{it.text}</dd>
+      {open &&
+        // In <body>, so no card can clip it or push the page around on phones.
+        createPortal(
+          <div className="info-tip-layer">
+            <div className="info-tip-backdrop" onClick={() => setOpen(false)} />
+            <div role="dialog" aria-modal="true" aria-labelledby={id} className="info-tip-panel">
+              <div className="info-tip-head">
+                <span id={id}>{label}</span>
+                <button ref={close} type="button" className="info-tip-close" aria-label="Close help" onClick={() => setOpen(false)}>
+                  <Icon name="close" size={16} />
+                </button>
               </div>
-            ))}
-          </dl>
-        </div>
-      )}
+              <dl>
+                {items.map((it, i) => (
+                  <div key={it.term} className={`info-tip-item c${i % 4}`}>
+                    <dt>{it.term}</dt>
+                    <dd>{it.text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>,
+          document.body,
+        )}
     </span>
   );
 }
 
 /** A section title with its help icon. */
-export function TitleWithInfo({ as: Tag = "h3", title, items }: { as?: "h2" | "h3"; title: string; items: InfoItem[] }) {
+export function TitleWithInfo({ big = false, title, items }: { big?: boolean; title: string; items: InfoItem[] }) {
   return (
     <div className="row" style={{ gap: 8, alignItems: "center" }}>
-      <Tag style={{ margin: 0 }}>{title}</Tag>
+      <h2 className={big ? undefined : "h3"} style={{ margin: 0 }}>
+        {title}
+      </h2>
       <InfoTip label={title} items={items} />
     </div>
   );

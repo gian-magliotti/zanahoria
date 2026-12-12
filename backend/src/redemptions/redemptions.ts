@@ -75,6 +75,11 @@ export class RedemptionsService {
     if (!ev?.staff.find((s) => s.pkh === staffPkh)?.active) {
       throw new ForbiddenException("only active staff of this event can redeem vouchers");
     }
+    // Same rules as the Redeem validator, so the staff reads why instead of a failed transaction.
+    if (ev.status !== "OnSale") throw new UnprocessableEntityException("this event no longer accepts vouchers");
+    if (this.now() >= ev.distributionDate) {
+      throw new UnprocessableEntityException("vouchers could be used only before the payout date");
+    }
     const parsed = api.parseRedeemCode(req.code);
     if (!parsed) throw new BadRequestException("not a Carrot voucher code");
     const check = await this.chain.verifyTicketQr(parsed.ticketQr, {
@@ -87,6 +92,9 @@ export class RedemptionsService {
     const ticket = await this.chain.getTicket(policy, check.number);
     if (!ticket || ticket.withdrawn) throw new BadRequestException("ticket_not_found");
     if (ticket.owner === staffPkh) throw new UnprocessableEntityException("staff cannot redeem their own ticket");
+    if (ticket.listed !== null) {
+      throw new UnprocessableEntityException("this ticket is listed for resale, the guest has to unlist it first");
+    }
     if (parsed.amount > ticket.vouchersRemaining) {
       throw new UnprocessableEntityException(`only ${ticket.vouchersRemaining} voucher(s) left on this ticket`);
     }

@@ -88,7 +88,10 @@ export const eventDto = z.object({
   name: z.string(),
   description: z.string().nullable(),
   location: z.string().nullable(),
+  /** Wide cover (16:9) of the event page and cards. */
   imageUrl: z.string().nullable(),
+  /** Square picture printed on the tickets. */
+  ticketImageUrl: z.string().nullable(),
   organizerPkh: pkh,
   // on-chain state
   onChain: z.boolean(),
@@ -135,6 +138,7 @@ export type TicketStatus = z.infer<typeof ticketStatus>;
 export const ticketDto = z.object({
   eventPolicy: policy,
   eventName: z.string().nullable(),
+  ticketImageUrl: z.string().nullable(),
   number: z.number(),
   owner: pkh,
   location: z.enum(["contract", "wallet", "burned"]),
@@ -151,11 +155,16 @@ export const ticketDto = z.object({
 });
 export type TicketDto = z.infer<typeof ticketDto>;
 
+/** What happened to the ticket, from the point of view of the person who held it. */
+export const ticketAction = z.enum(["bought", "listed", "unlisted", "resold", "withdrawn", "burned"]);
+export type TicketAction = z.infer<typeof ticketAction>;
+
 export const historyEntryDto = z.object({
   eventPolicy: policy,
   eventName: z.string().nullable(),
+  ticketImageUrl: z.string().nullable(),
   number: z.number(),
-  status: ticketStatus,
+  action: ticketAction,
   txHash: z.string(),
   updatedAt: z.string(),
 });
@@ -181,6 +190,10 @@ export const checkInDto = z.object({
   checkedInAt: z.string(),
 });
 export type CheckInDto = z.infer<typeof checkInDto>;
+
+/** The ticket owner's view: did this ticket already get in? */
+export const checkInStatusDto = z.object({ checkedIn: z.boolean(), checkedInAt: z.string().nullable() });
+export type CheckInStatusDto = z.infer<typeof checkInStatusDto>;
 
 export const checkInBatchRequest = z
   .object({ items: z.array(z.object({ qr: z.string().min(10).max(4000), scannedAt: z.number().int() })).min(1).max(200) })
@@ -317,10 +330,14 @@ export const inviteResultDto = z.object({
 export type InviteResultDto = z.infer<typeof inviteResultDto>;
 
 // ── event photo ─────────────────────────────────────────────────────────────
+/** cover: 16:9, event page and cards. ticket: square, printed on each ticket. */
+export const eventImageKind = z.enum(["cover", "ticket"]);
+export type EventImageKind = z.infer<typeof eventImageKind>;
 export const EVENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const EVENT_IMAGE_MAX_BYTES = 1_000_000;
 export const uploadEventImageRequest = z
   .object({
+    kind: eventImageKind.default("cover"),
     contentType: z.enum(EVENT_IMAGE_TYPES),
     /** Base64 of the file; the browser shrinks photos before uploading. */
     data: z.string().min(8).max(Math.ceil((EVENT_IMAGE_MAX_BYTES * 4) / 3) + 4),

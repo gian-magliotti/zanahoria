@@ -19,7 +19,10 @@ export const pct = (bp: number | null | undefined): string =>
 export const short = (hex: string, n = 8): string => (hex.length > 2 * n ? `${hex.slice(0, n)}…${hex.slice(-4)}` : hex);
 
 export const date = (ms: number | null | undefined): string =>
-  ms ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
+  ms ? new Date(ms).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) : "—";
+
+export const day = (ms: number | null | undefined): string =>
+  ms ? new Date(ms).toLocaleDateString("en-US", { dateStyle: "medium" }) : "—";
 
 /** ADA text → lovelace; null when not a valid amount (max 6 decimals). */
 export function parseAda(text: string): bigint | null {

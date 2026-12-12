@@ -3,6 +3,7 @@ import type { api } from "zanahoria-shared";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { Forbidden } from "@/components/forbidden";
 import { RequireLogin } from "@/components/require-login";
 import { Loading, Notice, Progress, Stat, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
@@ -28,7 +29,8 @@ function Manage() {
   if (ev.loading && !ev.data) return <Loading />;
   if (!ev.data) return <Notice kind="error">{ev.error ?? "Event not found"}</Notice>;
   const e = ev.data;
-  if (e.organizerPkh !== me.walletPkh) return <Notice kind="error">Only the organizer can manage this event.</Notice>;
+  if (e.organizerPkh !== me.walletPkh) 
+    return <Forbidden why="Only the organizer can manage this event." href="/organizer" back="My events" />;
   const now = Date.now();
   const onSale = e.status === "OnSale";
   const beforeEvent = e.eventDate !== null && now < e.eventDate;
@@ -101,7 +103,7 @@ function Manage() {
 
       <section className="card stack">
         <TitleWithInfo
-          as="h2"
+          big
           title="Staff"
           items={[
             { term: "Share", text: "The percentage of ticket sales each member earns. It was fixed when you created the event." },
@@ -117,7 +119,7 @@ function Manage() {
               <th>Role</th>
               <th>Share</th>
               <th>Status</th>
-              <th />
+              <th aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
@@ -139,7 +141,7 @@ function Manage() {
 
       <section className="card stack">
         <TitleWithInfo
-          as="h2"
+          big
           title="Money"
           items={[
             { term: "Escrow", text: "Ticket payments wait in the Carrot contract, not in your wallet, until the payout date." },
@@ -152,7 +154,7 @@ function Manage() {
         {e.status === "Distributing" ? (
           <>
             <p>The split is set. Pay everyone out; big events are paid in several steps. Anyone can do this.</p>
-            {released && <Progress value={released.done} max={100} />}
+            {released && <Progress label="Escrow released" value={released.done} max={100} />}
             <button className="btn primary" disabled={act.busy || releaseDone || e.soldCount === 0} onClick={() => void releaseAll()}>
               {releaseDone || e.soldCount === 0 ? "Escrow empty" : `Release ${ada(e.ticketSales)}`}
             </button>

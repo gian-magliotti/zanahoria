@@ -1,5 +1,6 @@
 "use client";
 import type { api } from "zanahoria-shared";
+import { Forbidden } from "@/components/forbidden";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { FlowIcon } from "@/components/art";
@@ -76,6 +77,8 @@ function StaffApp() {
   }
 
   if (me.loading && !me.data) return <Loading />;
+  if (!me.data && me.status === 403)
+    return <Forbidden why="Only the staff of this event can scan its tickets. Ask the organizer to add you." />;
   if (!me.data) return <Notice kind="error">{me.error ?? "You are not staff of this event."}</Notice>;
   const s = me.data;
 
@@ -105,7 +108,7 @@ function StaffApp() {
           <div className="row">
             <FlowIcon kind="validator" />
             <TitleWithInfo
-              as="h2"
+              big
               title="Entry"
               items={[
                 { term: "Scan", text: "Point the camera at the guest's entry QR. Green means let them in; the same ticket is refused if it comes back, at any door." },
@@ -155,7 +158,7 @@ function StaffApp() {
           <div className="row">
             <FlowIcon kind="split" />
             <TitleWithInfo
-              as="h2"
+              big
               title="Vouchers"
               items={[
                 { term: "Scan", text: "Scan the voucher QR on the guest's phone (or paste its code). The guest approves on their phone." },

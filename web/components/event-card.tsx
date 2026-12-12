@@ -4,13 +4,13 @@ import { ada, date } from "@/lib/format";
 import { EventArt } from "./art";
 import { Progress, StatusBadge } from "./ui";
 
-export function EventCard({ event, href, cta }: { event: api.EventDto; href?: string; cta?: string }) {
+export function EventCard({ event, href, cta, heading: Heading = "h3" }: { event: api.EventDto; href?: string; cta?: string; heading?: "h2" | "h3" }) {
   return (
     <Link href={href ?? `/events/${event.eventPolicy}`} className="card event-card">
       <div className="art">
         {event.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={event.imageUrl} alt="" className="event-photo" />
+          <img src={event.imageUrl} alt={`Cover of ${event.name}`} className="event-photo" />
         ) : (
           <EventArt seed={event.eventPolicy} />
         )}
@@ -20,14 +20,16 @@ export function EventCard({ event, href, cta }: { event: api.EventDto; href?: st
           <StatusBadge status={event.status} />
           <strong>{ada(event.ticketPrice)}</strong>
         </div>
-        <h3 style={{ margin: 0 }}>{event.name}</h3>
+        <Heading className="h3" style={{ margin: 0 }}>
+          {event.name}
+        </Heading>
         <span className="small muted">
           {date(event.eventDate)}
           {event.location ? ` · ${event.location}` : ""}
         </span>
         {event.maxTickets !== null && (
           <>
-            <Progress value={event.soldCount ?? 0} max={event.maxTickets} />
+            <Progress label="Tickets sold" value={event.soldCount ?? 0} max={event.maxTickets} />
             <span className="small">
               {event.soldCount} / {event.maxTickets} sold
             </span>

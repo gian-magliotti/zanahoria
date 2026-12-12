@@ -25,6 +25,12 @@ import type { Db } from "../db/db.js";
 import { eventImages, events, staffProfiles } from "../db/schema.js";
 import { CARROT_CLIENT, DB } from "../tokens.js";
 
+/** Column of `events` that points to an uploaded picture; `v` busts the browser cache. */
+export const imageColumn = (kind: api.EventImageKind, policy: string, v: number, basePath: string) =>
+  kind === "cover"
+    ? { imageUrl: `${basePath}/events/${policy}/image?v=${v}` }
+    : { ticketImageUrl: `${basePath}/events/${policy}/ticket-image?v=${v}` };
+
 type EventRow = typeof events.$inferSelect;
 type ProfileRow = typeof staffProfiles.$inferSelect;
 
@@ -44,6 +50,7 @@ export class EventsService {
       description: row?.description ?? null,
       location: row?.location ?? null,
       imageUrl: row?.imageUrl ?? null,
+      ticketImageUrl: row?.ticketImageUrl ?? null,
       organizerPkh: view?.organizer ?? row!.organizerPkh,
       onChain: view !== null,
       status: view?.status ?? null,
@@ -116,7 +123,7 @@ export class EventsService {
     return this.toDto(inserted[0]!, view, []);
   }
 
-  /** The organizer's event photo; checked by its first bytes, not by what the client says. */
+  /** The organizer's pictures (cover or ticket); checked by its first bytes, not by what the client says. */
   async putImage(organizerPkh: string, policy: string, req: api.UploadEventImageRequest, basePath: string): Promise<api.EventDto> {
     const view = await this.chain.getEvent(policy);
     if (!view) throw new NotFoundException("event not found");
@@ -129,17 +136,20 @@ export class EventsService {
     const now = new Date();
     await this.db
       .insert(eventImages)
-      .values({ eventPolicy: policy, contentType: req.contentType, data: req.data, updatedAt: now })
-      .onConflictDoUpdate({ target: eventImages.eventPolicy, set: { contentType: req.contentType, data: req.data, updatedAt: now } });
+      .values({ eventPolicy: policy, kind: req.kind, contentType: req.contentType, data: req.data, updatedAt: now })
+      .onConflictDoUpdate({
+        target: [eventImages.eventPolicy, eventImages.kind],
+        set: { contentType: req.contentType, data: req.data, updatedAt: now },
+      });
     await this.db
       .update(events)
-      .set({ imageUrl: `${basePath}/events/${policy}/image?v=${now.getTime()}` })
+      .set(imageColumn(req.kind, policy, now.getTime(), basePath))
       .where(eq(events.eventPolicy, policy));
     return this.get(policy);
   }
 
-  async image(policy: string): Promise<{ contentType: string; bytes: Buffer }> {
-    const [img] = await this.db.select().from(eventImages).where(eq(eventImages.eventPolicy, policy));
+  async image(policy: string, kind: api.EventImageKind): Promise<{ contentType: string; bytes: Buffer }> {
+    const [img] = await this.db.select().from(eventImages).where(and(eq(eventImages.eventPolicy, policy), eq(eventImages.kind, kind)));
     if (!img) throw new NotFoundException("this event has no photo");
     return { contentType: img.contentType, bytes: Buffer.from(img.data, "base64") };
   }
@@ -165,7 +175,8 @@ export class EventsService {
 
   async staffView(policy: string, pkh: string): Promise<api.StaffViewDto> {
     const [view, ev] = await Promise.all([this.chain.getStaffView(policy, pkh), this.chain.getEvent(policy)]);
-    if (!view || !ev) throw new NotFoundException("you are not staff of this event");
+    if (!ev) throw new NotFoundException("event not found");
+    if (!view) throw new ForbiddenException("you are not staff of this event");
     const [profile] = await this.db
       .select()
       .from(staffProfiles)

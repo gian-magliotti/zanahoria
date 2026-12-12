@@ -86,6 +86,20 @@ describe("redemption by scanning the guest's QR", () => {
     await (await scan(BAR, await code(1, n2, other))).expect(400);
   });
 
+  it("tells the bar why a listed ticket, a cancelled event or a late scan can't be redeemed", async () => {
+    await run(t, t.client.listTicket(policy, number, 1_000_000n));
+    expect((await (await scan()).expect(422)).body.message).toMatch(/listed for resale/);
+    await run(t, t.client.unlistTicket(policy, number));
+    const ev = (await t.client.getEvent(policy))!;
+    t.advance(ev.distributionDate - t.now());
+    expect((await (await scan()).expect(422)).body.message).toMatch(/payout date/);
+  });
+
+  it("a cancelled event accepts no vouchers", async () => {
+    await run(t, t.client.cancelEvent(policy));
+    expect((await (await scan()).expect(422)).body.message).toMatch(/no longer accepts/);
+  });
+
   it("an expired QR is rejected; an unsigned request expires → 410", async () => {
     const stale = await code();
     t.advance(60_000);

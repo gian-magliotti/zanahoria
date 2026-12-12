@@ -31,4 +31,19 @@ describe("InfoTip", () => {
     fireEvent.click(btn);
     expect(screen.queryByText("Payout date")).toBeNull();
   });
+
+  it("opens as a pop-up outside the section, locks the page scroll and gives the focus back", () => {
+    const { container } = render(<InfoTip label="Entry" items={items} />);
+    const btn = screen.getByRole("button", { name: "About Entry" });
+    fireEvent.click(btn);
+    const dialog = screen.getByRole("dialog", { name: "Entry" });
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.documentElement.classList.contains("modal-open")).toBe(true);
+    const close = screen.getByRole("button", { name: "Close help" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.documentElement.classList.contains("modal-open")).toBe(false);
+    expect(document.activeElement).toBe(btn);
+  });
 });

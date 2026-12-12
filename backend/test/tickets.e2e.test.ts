@@ -82,29 +82,32 @@ describe("GET /me/tickets", () => {
   });
   afterEach(() => t.close());
 
-  it("current tickets come from the chain, history keeps resold and burned ones", async () => {
+  it("current tickets come from the chain, history keeps every move", async () => {
     const { eventPolicy } = await createEvent(t);
     const org = await t.as("a".repeat(56));
     await org.post("/events").send({ eventPolicy, name: "Carrot Night" }).expect(201);
     const { number } = await run(t, t.client.buyTicket(eventPolicy, { pkh: ALICE, address: "x" }));
+    await run(t, t.client.listTicket(eventPolicy, number, 11_000_000n));
+    await run(t, t.client.unlistTicket(eventPolicy, number));
     await run(t, t.client.listTicket(eventPolicy, number, 11_000_000n));
     await run(t, t.client.buyResale(eventPolicy, number, { pkh: BOB, address: "y" }));
 
     const alice = await t.as(ALICE);
     const a = await alice.get("/me/tickets").expect(200);
     expect(a.body.current).toEqual([]);
-    expect(a.body.history[0]).toMatchObject({ number, status: "resold", eventName: "Carrot Night" });
+    expect(a.body.history[0]).toMatchObject({ number, action: "resold", eventName: "Carrot Night", ticketImageUrl: null });
+    expect(a.body.history.map((h: { action: string }) => h.action)).toEqual(["resold", "listed", "unlisted", "listed", "bought"]);
 
     const bob = await t.as(BOB);
     const b = await bob.get("/me/tickets").expect(200);
     expect(b.body.current[0]).toMatchObject({ number, owner: BOB, location: "contract", vouchers: 2, listed: null });
-    expect(b.body.history[0]).toMatchObject({ status: "locked" });
+    expect(b.body.history).toMatchObject([{ action: "bought" }]);
 
     t.advance(49 * HOUR);
     await run(t, t.client.withdrawTicket(eventPolicy, number));
     await run(t, t.client.burnTicket(eventPolicy, number));
     const after = await bob.get("/me/tickets").expect(200);
     expect(after.body.current).toEqual([]);
-    expect(after.body.history[0]).toMatchObject({ status: "burned" });
+    expect(after.body.history.map((h: { action: string }) => h.action)).toEqual(["burned", "withdrawn", "bought"]);
   });
 });

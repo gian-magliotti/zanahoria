@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { RequireLogin } from "@/components/require-login";
+import { TicketHistory } from "@/components/ticket-history";
+import { TicketPass } from "@/components/ticket-pass";
 import { Loading, Notice, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
 import { ada, date, short } from "@/lib/format";
@@ -10,68 +12,66 @@ function MyTickets() {
   const { data, error, loading } = useLoad(() => http.myTickets(), []);
   if (loading && !data) return <Loading what="Loading your tickets" />;
   return (
-    <div className="stack" style={{ gap: 28 }}>
-      <h1>My tickets</h1>
+    <div className="stack" style={{ gap: 32 }}>
+      <div>
+        <h1 style={{ marginBottom: 8 }}>My tickets</h1>
+        <p className="muted" style={{ margin: 0 }}>Tap a ticket to show its entry QR, use vouchers or resell it.</p>
+      </div>
       <Notice kind="error">{error}</Notice>
+      {data?.current.some((t) => t.refundable) && (
+        <Notice kind="warn">
+          An event you have a ticket for was cancelled. Open the ticket to claim your refund
+          {data.current.some((t) => t.refundable && t.listed !== null) ? ", and unlist it if it is for sale" : ""}.
+        </Notice>
+      )}
       <section className="stack">
-        <h2>Current</h2>
+        <h2 className="board-title">
+          <span>Upcoming</span>
+        </h2>
         {data?.current.length ? (
-          <div className="grid">
+          <div className="tickets-grid">
             {data.current.map((t) => (
-              <Link key={`${t.eventPolicy}-${t.number}`} href={`/me/tickets/${t.eventPolicy}/${t.number}`} className="ticket" style={{ textDecoration: "none" }}>
-                <div className="main stack" style={{ gap: 6 }}>
-                  <strong style={{ fontSize: "1.2rem", textTransform: "uppercase" }}>{t.eventName ?? `Event ${short(t.eventPolicy)}`}</strong>
-                  <span className="small">
-                    {t.vouchers} voucher(s) · {t.location === "wallet" ? "in your wallet" : "in the contract"}
-                  </span>
-                  <div className="row">
+              <TicketPass
+                key={`${t.eventPolicy}-${t.number}`}
+                href={`/me/tickets/${t.eventPolicy}/${t.number}`}
+                name={t.eventName ?? `Event ${short(t.eventPolicy)}`}
+                when={date(t.resaleClose)}
+                number={t.number}
+                image={t.ticketImageUrl}
+                faded={t.location !== "contract" || t.eventStatus !== "OnSale"}
+                stamp={t.refundable ? "Refund available" : t.location === "wallet" ? "Souvenir" : undefined}
+                badges={
+                  <>
                     <StatusBadge status={t.eventStatus} />
-                    {t.listed !== null && <span className="badge listed">Listed {ada(t.listed)}</span>}
-                    {t.refundable && <span className="badge bad">Refund available</span>}
-                  </div>
-                </div>
-                <div className="stub">#{t.number}</div>
-              </Link>
+                    {t.vouchers > 0 && (
+                      <span className="badge">
+                        {t.vouchers} voucher{t.vouchers === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
+                  </>
+                }
+              />
             ))}
           </div>
         ) : (
-          <p className="muted">
-            No tickets yet. <Link href="/">Find an event</Link>.
-          </p>
+          <div className="card stack" style={{ justifyItems: "start" }}>
+            <strong>No tickets yet.</strong>
+            <span className="muted small">When you buy one, it shows up here.</span>
+            <Link className="btn primary" href="/events">
+              Browse events
+            </Link>
+          </div>
         )}
       </section>
-      <section className="stack">
-        <h2>History</h2>
-        <p className="small muted">Every ticket you ever held, including resold, withdrawn and burned ones.</p>
-        {data?.history.length ? (
-          <table>
-            <thead>
-              <tr>
-                <th>Event</th>
-                <th>#</th>
-                <th>Status</th>
-                <th>Last change</th>
-                <th>Tx</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.history.map((h) => (
-                <tr key={`${h.eventPolicy}-${h.number}`}>
-                  <td>{h.eventName ?? short(h.eventPolicy)}</td>
-                  <td>{h.number}</td>
-                  <td>
-                    <StatusBadge status={h.status} />
-                  </td>
-                  <td>{date(Date.parse(h.updatedAt))}</td>
-                  <td className="mono">{short(h.txHash)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="muted">Nothing yet.</p>
-        )}
-      </section>
+      {data?.history.length ? (
+        <section className="stack">
+          <h2 className="board-title">
+            <span>History</span>
+          </h2>
+          <TicketHistory entries={data.history} current={data.current} />
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 // buy → door check-in (twice: second is refused) → voucher redeemed at the bar.
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 
-const EVENT = "Carrot Night Vol. 1";
+const EVENT = "Miga Salvaje"; // the demo event with two vouchers (backend/src/demo-events.ts)
 
 async function signInAs(browser: Browser, label: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
@@ -37,13 +37,14 @@ test("menu shows each role only what it can use", async ({ browser }) => {
 test("buy, check in at the door, redeem a voucher at the bar", async ({ browser }) => {
   // Participant buys a ticket.
   const guest = await signInAs(browser, "Participant A");
-  await guest.goto("/");
+  await guest.goto("/events");
   await guest.getByRole("link", { name: new RegExp(EVENT) }).first().click();
   await guest.getByRole("button", { name: "Buy ticket" }).click();
   await guest.getByRole("link", { name: "Open it" }).click();
-  await expect(guest.getByText("2 voucher(s)")).toBeVisible();
+  await guest.waitForURL(/\/me\/tickets\//);
+  await expect(guest.getByText("2 vouchers", { exact: true })).toBeVisible();
   const policyUrl = guest.url();
-  const ticketCode = await manualCode(guest.locator("section").first());
+  const ticketCode = await manualCode(guest);
 
   // Door: first scan lets them in, the second is refused.
   const door = await signInAs(browser, "Door staff");
@@ -61,7 +62,7 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
   // Bar: the guest shows a voucher code, the bartender scans it, the guest approves.
   await guest.goto(policyUrl);
   await guest.getByRole("button", { name: "Show code to the staff" }).click();
-  const redeemCode = await manualCode(guest.getByRole("complementary"));
+  const redeemCode = await manualCode(guest);
   expect(redeemCode.startsWith("carrot-redeem:1:")).toBe(true);
 
   const bar = await signInAs(browser, "Bar staff");
@@ -73,7 +74,7 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
 
   await guest.getByRole("button", { name: "Approve" }).click();
   await expect(guest.getByText("Redeemed! Enjoy.")).toBeVisible({ timeout: 15_000 });
-  await expect(guest.getByText("1 voucher(s)")).toBeVisible({ timeout: 15_000 });
+  await expect(guest.getByText("1 voucher", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(bar.getByRole("status")).toContainText("Redeemed 1 voucher(s)", { timeout: 15_000 });
 });
 
@@ -110,6 +111,9 @@ test("organizer adds staff with an invite link, staff accepts, event is created"
   const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
   await org.getByLabel("Event date").fill(day(5));
   await org.getByLabel("Payout date").fill(day(6));
+  await org.getByLabel("Choose event cover").setInputFiles("../backend/assets/demo/miga-salvaje-cover.jpg");
+  await org.getByLabel("Choose ticket image").setInputFiles("../backend/assets/demo/miga-salvaje-ticket.jpg");
+  await expect(org.getByAltText("Ticket image preview")).toBeVisible();
   await org.getByRole("button", { name: "+ Add staff" }).click();
   await org.getByLabel("Role").fill("Door");
   await org.getByRole("button", { name: "Invite by link" }).click();
@@ -132,4 +136,111 @@ test("organizer adds staff with an invite link, staff accepts, event is created"
 
   await staff.goto("/staff");
   await expect(staff.getByText("Invite Party")).toBeVisible();
+
+  // Both pictures were uploaded: the cover on the event page, the other one for the tickets.
+  await staff.goto("/events");
+  await staff.getByRole("link", { name: /Invite Party/ }).first().click();
+  const cover = staff.getByAltText("Cover of Invite Party");
+  await expect.poll(() => cover.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(400);
+  await staff.waitForURL(/\/events\/[0-9a-f]+/);
+  const picture = await staff.request.get(`/api${new URL(staff.url()).pathname}/ticket-image`);
+  expect(picture.headers()["content-type"]).toBe("image/jpeg");
+});
+
+test("pages of other people show the 403 page", async ({ browser }) => {
+  const guest = await signInAs(browser, "Participant B");
+  await guest.getByRole("link", { name: "Events", exact: true }).click();
+  await guest.getByRole("link", { name: new RegExp(EVENT) }).first().click();
+  await guest.waitForURL(/\/events\//);
+  const policy = new URL(guest.url()).pathname.split("/")[2]!;
+  for (const [path, why] of [
+    [`/organizer/${policy}`, /Only the organizer/],
+    [`/staff/${policy}`, /Only the staff/],
+    ["/admin", /Only the platform team/],
+  ] as const) {
+    await guest.goto(path);
+    await expect(guest.getByText("403", { exact: true })).toBeVisible();
+    await expect(guest.getByText(why)).toBeVisible();
+    // Short page: the footer still sits at the bottom of the screen.
+    const gap = await guest.evaluate(() => innerHeight - document.querySelector("footer")!.getBoundingClientRect().bottom);
+    expect(Math.abs(gap)).toBeLessThan(2);
+  }
+});
+
+test("a shared event link has its own title, description and big image", async ({ page, request }) => {
+  await page.goto("/events");
+  await page.getByRole("link", { name: new RegExp(EVENT) }).first().click();
+  await page.waitForURL(/\/events\//);
+  const html = await (await request.get(page.url())).text();
+  expect(html).toContain('<meta name="twitter:card" content="summary_large_image"');
+  expect(html).toMatch(new RegExp(`og:title" content="${EVENT}`));
+  const image = await request.get(`${page.url()}/opengraph-image`);
+  expect(image.headers()["content-type"]).toBe("image/png");
+});
+
+test("on a phone the sections live behind the menu button", async ({ browser }) => {
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 760 } })).newPage();
+  await page.goto("/");
+  const link = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "How it works" });
+  await expect(link).toBeHidden();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(link).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(link).toBeHidden();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await link.click();
+  await expect(page).toHaveURL(/\/how-it-works$/);
+  await expect(link).toBeHidden();
+});
+
+test("the home leads to the events page, which can be searched", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Browse events" }).click();
+  await expect(page).toHaveURL(/\/events$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Events" })).toBeVisible();
+  const event = page.getByRole("link", { name: new RegExp(EVENT) });
+  const search = page.getByRole("searchbox", { name: "Search events" });
+  await search.fill("mendoza");
+  await expect(event.first()).toBeVisible();
+  await search.fill("no such event");
+  await expect(event).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(event.first()).toBeVisible();
+});
+
+test("a cancelled event: no resale, the seller unlists, then refund and burn together", async ({ browser }) => {
+  const seller = await signInAs(browser, "Participant A");
+  await seller.goto("/events");
+  await seller.getByRole("link", { name: /Tinta Mutante/ }).first().click();
+  await seller.getByRole("button", { name: "Buy ticket" }).click();
+  await seller.getByRole("link", { name: "Open it" }).click();
+  await seller.waitForURL(/\/me\/tickets\//);
+  const ticketUrl = seller.url();
+  const policy = new URL(ticketUrl).pathname.split("/")[3]!;
+  await seller.getByLabel(/Price \(ADA\)/).fill("5");
+  await seller.getByRole("button", { name: "List for resale" }).click();
+  await expect(seller.getByText("Listed for resale.", { exact: true })).toBeVisible();
+
+  const org = await signInAs(browser, "Organizer");
+  org.on("dialog", (d) => void d.accept());
+  await org.goto(`/organizer/${policy}`);
+  await org.getByRole("button", { name: "Cancel event" }).click();
+  await expect(org.getByText(/Event cancelled/)).toBeVisible();
+
+  // Nobody can buy the listed ticket any more.
+  const buyer = await signInAs(browser, "Participant B");
+  await buyer.goto(`/events/${policy}`);
+  await expect(buyer.getByText(/Closed: the event was cancelled/)).toBeVisible();
+  await expect(buyer.getByRole("button", { name: "Buy", exact: true })).toHaveCount(0);
+
+  // The seller is told to unlist before claiming.
+  await seller.goto("/me/tickets");
+  await expect(seller.getByText(/claim your refund, and unlist it/)).toBeVisible();
+  await seller.goto(ticketUrl);
+  await expect(seller.getByRole("button", { name: /^Claim refund \(/ })).toBeDisabled();
+  await seller.getByRole("button", { name: "Unlist my ticket" }).click();
+  await seller.getByRole("button", { name: "Claim refund and burn the ticket" }).click();
+  await expect(seller.getByText(/Refund claimed and ticket burned|Ticket not found/)).toBeVisible();
+  await seller.goto("/me/tickets");
+  await expect(seller.getByText("Burned", { exact: true })).toBeVisible();
 });

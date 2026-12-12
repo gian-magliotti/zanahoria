@@ -1,8 +1,11 @@
 "use client";
 import { api, type TicketView } from "zanahoria-shared";
+import { Icon } from "@/components/icons";
+import { Forbidden } from "@/components/forbidden";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { RequireLogin } from "@/components/require-login";
+import { TicketPass } from "@/components/ticket-pass";
 import { TicketQr } from "@/components/ticket-qr";
 import { Loading, Notice, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
@@ -20,18 +23,32 @@ function TicketDetail() {
   const me = wallet.user!;
   const ticket = useLoad<TicketView | null>(() => chain.getTicket(policy, number), [policy, number]);
   const ev = useLoad(() => http.event(policy), [policy]);
+  const [inside, setInside] = useState<string | null>(null);
+  // Poll until the door scans this ticket, then the page switches to vouchers.
+  const checkIn = useLoad(() => http.myCheckIn(policy, number), [policy, number], { pollMs: inside ? 0 : 4_000 });
+  useEffect(() => {
+    if (checkIn.data?.checkedIn) setInside(checkIn.data.checkedInAt);
+  }, [checkIn.data]);
+  // Only for a cancelled event whose ticket is already in the wallet: is its refund still unclaimed?
+  const askRefund = ev.data?.status === "Cancelled" && ticket.data?.withdrawn === true;
+  const pendingRefund = useLoad<boolean>(
+    () => (askRefund ? chain.claimRefund(policy, number).then(() => true, () => false) : Promise.resolve(false)),
+    [policy, number, askRefund],
+  );
   const act = useAction();
   const [price, setPrice] = useState("");
 
   if ((ticket.loading && !ticket.data) || (ev.loading && !ev.data)) return <Loading what="Loading ticket" />;
   const t = ticket.data;
   if (!t) return <Notice kind="error">Ticket not found.</Notice>;
-  if (t.owner !== me.walletPkh) return <Notice kind="error">This ticket belongs to another wallet.</Notice>;
+  if (t.owner !== me.walletPkh) 
+    return <Forbidden why="This ticket belongs to another wallet." href="/me/tickets" back="My tickets" />;
   const e = ev.data;
   const now = Date.now();
   const eventStatus = e?.status ?? "OnSale";
   const inContract = !t.withdrawn;
-  const refundable = eventStatus === "Cancelled" && inContract;
+  // The refund follows the ticket: it can also be pending after moving the ticket to a wallet.
+  const refundable = eventStatus === "Cancelled" && (inContract || pendingRefund.data === true);
   // A ticket whose datum disagrees with its event (EC-L4-19) never goes to resale.
   const resaleOpen = inContract && !t.suspicious && now < t.resaleClose && eventStatus === "OnSale";
   const lovelace = parseAda(price);
@@ -45,134 +62,200 @@ function TicketDetail() {
       await wallet.submit(p.unsignedTxHex);
     }, done);
     await ticket.reload();
+    await pendingRefund.reload();
   };
 
+  /** Two transactions, always in this order: burning first would lose the refund. */
+  async function claimAndBurn() {
+    await act.run(async () => {
+      await wallet.submit((await chain.claimRefund(policy, number)).unsignedTxHex);
+      // The burn spends what the refund leaves in the wallet, so wait until it is there.
+      for (let i = 0; !(await chain.getTicket(policy, number))?.withdrawn; i++) {
+        if (i === 60) throw new Error("Refund claimed. The network is slow, so burn the ticket in a few minutes.");
+        await new Promise((r) => setTimeout(r, 3_000));
+      }
+      await wallet.submit((await chain.burnTicket(policy, number)).unsignedTxHex);
+    }, "Refund claimed and ticket burned: you also recovered its deposits.");
+    await ticket.reload();
+    await pendingRefund.reload();
+  }
+
+  const eventOver = now >= t.withdrawFrom;
+  const showAfter = !!inside || eventStatus === "Cancelled" || eventOver || t.withdrawn;
+  const canEnter = inContract && eventStatus === "OnSale" && !inside && !eventOver;
+
   return (
-    <div className="split">
-      <section className="stack">
-        <div className="ticket">
-          <div className="main stack" style={{ gap: 6 }}>
-            <span className="kicker">Carrot pass</span>
-            <strong style={{ fontSize: "1.5rem", textTransform: "uppercase" }}>{e?.name ?? short(policy)}</strong>
-            <span>{date(e?.eventDate)}</span>
-            <div className="row">
-              <StatusBadge status={eventStatus} />
-              <span className="badge">{t.vouchersRemaining} voucher(s)</span>
-            </div>
-          </div>
-          <div className="stub">#{t.number}</div>
+    <div className="ticket-page stack">
+      <TicketPass
+        name={e?.name ?? short(policy)}
+        when={date(e?.eventDate)}
+        where={e?.location}
+        number={t.number}
+        image={e?.ticketImageUrl}
+        faded={!inContract || eventStatus !== "OnSale"}
+        stamp={eventStatus === "Cancelled" ? "Cancelled" : t.withdrawn ? "Souvenir" : inside ? "Checked in" : undefined}
+        badges={
+          <>
+            <StatusBadge status={eventStatus} />
+            {t.vouchersRemaining > 0 && (
+              <span className="badge">
+                {t.vouchersRemaining} voucher{t.vouchersRemaining === 1 ? "" : "s"}
+              </span>
+            )}
+            {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
+          </>
+        }
+      />
+      <Notice kind="error">{act.error}</Notice>
+      <Notice kind="ok">{act.message}</Notice>
+
+      {inside && (
+        <div className="you-are-in" role="status">
+          <span className="tick" aria-hidden="true"><Icon name="check" size={24} /></span>
+          <span>
+            You&apos;re in!
+            <span className="small" style={{ display: "block", fontWeight: 600, opacity: 0.9 }}>
+              Checked in at {date(Date.parse(inside))}
+            </span>
+          </span>
         </div>
-        <Notice kind="error">{act.error}</Notice>
-        <Notice kind="ok">{act.message}</Notice>
-        {inContract && eventStatus === "OnSale" ? (
-          <div className="card stack">
-            <TitleWithInfo
-              title="Entry QR"
-              items={[
-                { term: "At the door", text: "Show this QR. The staff scans it and checks that you own the ticket." },
-                { term: "Why it changes", text: "It is signed by your wallet and expires after a few seconds, so a screenshot can't be reused by someone else." },
-              ]}
-            />
-            <TicketQr policy={policy} number={number} />
-          </div>
-        ) : (
-          <Notice kind="info">This ticket is a keepsake now: it no longer opens the door.</Notice>
-        )}
-      </section>
+      )}
 
-      <aside className="stack">
-        {inContract && (
-          <div className="card stack">
-            <TitleWithInfo
-              title="Resale"
-              items={[
-                { term: "Price", text: <>You choose it, from 0 up to the cap set by the organizer ({ada(t.maxPrice)}).</> },
-                { term: "Who gets what", text: "You receive your price. The buyer also pays the organizer's royalty and the platform's resale fee." },
-                { term: "Unlist", text: "Takes the ticket off the market. Possible anytime before someone buys it." },
-                { term: "When", text: <>Only through Carrot and until the event starts ({date(t.resaleClose)}), so nobody can resell a ticket that was already used.</> },
-              ]}
-            />
-            {t.suspicious && (
+      {eventStatus === "Cancelled" && (
+        <div className="card stack">
+          <h2 className="h3" style={{ margin: 0 }}>The event was cancelled</h2>
+          {t.listed !== null && (
+            <>
               <Notice kind="warn">
-                This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
+                Your ticket is still for sale. Unlist it first: whoever owns the ticket gets the refund.
               </Notice>
-            )}
-            {t.listed !== null ? (
-              <>
-                <p>
-                  Listed for <strong>{ada(t.listed)}</strong>.
-                </p>
-                <button className="btn" disabled={act.busy} onClick={() => void tx(chain.unlistTicket(policy, number), "Unlisted.")}>
-                  Unlist
-                </button>
-              </>
-            ) : resaleOpen ? (
-              <>
-                <label>
-                  Price (ADA) · cap {ada(t.maxPrice)}
-                  <input value={price} onChange={(ev) => setPrice(ev.target.value)} inputMode="decimal" placeholder="e.g. 12" />
-                  {priceError && <span className="field-error">{priceError}</span>}
-                </label>
-                <button
-                  className="btn blue"
-                  disabled={act.busy || lovelace === null || priceError !== null}
-                  onClick={() => void tx(chain.listTicket(policy, number, lovelace!), "Listed for resale.")}
-                >
-                  List for resale
-                </button>
-                <span className="small muted">Resale closes when the event starts ({date(t.resaleClose)}).</span>
-              </>
-            ) : (
-              <p className="small muted">Resale is closed.</p>
-            )}
-          </div>
-        )}
+              <button className="btn blue block" disabled={act.busy} onClick={() => void tx(chain.unlistTicket(policy, number), "Unlisted. Now claim your refund.")}>
+                Unlist my ticket
+              </button>
+            </>
+          )}
+          {refundable ? (
+            <>
+              <p style={{ margin: 0 }}>You can claim the original price of your ticket, {ada(t.originalPrice)}.</p>
+              <button
+                className="btn primary block"
+                disabled={act.busy || t.listed !== null}
+                onClick={() => void tx(chain.claimRefund(policy, number), "Refund claimed. The ticket is in your wallet.")}
+              >
+                Claim refund ({ada(t.originalPrice)})
+              </button>
+              <button className="btn block" disabled={act.busy || t.listed !== null} onClick={() => void claimAndBurn()}>
+                Claim refund and burn the ticket
+              </button>
+              <span className="small muted">Burning also recovers the ADA deposits of the ticket. Your wallet asks you to sign twice.</span>
+            </>
+          ) : (
+            !askRefund || pendingRefund.data !== null ? <p className="muted" style={{ margin: 0 }}>You already claimed the refund of this ticket.</p> : null
+          )}
+        </div>
+      )}
 
-        {inContract && t.vouchersRemaining > 0 && eventStatus === "OnSale" && (
-          <div className="card stack">
-            <TitleWithInfo
-              title="Redeem vouchers"
-              items={[
-                { term: "How", text: "Show the QR to the staff. They scan it, the request shows up here and you approve it. Then they confirm it and give you what the voucher is for." },
-                { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
-              ]}
-            />
-            {t.listed !== null ? (
-              <p className="small">Unlist the ticket to redeem vouchers.</p>
-            ) : (
-              <RedeemVouchers policy={policy} number={number} left={t.vouchersRemaining} staff={e?.staff ?? []} onRedeemed={ticket.reload} />
-            )}
-          </div>
-        )}
+      {canEnter && (
+        <div className="card stack">
+          <TitleWithInfo
+            title="Entry"
+            items={[
+              { term: "At the door", text: "Show this QR. The staff scans it and checks that you own the ticket." },
+              { term: "Why it changes", text: "It is signed by your wallet and expires after a few seconds, so a screenshot can't be reused by someone else." },
+              { term: "Vouchers", text: "Once you are in, this screen switches to your vouchers." },
+            ]}
+          />
+          {t.listed !== null ? (
+            <Notice kind="warn">This ticket is listed for resale. Unlist it to use it.</Notice>
+          ) : (
+            <TicketQr policy={policy} number={number} />
+          )}
+        </div>
+      )}
 
+      {inside && inContract && t.listed === null && !eventOver && t.vouchersRemaining > 0 && eventStatus === "OnSale" && (
+        <div className="card stack">
+          <TitleWithInfo
+            title="Vouchers"
+            items={[
+              { term: "How", text: "Choose how many, show the QR to the staff, then approve the request that shows up here. They give you what the voucher is for." },
+              { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
+            ]}
+          />
+          <RedeemVouchers policy={policy} number={number} left={t.vouchersRemaining} staff={e?.staff ?? []} onRedeemed={ticket.reload} />
+        </div>
+      )}
+
+      {canEnter && (
+        <div className="card stack">
+          <TitleWithInfo
+            title="Can't go? Resell it"
+            items={[
+              { term: "Price", text: <>You choose it, from 0 up to the cap set by the organizer ({ada(t.maxPrice)}).</> },
+              { term: "Who gets what", text: "You receive your price. The buyer also pays the organizer's royalty and the platform's resale fee." },
+              { term: "Unlist", text: "Takes the ticket off the market. Possible anytime before someone buys it." },
+              { term: "When", text: <>Only through Carrot and until the event starts ({date(t.resaleClose)}), so nobody can resell a ticket that was already used.</> },
+            ]}
+          />
+          {t.suspicious && (
+            <Notice kind="warn">
+              This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
+            </Notice>
+          )}
+          {t.listed !== null ? (
+            <div className="row between">
+              <span>
+                Listed for <strong>{ada(t.listed)}</strong>
+              </span>
+              <button className="btn" disabled={act.busy} onClick={() => void tx(chain.unlistTicket(policy, number), "Unlisted.")}>
+                Unlist
+              </button>
+            </div>
+          ) : resaleOpen ? (
+            <>
+              <label>
+                Price (ADA) · up to {ada(t.maxPrice)}
+                <input value={price} onChange={(ev) => setPrice(ev.target.value)} inputMode="decimal" placeholder="e.g. 12" />
+                {priceError && <span className="field-error">{priceError}</span>}
+              </label>
+              <button
+                className="btn blue"
+                disabled={act.busy || lovelace === null || priceError !== null}
+                onClick={() => void tx(chain.listTicket(policy, number, lovelace!), "Listed for resale.")}
+              >
+                List for resale
+              </button>
+            </>
+          ) : (
+            <p className="small muted">Resale is closed.</p>
+          )}
+        </div>
+      )}
+
+      {showAfter && !refundable && (
         <div className="card stack">
           <TitleWithInfo
             title="After the event"
             items={[
-              { term: "Claim refund", text: "Only if the event is cancelled: you get the ticket price back. The platform fee is not refunded." },
               { term: "Move to my wallet", text: "Until the event ends, your ticket is held by the Carrot contract in your name (so resale rules apply). From the payout date, or if the event is cancelled, you can move it to your own wallet and keep it as a souvenir." },
               { term: "Burn and recover deposits", text: "Destroys the ticket once it is in your wallet and gives you back the small ADA deposits it held. Optional: do it only if you don't want to keep it." },
             ]}
           />
-          {refundable && (
-            <button className="btn primary" disabled={act.busy} onClick={() => void tx(chain.claimRefund(policy, number), "Refund claimed.")}>
-              Claim refund ({ada(t.originalPrice)})
-            </button>
-          )}
-          <button className="btn" disabled={act.busy || !canWithdraw || refundable} onClick={() => void tx(chain.withdrawTicket(policy, number), "The ticket is in your wallet.")}>
-            Move to my wallet
+          <button className="btn" disabled={act.busy || !canWithdraw} onClick={() => void tx(chain.withdrawTicket(policy, number), "The ticket is in your wallet.")}>
+            Keep it in my wallet
           </button>
-          {!canWithdraw && inContract && <span className="small muted">Available from {date(t.withdrawFrom)} (or if the event is cancelled).</span>}
+          {!canWithdraw && inContract && <span className="small muted">Available from {date(t.withdrawFrom)}.</span>}
           <button
             className="btn"
-            disabled={act.busy || !t.withdrawn || refundable}
-            title={refundable ? "Claim your refund first" : undefined}
+            disabled={act.busy || !t.withdrawn}
             onClick={() => void tx(chain.burnTicket(policy, number), "Burned: deposits recovered.")}
           >
             Burn and recover deposits
           </button>
         </div>
-      </aside>
+      )}
+
+      {!inContract && !showAfter && <Notice kind="info">This ticket is a keepsake now: it no longer opens the door.</Notice>}
     </div>
   );
 }

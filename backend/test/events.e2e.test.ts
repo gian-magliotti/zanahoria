@@ -60,7 +60,8 @@ describe("events & staff", () => {
     const res = await door.get(`/events/${eventPolicy}/staff/me`).expect(200);
     expect(res.body).toMatchObject({ active: true, bp: 2_000, soldCount: 1, maxTickets: 5, expectedShare: "2000000" });
     const alice = await t.as(ALICE);
-    await alice.get(`/events/${eventPolicy}/staff/me`).expect(404);
+    await alice.get(`/events/${eventPolicy}/staff/me`).expect(403);
+    await alice.get(`/events/${"ff".repeat(28)}/staff/me`).expect(404);
   });
 
   it("GET /events/mine splits organizing and staffing", async () => {

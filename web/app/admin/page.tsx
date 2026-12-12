@@ -1,6 +1,8 @@
 "use client";
 import type { PlatformConfig } from "zanahoria-shared";
+import { Forbidden } from "@/components/forbidden";
 import { useState } from "react";
+import { RequireLogin } from "@/components/require-login";
 import { Loading, Notice, Stat } from "@/components/ui";
 import { chain, setMockPlatformConfig } from "@/lib/chain";
 import { CHAIN_MODE } from "@/lib/config";
@@ -10,7 +12,7 @@ import { useAction, useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
-export default function Admin() {
+function Admin() {
   const cfg = useLoad<PlatformConfig>(() => chain.getPlatformConfig(), []);
   const act = useAction();
   const wallet = useWallet();
@@ -22,7 +24,7 @@ export default function Admin() {
   if (cfg.loading && !cfg.data) return <Loading />;
   if (!cfg.data) return <Notice kind="error">{cfg.error}</Notice>;
   const c = cfg.data;
-  const isPlatform = wallet.user?.walletPkh === c.platformPkh;
+  if (wallet.user?.walletPkh !== c.platformPkh) return <Forbidden why="Only the platform team can open this page." />;
 
   const apply = (patch: Partial<PlatformConfig>, msg: string) =>
     act.run(async () => {
@@ -48,9 +50,7 @@ export default function Admin() {
       </p>
       <Notice kind="error">{act.error}</Notice>
       <Notice kind="ok">{act.message}</Notice>
-      {!isPlatform ? (
-        <Notice kind="warn">Only the platform key can change this config. Sign in with it to manage fees and the emergency pause.</Notice>
-      ) : CHAIN_MODE === "mock" ? (
+      {CHAIN_MODE === "mock" ? (
         <section className="card stack">
           <TitleWithInfo
             title="Change the config (demo)"
@@ -103,5 +103,13 @@ export default function Admin() {
         <Notice kind="info">On preprod the platform team changes this config with its admin tools.</Notice>
       )}
     </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <RequireLogin>
+      <Admin />
+    </RequireLogin>
   );
 }
