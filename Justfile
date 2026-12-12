@@ -19,6 +19,15 @@ test-on-chain:
     @echo '{{BOLD + CYAN}}▶ on-chain · testing · Aiken{{NORMAL}}'
     @just -f on-chain/Justfile test
 
+# --- Shared (domain types, TypeScript) ---
+build-shared:
+    @echo '{{BOLD + CYAN}}▶ shared · building · TypeScript{{NORMAL}}'
+    @just -f shared/Justfile build
+
+test-shared:
+    @echo '{{BOLD + CYAN}}▶ shared · testing · TypeScript{{NORMAL}}'
+    @just -f shared/Justfile test
+
 # --- Off-chain (MeshJS) ---
 build-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · building · MeshJS{{NORMAL}}'
@@ -27,15 +36,6 @@ build-off-chain:
 test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
-
-# --- Shared (TypeScript: API DTOs + provisional SDK contract) ---
-build-shared:
-    @echo '{{BOLD + CYAN}}▶ shared · building · TypeScript{{NORMAL}}'
-    @just -f shared/Justfile build
-
-test-shared:
-    @echo '{{BOLD + CYAN}}▶ shared · testing · TypeScript{{NORMAL}}'
-    @just -f shared/Justfile test
 
 # --- App backend (Nest + Postgres) ---
 build-backend:
@@ -78,20 +78,20 @@ test-integration:
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain build-shared build-backend build-web
+build: build-on-chain build-shared build-off-chain build-backend build-web
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-shared test-backend test-web test-integration
+test: build-on-chain test-on-chain test-shared test-off-chain test-backend test-web test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
+    just -f shared/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
-    just -f shared/Justfile clean
     just -f backend/Justfile clean
     just -f web/Justfile clean
     rm -f blueprint/plutus.json

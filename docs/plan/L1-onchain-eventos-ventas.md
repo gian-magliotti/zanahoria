@@ -19,7 +19,7 @@
 
 ## Steps
 
-Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando base: `just test-on-chain` (equivale a `aiken check`) y `just build-on-chain` (genera `blueprint/plutus.json`).
+Cada step sigue el ciclo **Red → Green → Verificación → PR**, con un PR por step; los que dependen de otro van apilados. Los tests van en el mismo módulo que prueban, como en `cip68.ak` (L2). Comando base: `just test-on-chain` (equivale a `aiken check`) y `just build-on-chain` (genera `blueprint/plutus.json`).
 
 ### L1.0: Preparación
 - Instalar Aiken **v1.1.24** (fijado en `aiken.toml`) y `just`. Correr `just test-on-chain` con el gift card y ver que pasa.
@@ -30,7 +30,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
 
 ### L1.1: Esqueleto del contrato (Fase 0, primer PR del proyecto)
 - **Red:**
-  - En `lib/carrot/vectors.ak`, un test por tipo que afirma `cbor.serialise(sample) == #"<hex>"` para valores de ejemplo fijos (`sample_event_datum`, `sample_lot_datum`, `sample_platform_settings`, un valor de cada redeemer). Para obtener el hex por primera vez: un test temporal con `trace`, copiar el resultado a `spec/vectors/onchain-l1.json` (`{ name, value (JSON legible), cbor }`) y fijarlo en el test.
+  - En `lib/carrot/types.ak`, un test `vector_*` por vector que afirma `cbor.serialise(sample) == #"<hex>"`. Los vectores están en `spec/vectors/event.json`, `lot.json`, `platform-settings.json` y `mint-actions.json`, con el formato de L2 (`{ description, vectors: [{ name, type, value, cbor }] }`, `value` con los nombres del §5; ver `spec/README.md`). El hex sale de un encoder de Plutus Data independiente de Aiken, escrito desde las reglas de codificación del §5.
   - Tests de los índices de constructor del §5 (por ejemplo, que `Cancelled` serialice como `d87a80`).
 - **Green:**
   - `lib/carrot/types.ak` idéntico al §5 del spec.
@@ -40,7 +40,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - `just test-on-chain` en verde.
   - `just build-on-chain`, y después `jq '[.validators[].title]' blueprint/plutus.json` lista los handlers de los 6 scripts más el gift card.
   - `just build` y `just test` en verde (el off-chain sigue encontrando el gift card).
-- **PR:** "on-chain: Carrot types and validator skeletons". Reviewers: L2 y L3. **Mergear el día 1.**
+- **PR:** "on-chain: Carrot types, validator skeletons and vectors (L1.1)". Reviewers: L2 y L3. **Mergear el día 1.**
 
 ### L1.2: Utilidades comunes y lectura de la plataforma (día 2; L2 lo necesita)
 - **Red** (`lib/carrot/utils.ak`, `platform.ak`):
@@ -50,7 +50,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - `before(t)` / `after(t)`: rango infinito → falla; bordes t−1, t, t+1 según la semántica del §7.0.
   - `event_ref(E)`: lo encuentra; falla si no hay ref input con `E."EVENT"`; falla si el NFT es de otra policy; falla si el datum no decodifica.
   - `read_config`: lee `PlatformSettings` envuelto en `SettingsDatum`; falla sin el ref input de Settings; falla con un `current` malformado (por ejemplo, el viejo `ProtocolSettings { pause_protocol }`).
-  - Property: `platform_fee(price) ≥ fee_fixed` y es monótona en `price`.
+  - Property (`aiken/fuzz`): `platform_fee(price) ≥ fee_fixed`, nunca supera `fee_fixed + price` y es monótona en `price`. Vectores de `platform_fee` en `spec/vectors/formulas.json` (`{ name, formula, value, expected }`).
 - **Green:**
   - `signed_by` delega en `contracts_library/authorization.is_authorized(VerificationKey(pkh), tx.extra_signatories, tx.withdrawals)`.
   - `read_config` usa `contracts_library/settings/utils.get_settings_datum` y hace `expect PlatformSettings { config } = datum.current`.
@@ -58,16 +58,16 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - `fixtures/base.ak`: `mock_tx()`, `with_signer`, `with_validity(lower, upper)`, `with_settings(cfg)`, `with_event_ref(datum)`, `script_output(hash, value, datum)`, constantes de prueba.
   - Borrar `validators/giftcard.ak`, `lib/protocol_settings.ak` y `lib/helpers.ak` (**solo después de que L3.1 esté en main**).
 - **Verificación:** `just test-on-chain` en verde; `just build && just test` en verde sin el gift card.
-- **PR:** "on-chain: utils, platform config and test fixtures".
+- **PR:** "on-chain: utils, platform config and test fixtures (L1.2)".
 
 ### L1.3: Policy del evento · `CreateEvent` (§7.1)
 - **Red** (`lib/carrot/event_mint.ak`; los tests construyen la tx con `fixtures/event.ak`):
   - Happy path: K=10 y max=25 (rangos 3,3,3,3,3,2,2,2,2,2); K=1; max=3 y K=3; staff vacío; staff de 10 con Σ = 10 000.
   - Negativos, uno por regla: seed no gastado; minteo extra (otro nombre, `EVENT` 2, `LOT` ≠ K); `EVENT` en una dirección distinta a la canónica (incluida la de `event_script` **con** stake credential); salida del evento con un `LOT` adentro; `d.event_policy ≠ E`; `status ≠ OnSale`; moneda ≠ ADA; precio 1 999 999 (y que 2 000 000 pase); `max_tickets = 0`; `lot_count = 0`; `lot_count > max_tickets`; `lot_count = 21`; `vouchers_per_ticket < 0`; `resale_fee > 10 000`; surcharge negativo; 11 miembros de staff; PKH de staff duplicado; miembro con `active = False`; `bp` negativo; Σ bp = 10 001; `event_date > distribution_date`; tx no anterior a `event_date`; falta la firma del organizador; lote con `sold ≠ 0`; lote con `event_policy` ajeno; lote con 2 `LOT`; rangos con hueco, con solapamiento, fuera de orden, `first > last`, o un último `last` distinto de `max_tickets`.
-  - Property: para `max ∈ [1, 10 000]` y `K ∈ [1, min(max, 20)]`, los rangos de `lot_ranges(max, K)` (implementación de referencia del §8 en `event_mint.ak`) pasan la validación; una mutación aleatoria (±1 en un borde) falla.
+  - Property (`aiken/fuzz`): para `max ∈ [1, 10 000]` y `K ∈ [1, min(max, 20)]`, los rangos de `lot_ranges(max, K)` (implementación de referencia del §8 en `event_mint.ak`) pasan la validación; una mutación aleatoria (±1 en un borde) falla. Vectores de `lot_ranges` en `spec/vectors/formulas.json`.
 - **Green:** `validate_create_event(seed, event_script, lot_script, own_policy, tx)` y la rama en el dispatcher de `validators/event_policy.ak`. Los lotes se recorren en el orden de las salidas.
 - **Verificación:** `just test-on-chain`; anotar las ExUnits de `CreateEvent` con K=20 y 10 de staff (X-5) en el PR.
-- **PR:** "on-chain: event policy CreateEvent".
+- **PR:** "on-chain: event policy CreateEvent (L1.3)".
 
 ### L1.4: Validador `event` (`MarkAbsent`, `Cancel`, `Distribute`; `UpdateVouchers` como stretch) (§7.2)
 - **Red:**
@@ -78,7 +78,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - `UpdateVouchers`: happy; `amount < 0`; cambia otro campo.
 - **Green:** `lib/carrot/event.ak` + `validators/event.ak`. Helper `continuing_output(tx, own_input, auth_token)`.
 - **Verificación:** `just test-on-chain`.
-- **PR:** "on-chain: event validator".
+- **PR:** "on-chain: event validator (L1.4)".
 
 ### L1.5: Validador `lot` · `Buy` (§7.3). Requiere L2.1
 - **Red:**
@@ -87,7 +87,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - Composición (cuando L2.2 esté en main): la misma tx pasa `lot.Buy` **y** `event_policy.MintTicket`.
 - **Green:** `lib/carrot/lot.ak` (`expected_ticket_datum(ev, n, buyer)`, `max_price`, checks de salidas) + `validators/lot.ak`. Importa los nombres de `lib/carrot/cip68.ak` (L2).
 - **Verificación:** `just test-on-chain`; ExUnits de `Buy` en el PR.
-- **PR:** "on-chain: lot Buy".
+- **PR:** "on-chain: lot Buy (L1.5)".
 
 ### L1.6: `CloseLot` + `BurnLot` (§7.1, §7.3)
 - **Red:**
@@ -95,7 +95,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
   - Negativos: ninguna condición se cumple; sin la firma del organizador; `LOT` no quemado; quema de 1 `LOT` con 2 lotes gastados; salida que recrea un lote con su `LOT`; `BurnLot` con una cantidad positiva o con un nombre ≠ `LOT`.
 - **Green:** rama `CloseLot` en `lot.ak` y rama `BurnLot` en `event_mint.ak`.
 - **Verificación:** `just test-on-chain`.
-- **PR:** "on-chain: CloseLot / BurnLot".
+- **PR:** "on-chain: CloseLot and BurnLot (L1.6)".
 
 ### L1.7: Endurecimiento
 - Tests de los invariantes 1, 2, 3, 5, 6 y 9 del spec. Por ejemplo, para el 6: ninguna acción de L1 que devuelve valor (`CloseLot`) falla sin el ref de Settings.
@@ -139,7 +139,7 @@ Cada step sigue el ciclo **Red → Green → Verificación → PR**. Comando bas
 
 ## Definition of Done
 - [ ] Todas las reglas de §7.1 (`CreateEvent`, `BurnLot`), §7.2 y §7.3 tienen un test positivo y uno negativo.
-- [ ] Los vectores de L1 están en `spec/vectors/` y se afirman en Aiken.
+- [ ] Los vectores de L1 (datos y fórmulas del §8: `lot_ranges`, `max_price`, `platform_fee`) están en `spec/vectors/` y se afirman en Aiken.
 - [ ] ExUnits y tamaños documentados; ninguna tx de L1 supera el 70 % del presupuesto.
 - [ ] El spec coincide con el código; `just test` en verde en `main`.
 - [ ] M1 y M3 verificados en devnet junto con L3.

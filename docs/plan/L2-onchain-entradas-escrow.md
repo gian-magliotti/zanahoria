@@ -25,7 +25,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
 - Aiken v1.1.24 y `just`; `just test-on-chain` en verde.
 - Leer el spec (§4, §7.4–§7.6, §8) y en especial D-2, D-5, D-7, D-8 y D-9.
 - Estudiar `contracts_library/withdraw_zero.ak`, `authorization.ak` y el patrón de `contracts_library/event_triggered/vault.ak` (contabilidad de pagos agregados por dirección, protección contra doble satisfacción).
-- Dependencias propuestas para F0.0: ninguna nueva.
+- Dependencias propuestas para F0.0: `aiken-lang/fuzz` **v3.0.0** (solo para property tests; es la versión para Aiken ≥ v1.1.24 y la misma que usa contracts-library). Aiken no resuelve dependencias transitivas, así que hay que declararla en `on-chain/aiken.toml`.
 - **Verificación:** `just test-on-chain` en verde en tu máquina.
 
 ### L2.1: Nombres CIP-68 (Fase 0, día 1)
@@ -34,7 +34,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
   - `number_of(user_token_name(n)) == Some(n)`; `number_of` rechaza nombres con otro label, ceros a la izquierda (`"024"`), vacío o no dígitos.
   - Los nombres miden ≤ 32 bytes para todo n < 10^28.
   - Property: ida y vuelta para n ∈ [1, 10^9].
-  - Vectores en `spec/vectors/onchain-l2.json` (nombres de ejemplo y su hex).
+  - Vectores en `spec/vectors/token-names.json` (nombres de ejemplo y su hex), con la estructura `{ description, vectors: [{ name, value, hex?, cbor? }] }`.
 - **Green:** labels CIP-67 `#"000de140"` (222) y `#"000643b0"` (100); decimal ASCII con `aiken/primitive/string` o una conversión propia.
 - **Verificación:** `just test-on-chain`.
 - **PR:** "on-chain: CIP-68 token naming". Mergear el día 1 (L1.5 lo necesita).
