@@ -9,6 +9,12 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import {
+  CARROT_DEPLOYMENT_FILE,
+  type CarrotDeployment,
+  parseCarrotDeployment,
+  serializeCarrotDeployment,
+} from "./carrot/deployment.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -173,6 +179,24 @@ export function saveDeployment(
   path = DEPLOYMENT_FILE,
 ): void {
   writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`);
+}
+
+export { CARROT_DEPLOYMENT_FILE, type CarrotDeployment };
+
+/** Read and validate `carrot.deployment.json`, or return null if absent. */
+export function loadCarrotDeployment(
+  path = CARROT_DEPLOYMENT_FILE,
+): CarrotDeployment | null {
+  if (!existsSync(path)) return null;
+  return parseCarrotDeployment(readFileSync(path, "utf-8"));
+}
+
+/** Persist a `CarrotDeployment` to `carrot.deployment.json`. */
+export function saveCarrotDeployment(
+  deployment: CarrotDeployment,
+  path = CARROT_DEPLOYMENT_FILE,
+): void {
+  writeFileSync(path, serializeCarrotDeployment(deployment));
 }
 
 /**
