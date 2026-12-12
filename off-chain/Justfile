@@ -43,6 +43,10 @@ deploy delay="0": _install
 platform: _install
     npx tsx src/cli.ts platform
 
+# List on-chain Carrot events (reads INDEXER_URL or falls back to public Koios).
+events: _install
+    npx tsx src/cli.ts events
+
 # Propose a new PlatformConfig (feeBp feeFixed resaleFeeBp paused).
 platform-propose feeBp feeFixed resaleFeeBp paused: _install
     npx tsx src/cli.ts platform-propose {{feeBp}} {{feeFixed}} {{resaleFeeBp}} {{paused}}

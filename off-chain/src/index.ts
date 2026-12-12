@@ -13,6 +13,8 @@ export * from "./carrot/deployment.js";
 export * from "./carrot/formulas.js";
 export * from "./carrot/mock.js";
 export * from "./carrot/platform.js";
+export * from "./carrot/provider.js";
+export * from "./carrot/queries.js";
 export * from "./carrot/quote.js";
 export * from "./carrot/scripts.js";
 export * from "./settings.js";
