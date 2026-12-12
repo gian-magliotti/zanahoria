@@ -1,0 +1,89 @@
+{
+  "description": "Platform configuration stored in the contracts-library Settings datum (spec/carrot.md \u00a74.2 and \u00a75: PlatformConfig, PlatformSettings; SettingsDatum from contracts_library/settings/types with current/next holding PlatformSettings). Asserted in on-chain/lib/carrot/types.ak. value uses the field names of spec/carrot.md \u00a75 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; Bool is true/false; Option is null (None) or the inner value; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the \u00a75 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "platform_config",
+      "type": "PlatformConfig",
+      "value": {
+        "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+        "fee_bp": 250,
+        "fee_fixed": 500000,
+        "resale_fee_bp": 100,
+        "paused": false
+      },
+      "cbor": "d8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87980ff"
+    },
+    {
+      "name": "platform_settings",
+      "type": "PlatformSettings",
+      "value": {
+        "config": {
+          "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+          "fee_bp": 250,
+          "fee_fixed": 500000,
+          "resale_fee_bp": 100,
+          "paused": false
+        }
+      },
+      "cbor": "d8799fd8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87980ffff"
+    },
+    {
+      "name": "platform_settings_paused",
+      "type": "PlatformSettings",
+      "value": {
+        "config": {
+          "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+          "fee_bp": 250,
+          "fee_fixed": 500000,
+          "resale_fee_bp": 100,
+          "paused": true
+        }
+      },
+      "cbor": "d8799fd8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87a80ffff"
+    },
+    {
+      "name": "settings_datum_current_only",
+      "type": "SettingsDatum<PlatformSettings>",
+      "value": {
+        "current": {
+          "config": {
+            "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+            "fee_bp": 250,
+            "fee_fixed": 500000,
+            "resale_fee_bp": 100,
+            "paused": false
+          }
+        },
+        "next": null,
+        "next_apply": null
+      },
+      "cbor": "d8799fd8799fd8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87980ffffd87a80d87a80ff"
+    },
+    {
+      "name": "settings_datum_pending_pause",
+      "type": "SettingsDatum<PlatformSettings>",
+      "value": {
+        "current": {
+          "config": {
+            "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+            "fee_bp": 250,
+            "fee_fixed": 500000,
+            "resale_fee_bp": 100,
+            "paused": false
+          }
+        },
+        "next": {
+          "config": {
+            "platform_pkh": "05050505050505050505050505050505050505050505050505050505",
+            "fee_bp": 250,
+            "fee_fixed": 500000,
+            "resale_fee_bp": 100,
+            "paused": true
+          }
+        },
+        "next_apply": 1798761600000
+      },
+      "cbor": "d8799fd8799fd8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87980ffffd8799fd8799fd8799f581c0505050505050505050505050505050505050505050505050505050518fa1a0007a1201864d87a80ffffffd8799f1b000001a2ce8bd400ffff"
+    }
+  ]
+}

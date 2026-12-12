@@ -24,7 +24,18 @@ against: if the code and the spec disagree, one of them is wrong.
 - [`carrot.md`](carrot.md): the Carrot protocol (event ticketing + staff
   revenue split). It is the interface contract between the on-chain and
   off-chain work lines (see [`docs/plan/`](../docs/plan/README.md)).
-- `vectors/` (added in Phase 0): sample values and their CBOR encoding,
-  asserted by both the Aiken tests and the off-chain encoders.
+- [`vectors/`](vectors/): sample values and their CBOR encoding, asserted by
+  both the Aiken tests and the off-chain encoders. One file per topic:
+  - `event.json`, `lot.json`, `platform-settings.json`, `mint-actions.json`
+    (L1, asserted in `on-chain/lib/carrot/types.ak`);
+  - `token-names.json` and the ticket and escrow files (L2).
+
+  Every file is `{ "description", "vectors": [...] }`. A data vector is
+  `{ "name", "type", "value", "cbor" }`: `type` names the §5 type, `cbor` is
+  the Plutus Data CBOR hex, and `value` uses the §5 field names (snake_case).
+  In `value`, records are JSON objects; sum types are objects with a
+  `"constructor"` key plus their fields; `Bool` is `true`/`false`; `Option` is
+  `null` or the inner value; byte strings are lowercase hex (`""` when empty);
+  integers are JSON numbers.
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. It is removed together with the gift-card code in Phase 0.

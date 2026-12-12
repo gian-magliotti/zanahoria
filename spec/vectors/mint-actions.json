@@ -1,0 +1,45 @@
+{
+  "description": "Redeemer of the per-event minting policy (spec/carrot.md \u00a75: MintAction, constructor indices 0-4). Asserted in on-chain/lib/carrot/types.ak. value uses the field names of spec/carrot.md \u00a75 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; Bool is true/false; Option is null (None) or the inner value; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the \u00a75 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "mint_action_create_event",
+      "type": "MintAction",
+      "value": {
+        "constructor": "CreateEvent"
+      },
+      "cbor": "d87980"
+    },
+    {
+      "name": "mint_action_burn_lot",
+      "type": "MintAction",
+      "value": {
+        "constructor": "BurnLot"
+      },
+      "cbor": "d87a80"
+    },
+    {
+      "name": "mint_action_mint_ticket",
+      "type": "MintAction",
+      "value": {
+        "constructor": "MintTicket"
+      },
+      "cbor": "d87b80"
+    },
+    {
+      "name": "mint_action_redeem_voucher",
+      "type": "MintAction",
+      "value": {
+        "constructor": "RedeemVoucher"
+      },
+      "cbor": "d87c80"
+    },
+    {
+      "name": "mint_action_burn_ticket",
+      "type": "MintAction",
+      "value": {
+        "constructor": "BurnTicket"
+      },
+      "cbor": "d87d80"
+    }
+  ]
+}
