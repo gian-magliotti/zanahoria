@@ -29,6 +29,7 @@ use carrot/ticket_mint.{
 use carrot/ticket_reference.{validate_burn_reference}
 use carrot/tickets.{
   validate_buy_resale, validate_list, validate_redeem, validate_unlist,
+  validate_withdraw,
 }
 use carrot/types.{
   Cancelled, Currency, EventDatum, LotDatum, Percentage, PlatformConfig,
@@ -912,4 +913,37 @@ test redeem_only_an_event_of_another_policy_is_rejected() fail {
   }
     |> with_event_ref(EventDatum { ..door_event(), event_policy: policy_q })
   redeem_ok(0, 24, None, 2, t)
+}
+
+// --- Withdraw, then burn: Withdraw (tickets), then BurnTicket (E) + ---------
+// --- BurnReference (ticket_reference) --------------------------------------
+// Plan L2.7: tx A moves ticket 24 (222 and 2 vouchers) from the tickets script
+// to the holder's wallet; tx B burns it from the wallet together with its 100.
+
+test withdraw_then_burn_ticket_reference_and_vouchers() {
+  let withdrawn = wallet_utxo(0, policy_e, 24, 2)
+  let datum = TicketDatum {
+    ..ticket_datum(24, Some(11_000_000)),
+    owner: holder,
+  }
+  let tx_a = Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: out_ref(0),
+        output: ticket_output(ticket_value(24, 2), datum),
+      },
+    ],
+    outputs: [withdrawn.output],
+  }
+    |> with_signer(holder)
+    |> with_validity(Some(distribution_date), None)
+  let tx_b = tx(
+    [withdrawn, reference_utxo(1, policy_e, 24)],
+    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+  )
+  and {
+    validate_withdraw(datum, out_ref(0), tx_a),
+    all_pass(validate_burn_ticket, [out_ref(1)], tx_b),
+  }
 }
