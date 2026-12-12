@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { FlowIcon } from "@/components/art";
 import { Notice } from "@/components/ui";
-import { NETWORK, UTXOS_PROJECT_ID } from "@/lib/config";
+import { UTXOS_PROJECT_ID } from "@/lib/config";
 import { useAction } from "@/lib/hooks";
 import { canUseDemo, DEMO_IDENTITIES, type InstalledWallet, installedWallets, useWallet } from "@/lib/wallet";
 import { GoogleLogo } from "@/components/google-logo";
@@ -30,24 +30,16 @@ function LoginInner() {
   const google = UTXOS_PROJECT_ID ? (
     socialPending ? (
       <div className="stack">
-        <p>
-          {socialPending.email ? <>Signed in to Google as <strong>{socialPending.email}</strong>. </> : null}
-          One last step: confirm it&apos;s you. It&apos;s free and nothing is sent to the blockchain.
-        </p>
+        <p style={{ margin: 0 }}>{socialPending.email ? <strong>{socialPending.email}</strong> : "One more step"}</p>
         <button className="btn block blue" disabled={busy} onClick={() => void run(() => confirmSocial())}>
           Confirm sign-in
         </button>
       </div>
     ) : (
-      <div className="stack">
-        <button className="btn block blue" disabled={busy} onClick={() => void run(() => connectSocial())}>
-          <GoogleLogo />
-          Continue with Google
-        </button>
-        <p className="small muted" style={{ margin: 0 }}>
-          We set up a secure wallet for your tickets. Only you can use it, and you don&apos;t need to know anything about crypto.
-        </p>
-      </div>
+      <button className="btn block blue" disabled={busy} onClick={() => void run(() => connectSocial())}>
+        <GoogleLogo />
+        Continue with Google
+      </button>
     )
   ) : null;
 
@@ -61,7 +53,7 @@ function LoginInner() {
         <Notice kind="warn">{networkWarning}</Notice>
         <Notice kind="error">{error}</Notice>
         {google}
-        {google && <div className="divider small muted">or use your Cardano wallet</div>}
+        {google && <div className="divider small muted">or</div>}
         {wallets.length > 0 ? (
           <div className="stack">
             {wallets.map((w) => (
@@ -70,13 +62,10 @@ function LoginInner() {
                 <img src={w.icon} alt="" width={22} height={22} /> {w.name}
               </button>
             ))}
-            <p className="small muted" style={{ margin: 0 }}>
-              Your wallet signs a one-time message to prove it&apos;s you: no transaction, no fee. Make sure it is set to {NETWORK}.
-            </p>
           </div>
         ) : (
           <p className="small muted" style={{ margin: 0 }}>
-            Already use a Cardano wallet such as{" "}
+            Using{" "}
             <a href="https://www.lace.io" target="_blank" rel="noreferrer">
               Lace
             </a>{" "}
@@ -84,7 +73,7 @@ function LoginInner() {
             <a href="https://eternl.io" target="_blank" rel="noreferrer">
               Eternl
             </a>
-            ? Add its browser extension and reload this page to sign in with it.
+            ? Install the extension and reload.
           </p>
         )}
       </section>
@@ -93,7 +82,7 @@ function LoginInner() {
         <section className="card stack">
           <h2 style={{ margin: 0 }}>Demo identities</h2>
           <p className="small">
-            Try Carrot without an account: sign in as one of the people of the sample event. Nothing here uses real money.
+            Sample accounts to try Carrot. No real money.
           </p>
           {DEMO_IDENTITIES.map((d) => (
             <button key={d.pkh} className="btn block mustard" disabled={busy} onClick={() => void run(() => devLogin(d.pkh, d.label))}>

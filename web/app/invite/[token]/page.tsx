@@ -35,8 +35,7 @@ export default function InvitePage() {
       ) : invite ? (
         <>
           <p>
-            <strong>{by}</strong> invited you to work at their event{role}. As staff you scan tickets at the door or confirm vouchers at the
-            bar, and you get your share of the ticket sales when the event is paid out.
+            <strong>{by}</strong> invited you to work at their event{role}.
           </p>
           {invite.status === "expired" && <Notice kind="warn">This invite expired. Ask the organizer for a new one.</Notice>}
           {invite.status === "accepted" && act.message === null && (
@@ -53,14 +52,12 @@ export default function InvitePage() {
                 <button className="btn primary" disabled={act.busy} onClick={() => void accept()}>
                   {act.busy ? "Accepting…" : "Accept invite"}
                 </button>
-                <span className="small muted">You&apos;ll be added with the wallet you are signed in with.</span>
               </div>
             ) : (
               <div className="stack">
                 <Link className="btn primary" href={`/login?next=${next}`}>
                   Sign in to accept
                 </Link>
-                <span className="small muted">You can sign in with Google. It takes a minute and you don&apos;t need any crypto.</span>
               </div>
             ))}
         </>
