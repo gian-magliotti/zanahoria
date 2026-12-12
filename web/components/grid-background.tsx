@@ -2,7 +2,7 @@
 // The page's grid, drawn on a canvas so it reacts: the lines near the mouse light up
 // and stretch with it, and a click or tap sends a wave through them.
 import { useEffect, useRef } from "react";
-import { bend, CELL, type Mouse, type Point, REACH, type Ripple, RIPPLE_LIFE } from "@/lib/grid";
+import { bend, CELL, MAX_DRAG, type Mouse, type Point, REACH, type Ripple, RIPPLE_LIFE } from "@/lib/grid";
 
 export function GridBackground() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -24,6 +24,7 @@ export function GridBackground() {
     const mouse: Mouse = { x: 0, y: 0, dragX: 0, dragY: 0, force: 0 };
     const target = { x: 0, y: 0, force: 0 };
     const spring = { vx: 0, vy: 0 };
+    const pull = { x: 0, y: 0, vx: 0, vy: 0 };
 
     const readColors = () => {
       const css = getComputedStyle(document.documentElement);
@@ -102,9 +103,14 @@ export function GridBackground() {
       mouse.y += spring.vy * dt;
       mouse.force += (target.force - mouse.force) * (1 - Math.exp(-dt * 5));
       const speed = Math.hypot(spring.vx, spring.vy);
-      const drag = speed > 0 ? Math.min(18, speed * 0.02) / speed : 0;
-      mouse.dragX = spring.vx * drag * mouse.force;
-      mouse.dragY = spring.vy * drag * mouse.force;
+      // The grid is pulled the way the mouse goes, and bounces back when it stops.
+      const drag = speed > 0 ? Math.min(MAX_DRAG, speed * 0.06) / speed : 0;
+      pull.vx += ((spring.vx * drag - pull.x) * 110 - pull.vx * 10) * dt;
+      pull.vy += ((spring.vy * drag - pull.y) * 110 - pull.vy * 10) * dt;
+      pull.x += pull.vx * dt;
+      pull.y += pull.vy * dt;
+      mouse.dragX = pull.x * mouse.force;
+      mouse.dragY = pull.y * mouse.force;
       ripples = ripples.map((r) => ({ ...r, age: r.age + dt })).filter((r) => r.age < RIPPLE_LIFE);
 
       frame = requestAnimationFrame(tick);
@@ -131,6 +137,13 @@ export function GridBackground() {
     const onDown = (e: PointerEvent) => {
       ripples = [...ripples.slice(-2), { x: e.clientX, y: e.clientY, age: 0 }];
     };
+    // A double click on the empty page would select the nearest text or picture.
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || !(e.target as Element).matches("html, body, main, .container, .header, .footer")) return;
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      (document.activeElement as HTMLElement | null)?.blur();
+    };
     const onLeave = () => (target.force = 0);
     const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -140,6 +153,7 @@ export function GridBackground() {
     window.addEventListener("resize", resize);
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerdown", onDown, { passive: true });
+    document.addEventListener("mousedown", onMouseDown);
     document.documentElement.addEventListener("pointerleave", onLeave);
     dark.addEventListener("change", readColors);
     return () => {
@@ -147,6 +161,7 @@ export function GridBackground() {
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("mousedown", onMouseDown);
       document.documentElement.removeEventListener("pointerleave", onLeave);
       dark.removeEventListener("change", readColors);
     };

@@ -23,7 +23,12 @@ jobs:
           version: v1.1.24
       - name: Build
         run: just build
-      - name: Test
+      # Without it `just test` skips the devnet end-to-end tests.
+      - name: Install Yaci DevKit
+        run: npm install -g @bloxbean/yaci-devkit@0.12.0
+      - name: Test (devnet end to end included)
+        env:
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
         run: just test
       - name: Portals end to end (Playwright)
         run: |
