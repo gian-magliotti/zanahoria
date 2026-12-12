@@ -540,3 +540,69 @@ th {
   flex: 1;
   border-top: var(--border-thin);
 }
+
+.google-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  background: #fff;
+  border: 2px solid #111;
+  box-shadow: 2px 2px 0 #111;
+}
+
+/* Help icon (InfoTip) */
+.info-tip {
+  position: relative;
+  display: inline-flex;
+}
+.info-tip-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--carrot-blue, #1f4fd1);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.info-tip-btn:focus-visible {
+  outline: 3px solid var(--carrot-mustard, #e8b21f);
+  outline-offset: 2px;
+}
+.info-tip-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  width: min(360px, 80vw);
+  background: var(--surface);
+  color: var(--fg);
+  border: var(--border);
+  box-shadow: var(--shadow-sm);
+  padding: 12px 14px;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+.info-tip-panel dl {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.info-tip-panel dt {
+  font-weight: 800;
+}
+.info-tip-panel dd {
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+}

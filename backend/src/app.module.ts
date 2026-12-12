@@ -16,6 +16,7 @@ import { DemoSeed } from "./seed.js";
 import { IndexerService } from "./tickets/indexer.service.js";
 import { TicketsController, TicketsService } from "./tickets/tickets.controller.js";
 import { CLOCK, type Clock, CONFIG, DB, SIGNATURE_VERIFIER } from "./tokens.js";
+import { PeopleController, PeopleService } from "./people/people.js";
 
 export interface AppDeps extends ChainOverrides {
   config: AppConfig;
@@ -53,6 +54,7 @@ export class AppModule {
         CheckInsController,
         RedemptionsController,
         DevChainController,
+        PeopleController,
       ],
       providers: [
         AuthGuard,
@@ -63,6 +65,7 @@ export class AppModule {
         CheckInsService,
         RedemptionsService,
         DemoSeed,
+        PeopleService,
       ],
     };
   }

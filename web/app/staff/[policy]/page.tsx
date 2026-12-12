@@ -11,6 +11,7 @@ import { ada, date, errorText, pct } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { clearQueue, isOffline, pushQueue, type QueuedScan, readQueue } from "@/lib/offline-queue";
 import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
 
 type ScanResult = { color: "green" | "red" | "yellow"; text: string; detail?: string };
 
@@ -19,7 +20,7 @@ const REASONS: Record<string, string> = {
   expired: "QR expired — ask for a fresh one",
   not_owner: "Not the ticket owner",
   malformed: "Not a Carrot ticket",
-  bad_signature: "Invalid signature",
+  bad_signature: "This QR isn't valid — ask the guest to open it again",
   unknown_ticket: "Unknown ticket",
   "ticket of another event": "Ticket of another event",
 };
@@ -96,7 +97,15 @@ function StaffApp() {
         <section className="card stack">
           <div className="row">
             <FlowIcon kind="validator" />
-            <h2 style={{ margin: 0 }}>Door</h2>
+            <TitleWithInfo
+              as="h2"
+              title="Door"
+              items={[
+                { term: "Scan", text: "Point the camera at the guest's entry QR. Green means let them in; the same ticket is refused if it comes back, at any door." },
+                { term: "Manual code", text: "If the camera can't read it, paste the code shown under the guest's QR." },
+                { term: "No internet", text: "Scans are kept on this phone and sent when the connection comes back." },
+              ]}
+            />
           </div>
           {!s.active ? (
             <Notice kind="warn">Absent staff cannot scan tickets.</Notice>
@@ -133,7 +142,14 @@ function StaffApp() {
         <section className="card stack">
           <div className="row">
             <FlowIcon kind="split" />
-            <h2 style={{ margin: 0 }}>Bar</h2>
+            <TitleWithInfo
+              as="h2"
+              title="Bar"
+              items={[
+                { term: "Scan", text: "Scan the voucher QR on the guest's phone (or paste its code). The guest approves on their phone." },
+                { term: "Confirm", text: "When the request shows as approved, confirm it: the voucher is used up and you can serve them." },
+              ]}
+            />
           </div>
           {s.active ? <Redemptions policy={policy} onSubmit={wallet.submit} /> : <Notice kind="warn">Absent staff cannot confirm vouchers.</Notice>}
         </section>

@@ -1,26 +1,24 @@
 "use client";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+// Client-side half of the route guard (proxy.ts handles the first load): if the
+// session is missing or expires, go to the sign-in page and come back here after.
+import { usePathname, useRouter } from "next/navigation";
+import { type ReactNode, useEffect } from "react";
 import { useWallet } from "@/lib/wallet";
 import { Loading } from "./ui";
 
-export function RequireLogin({ children, why }: { children: ReactNode; why?: string }) {
+export function RequireLogin({ children }: { children: ReactNode; why?: string }) {
   const { user, loading } = useWallet();
+  const router = useRouter();
   const path = usePathname();
-  if (loading) return <Loading what="Checking your session" />;
-  if (!user) {
-    return (
-      <div className="card stack" style={{ maxWidth: 520 }}>
-        <h2>Sign in first</h2>
-        <p>{why ?? "This page needs your wallet."}</p>
-        <div>
-          <Link className="btn primary" href={`/login?next=${encodeURIComponent(path)}`}>
-            Sign in
-          </Link>
-        </div>
-      </div>
-    );
-  }
+
+  useEffect(() => {
+    if (!loading && !user) {
+      // window.location (not useSearchParams) so static pages need no Suspense boundary.
+      const next = path + window.location.search;
+      router.replace(`/login?next=${encodeURIComponent(next)}`);
+    }
+  }, [loading, user, path, router]);
+
+  if (loading || !user) return <Loading what="Checking your session" />;
   return <>{children}</>;
 }

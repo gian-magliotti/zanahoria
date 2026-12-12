@@ -119,4 +119,24 @@ ALTER TABLE redemption_requests ADD CONSTRAINT redemption_requests_status_check
   CHECK (status IN ('pending', 'taken', 'submitted', 'expired', 'cancelled'));
 `,
   },
+  {
+    // Staff invite links: the organizer shares a link, the person who accepts
+    // it becomes the wallet of that staff row.
+    id: "0003_staff_invites",
+    up: `
+CREATE TABLE staff_invites (
+  token text PRIMARY KEY,
+  created_by_pkh text NOT NULL,
+  role text,
+  accepted_pkh text,
+  accepted_at timestamptz,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX staff_invites_creator_idx ON staff_invites (created_by_pkh);
+`,
+    down: `
+DROP TABLE IF EXISTS staff_invites;
+`,
+  },
 ];

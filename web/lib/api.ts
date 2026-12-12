@@ -82,4 +82,10 @@ export const http = {
   completeRedemption: (id: string, body: api.CompleteRedemptionRequest) =>
     call<api.RedemptionDto>("POST", `/redemptions/${id}/complete`, body),
   cancelRedemption: (id: string) => call<void>("DELETE", `/redemptions/${id}`),
+
+  lookupUser: (email: string) => call<api.LookupUserDto>("POST", "/users/lookup", { email }),
+  createInvite: (role?: string) => call<api.InviteDto>("POST", "/invites", role ? { role } : {}),
+  invite: (token: string) => call<api.InviteDto>("GET", `/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string) => call<api.InviteDto>("POST", `/invites/${encodeURIComponent(token)}/accept`, {}),
+  inviteResult: (token: string) => call<api.InviteResultDto>("GET", `/invites/${encodeURIComponent(token)}/result`),
 };

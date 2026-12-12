@@ -13,6 +13,7 @@ import { useAction, useLoad } from "@/lib/hooks";
 /** Escrow UTxOs L3 spends per release tx (spec §6.3). */
 const RELEASE_BATCH_SIZE = 30;
 import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
 
 function Manage() {
   const { policy } = useParams<{ policy: string }>();
@@ -96,11 +97,19 @@ function Manage() {
       <Notice kind="ok">{act.message}</Notice>
 
       <section className="card stack">
-        <h2 style={{ margin: 0 }}>Staff</h2>
+        <TitleWithInfo
+          as="h2"
+          title="Staff"
+          items={[
+            { term: "Share", text: "The percentage of ticket sales each member earns. It was fixed when you created the event." },
+            { term: "Mark absent", text: "If someone didn't show up, they don't get paid and their share goes to you. Possible until the payout date; it can't be undone." },
+            { term: "Name and role", text: "Only for display; you can edit them anytime." },
+          ]}
+        />
         <table>
           <thead>
             <tr>
-              <th>Key hash</th>
+              <th>Wallet</th>
               <th>Name</th>
               <th>Role</th>
               <th>Share</th>
@@ -126,10 +135,20 @@ function Manage() {
       </section>
 
       <section className="card stack">
-        <h2 style={{ margin: 0 }}>Money</h2>
+        <TitleWithInfo
+          as="h2"
+          title="Money"
+          items={[
+            { term: "Escrow", text: "Ticket payments wait in the Carrot contract, not in your wallet, until the payout date." },
+            { term: "Start the split", text: "From the payout date anyone can start it, so the money can't be held back. It fixes who gets what: active staff get their share, you get the rest." },
+            { term: "Release", text: "Pays everyone in batches after the split starts. Anyone can do it, too." },
+            { term: "Close finished lots", text: "Gives you back the small ADA deposits of lots that are sold out or no longer needed." },
+            { term: "Cancel event", text: "Only before the event starts. Buyers can then claim back their ticket price." },
+          ]}
+        />
         {e.status === "Distributing" ? (
           <>
-            <p>The split is frozen. Release the escrow in batches (anyone can do this).</p>
+            <p>The split is set. Pay everyone out; big events are paid in several steps. Anyone can do this.</p>
             {released && <Progress value={released.done} max={100} />}
             <button className="btn primary" disabled={act.busy || releaseDone || e.soldCount === 0} onClick={() => void releaseAll()}>
               {releaseDone || e.soldCount === 0 ? "Escrow empty" : `Release ${ada(e.ticketSales)}`}

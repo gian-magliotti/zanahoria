@@ -22,7 +22,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Header />
           {CHAIN_MODE === "mock" && (
             <div className="notice warn" style={{ borderWidth: "0 0 3px", textAlign: "center", fontSize: "0.8rem" }}>
-              Demo mode: transactions run on an in-memory chain until the Cardano SDK is wired in.
+              Demo mode: purchases are simulated and reset from time to time. No real ADA is used.
             </div>
           )}
           <main className="container">{children}</main>

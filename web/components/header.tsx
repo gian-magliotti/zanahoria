@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
 import { NETWORK } from "@/lib/config";
 import { useLoad } from "@/lib/hooks";
-import { short } from "@/lib/format";
 import { useWallet } from "@/lib/wallet";
 import { CarrotMark } from "./art";
 
@@ -55,9 +55,9 @@ export function Header() {
         {user ? (
           <div className="row">
             <span className="small">
-              <strong>{user.displayName ?? walletName ?? "Wallet"}</strong>{" "}
-              <span className="mono muted">{short(user.walletPkh, 6)}</span>
+              <strong>{user.displayName ?? user.email ?? walletName ?? "Wallet"}</strong>
             </span>
+            <CopyAddress address={user.walletAddress} />
             <button className="btn small" onClick={() => void logout()}>
               Sign out
             </button>
@@ -69,5 +69,20 @@ export function Header() {
         )}
       </div>
     </header>
+  );
+}
+
+/** Staff send this to the organizer, so it is one click away. */
+function CopyAddress({ address }: { address: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    await navigator.clipboard.writeText(address);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2_000);
+  }
+  return (
+    <button className="btn small" title={address} onClick={() => void copy()}>
+      {copied ? "Address copied" : "Copy my address"}
+    </button>
   );
 }

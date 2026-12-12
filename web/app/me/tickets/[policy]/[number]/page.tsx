@@ -10,6 +10,7 @@ import { chain } from "@/lib/chain";
 import { ada, date, parseAda, short } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
 
 function TicketDetail() {
   const params = useParams<{ policy: string; number: string }>();
@@ -35,7 +36,7 @@ function TicketDetail() {
   const resaleOpen = inContract && !t.suspicious && now < t.resaleClose && eventStatus === "OnSale";
   const lovelace = parseAda(price);
   const priceError =
-    price === "" ? null : lovelace === null ? "Enter an amount in ADA" : lovelace > t.maxPrice ? `The cap is ${ada(t.maxPrice)}` : null;
+    price === "" ? null : lovelace === null ? "Enter an amount in ADA" : lovelace > t.maxPrice ? `The most you can ask is ${ada(t.maxPrice)}` : null;
   const canWithdraw = inContract && (now >= t.withdrawFrom || eventStatus === "Cancelled");
 
   const tx = async (plan: Promise<{ unsignedTxHex: string }>, done: string) => {
@@ -65,7 +66,13 @@ function TicketDetail() {
         <Notice kind="ok">{act.message}</Notice>
         {inContract && eventStatus === "OnSale" ? (
           <div className="card stack">
-            <h3 style={{ margin: 0 }}>Entry QR</h3>
+            <TitleWithInfo
+              title="Entry QR"
+              items={[
+                { term: "At the door", text: "Show this QR. The staff scans it and checks that you own the ticket." },
+                { term: "Why it changes", text: "It is signed by your wallet and expires after a few seconds, so a screenshot can't be reused by someone else." },
+              ]}
+            />
             <TicketQr policy={policy} number={number} />
           </div>
         ) : (
@@ -76,7 +83,15 @@ function TicketDetail() {
       <aside className="stack">
         {inContract && (
           <div className="card stack">
-            <h3 style={{ margin: 0 }}>Resale</h3>
+            <TitleWithInfo
+              title="Resale"
+              items={[
+                { term: "Price", text: <>You choose it, from 0 up to the cap set by the organizer ({ada(t.maxPrice)}).</> },
+                { term: "Who gets what", text: "You receive your price. The buyer also pays the organizer's royalty and the platform's resale fee." },
+                { term: "Unlist", text: "Takes the ticket off the market. Possible anytime before someone buys it." },
+                { term: "When", text: <>Only through Carrot and until the event starts ({date(t.resaleClose)}), so nobody can resell a ticket that was already used.</> },
+              ]}
+            />
             {t.suspicious && (
               <Notice kind="warn">
                 This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
@@ -115,7 +130,13 @@ function TicketDetail() {
 
         {inContract && t.vouchersRemaining > 0 && eventStatus === "OnSale" && (
           <div className="card stack">
-            <h3 style={{ margin: 0 }}>Redeem vouchers</h3>
+            <TitleWithInfo
+              title="Redeem vouchers"
+              items={[
+                { term: "How", text: "Show the QR to the bar staff. They scan it, the request shows up here and you approve it. Then they confirm it and serve you." },
+                { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
+              ]}
+            />
             {t.listed !== null ? (
               <p className="small">Unlist the ticket to redeem vouchers.</p>
             ) : (
@@ -125,7 +146,14 @@ function TicketDetail() {
         )}
 
         <div className="card stack">
-          <h3 style={{ margin: 0 }}>After the event</h3>
+          <TitleWithInfo
+            title="After the event"
+            items={[
+              { term: "Claim refund", text: "Only if the event is cancelled: you get the ticket price back. The platform fee is not refunded." },
+              { term: "Move to my wallet", text: "Until the event ends, your ticket is held by the Carrot contract in your name (so resale rules apply). From the payout date, or if the event is cancelled, you can move it to your own wallet and keep it as a souvenir." },
+              { term: "Burn and recover deposits", text: "Destroys the ticket once it is in your wallet and gives you back the small ADA deposits it held. Optional: do it only if you don't want to keep it." },
+            ]}
+          />
           {refundable && (
             <button className="btn primary" disabled={act.busy} onClick={() => void tx(chain.claimRefund(policy, number), "Refund claimed.")}>
               Claim refund ({ada(t.originalPrice)})

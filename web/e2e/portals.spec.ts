@@ -89,3 +89,45 @@ test("organizer creates an event and sees it in their portal", async ({ browser 
   await org.goto("/organizer");
   await expect(org.getByText("E2E Party")).toBeVisible();
 });
+
+test("signed-out visitors are sent to sign in, and come back after", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto("/organizer/new");
+  await expect(page).toHaveURL(/\/login\?next=%2Forganizer%2Fnew$/);
+  await page.getByRole("button", { name: "Organizer (demo event)" }).click();
+  await expect(page).toHaveURL(/\/organizer\/new$/);
+});
+
+test("organizer adds staff with an invite link, staff accepts, event is created", async ({ browser }) => {
+  const org = await signInAs(browser, "Organizer (demo event)");
+  await org.goto("/organizer/new");
+  await org.getByRole("button", { name: "Start over" }).click({ timeout: 2_000 }).catch(() => undefined);
+  await org.getByLabel("Name").first().fill("Invite Party");
+  await org.getByLabel(/Ticket price/).fill("10");
+  await org.getByLabel(/Max tickets/).fill("20");
+  const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
+  await org.getByLabel("Event date").fill(day(5));
+  await org.getByLabel("Payout date").fill(day(6));
+  await org.getByRole("button", { name: "+ Add staff" }).click();
+  await org.getByLabel("Role").fill("Door");
+  await org.getByRole("button", { name: "Invite by link" }).click();
+  const link = await org.locator(".staff-row input[readonly]").inputValue();
+  expect(link).toMatch(/\/invite\/[A-Za-z0-9_-]+$/);
+
+  // The invited person opens the link, signs in and accepts.
+  const staff = await (await browser.newContext()).newPage();
+  await staff.goto(link);
+  await expect(staff.getByText(/invited you to work at their event as Door/)).toBeVisible();
+  await staff.getByRole("link", { name: "Sign in to accept" }).click();
+  await staff.getByRole("button", { name: "Participant B" }).click();
+  await staff.getByRole("button", { name: "Accept invite" }).click();
+  await expect(staff.getByText(/This invite was accepted/)).toBeVisible();
+
+  // The organizer's form fills the wallet in by itself.
+  await expect(org.getByText(/✓ Accepted/)).toBeVisible({ timeout: 15_000 });
+  await org.getByRole("button", { name: /Create event/ }).click();
+  await expect(org.getByRole("heading", { name: "Invite Party" })).toBeVisible({ timeout: 15_000 });
+
+  await staff.goto("/staff");
+  await expect(staff.getByText("Invite Party")).toBeVisible();
+});

@@ -282,3 +282,34 @@ export const apiError = z.object({
   issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
 });
 export type ApiError = z.infer<typeof apiError>;
+
+// ── staff by email / invite link ───────────────────────────────────────────
+// Organizers add staff without handling key hashes: look up a Carrot user by
+// email, or send an invite link that fills the wallet in when accepted.
+export const lookupUserRequest = z
+  .object({ email: z.string().trim().toLowerCase().pipe(z.string().email().max(254)) })
+  .strict();
+export type LookupUserRequest = z.input<typeof lookupUserRequest>;
+export const lookupUserDto = z.object({ walletPkh: pkh, displayName: z.string().nullable(), email: z.string() });
+export type LookupUserDto = z.infer<typeof lookupUserDto>;
+
+export const inviteParams = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, "not an invite") });
+export const createInviteRequest = z.object({ role: z.string().trim().max(40).optional() }).strict();
+export type CreateInviteRequest = z.infer<typeof createInviteRequest>;
+export const inviteStatus = z.enum(["pending", "accepted", "expired"]);
+export type InviteStatus = z.infer<typeof inviteStatus>;
+export const inviteDto = z.object({
+  token: z.string(),
+  role: z.string().nullable(),
+  inviterName: z.string().nullable(),
+  status: inviteStatus,
+  expiresAt: z.string(),
+});
+export type InviteDto = z.infer<typeof inviteDto>;
+/** Only for the organizer who created the invite. */
+export const inviteResultDto = z.object({
+  status: inviteStatus,
+  walletPkh: pkh.nullable(),
+  displayName: z.string().nullable(),
+});
+export type InviteResultDto = z.infer<typeof inviteResultDto>;

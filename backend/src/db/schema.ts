@@ -109,3 +109,13 @@ export const indexerCursor = pgTable("indexer_cursor", {
 });
 
 export const schema = { users, authNonces, events, staffProfiles, checkIns, tickets, redemptionRequests, indexerCursor };
+
+export const staffInvites = pgTable("staff_invites", {
+  token: text("token").primaryKey(),
+  createdByPkh: text("created_by_pkh").notNull(),
+  role: text("role"),
+  acceptedPkh: text("accepted_pkh"),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

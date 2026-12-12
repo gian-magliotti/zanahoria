@@ -4,9 +4,11 @@ import { useState } from "react";
 import { Loading, Notice, Stat } from "@/components/ui";
 import { chain, setMockPlatformConfig } from "@/lib/chain";
 import { CHAIN_MODE } from "@/lib/config";
-import { ada, parseAda, pct, short } from "@/lib/format";
+import { ada, pct, short } from "@/lib/format";
+import { platformPatch } from "@/lib/platform-form";
 import { useAction, useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
 
 export default function Admin() {
   const cfg = useLoad<PlatformConfig>(() => chain.getPlatformConfig(), []);
@@ -15,6 +17,7 @@ export default function Admin() {
   const [feePct, setFeePct] = useState("");
   const [feeFixed, setFeeFixed] = useState("");
   const [resalePct, setResalePct] = useState("");
+  const form = platformPatch({ feePct, feeFixed, resalePct });
 
   if (cfg.loading && !cfg.data) return <Loading />;
   if (!cfg.data) return <Notice kind="error">{cfg.error}</Notice>;
@@ -49,8 +52,17 @@ export default function Admin() {
         <Notice kind="warn">Only the platform key can change this config. Sign in with it to manage fees and the emergency pause.</Notice>
       ) : CHAIN_MODE === "mock" ? (
         <section className="card stack">
-          <h3 style={{ margin: 0 }}>Change the config (demo)</h3>
-          <Notice kind="warn">Demo mode applies changes at once. On-chain this is Settings propose → wait apply_delay → apply.</Notice>
+          <TitleWithInfo
+            title="Change the config (demo)"
+            items={[
+              { term: "Fee (%)", text: "Percentage of each ticket price that goes to the platform on every sale." },
+              { term: "Fixed fee (ADA)", text: "Amount added to every sale on top of the percentage." },
+              { term: "Resale fee (%)", text: "Percentage of each resale price that goes to the platform." },
+              { term: "Emergency pause", text: "Blocks buying, listing and resale on every event until resumed. Door check-in still works." },
+              { term: "Blank fields", text: "Keep their current value." },
+            ]}
+          />
+          <Notice kind="warn">In demo mode changes apply at once. On the blockchain a change is proposed first and applies after a waiting period.</Notice>
           <button
             className={`btn ${c.paused ? "blue" : "primary"}`}
             disabled={act.busy}
@@ -61,28 +73,26 @@ export default function Admin() {
           <div className="form-grid">
             <label>
               Fee (%)
-              <input value={feePct} onChange={(e) => setFeePct(e.target.value)} placeholder={String(c.feeBp / 100)} />
+              <input value={feePct} onChange={(e) => setFeePct(e.target.value)} placeholder={String(c.feeBp / 100)} inputMode="decimal" />
+              {form.errors.feePct && <span className="field-error">{form.errors.feePct}</span>}
             </label>
             <label>
               Fixed fee (ADA)
-              <input value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} placeholder={ada(c.feeFixed).slice(2)} />
+              <input value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} placeholder={ada(c.feeFixed).slice(2)} inputMode="decimal" />
+              {form.errors.feeFixed && <span className="field-error">{form.errors.feeFixed}</span>}
             </label>
             <label>
               Resale fee (%)
-              <input value={resalePct} onChange={(e) => setResalePct(e.target.value)} placeholder={String(c.resaleFeeBp / 100)} />
+              <input value={resalePct} onChange={(e) => setResalePct(e.target.value)} placeholder={String(c.resaleFeeBp / 100)} inputMode="decimal" />
+              {form.errors.resalePct && <span className="field-error">{form.errors.resalePct}</span>}
             </label>
           </div>
           <div>
             <button
               className="btn"
-              disabled={act.busy}
+              disabled={act.busy || !form.patch}
               onClick={() => {
-                const patch: Partial<PlatformConfig> = {};
-                if (feePct) patch.feeBp = Math.round(Number(feePct) * 100);
-                if (resalePct) patch.resaleFeeBp = Math.round(Number(resalePct) * 100);
-                const fixed = feeFixed ? parseAda(feeFixed) : null;
-                if (fixed !== null) patch.feeFixed = fixed;
-                void apply(patch, "Config updated.");
+                if (form.patch) void apply(form.patch, "Config updated.");
               }}
             >
               Apply
@@ -90,7 +100,7 @@ export default function Admin() {
           </div>
         </section>
       ) : (
-        <Notice kind="info">Propose and apply changes with `just -f off-chain/Justfile` (Settings CLI) until the admin flow lands here.</Notice>
+        <Notice kind="info">On preprod the platform team changes this config with its admin tools.</Notice>
       )}
     </div>
   );

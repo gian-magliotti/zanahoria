@@ -11,6 +11,7 @@ import { chain } from "@/lib/chain";
 import { ada, date, pct, short } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
 
 const RETRIES = 3;
 
@@ -123,7 +124,16 @@ export default function EventPage() {
 
         <aside className="stack">
           <div className="card stack">
-            <h2 style={{ margin: 0 }}>Get a ticket</h2>
+            <TitleWithInfo
+              as="h2"
+              title="Get a ticket"
+              items={[
+                { term: "Ticket", text: "The price set by the organizer. It waits in the event's escrow until the payout date." },
+                { term: "Management cost", text: "Carrot's fee plus small ADA deposits that every ticket needs on Cardano. You get the deposits back if you move the ticket to your wallet and burn it later." },
+                { term: "If it is cancelled", text: "You can claim back the ticket price. The platform fee is not refunded." },
+                { term: "Your ticket", text: "Stays in your name inside the Carrot contract until the event ends, so it can only be resold here, within the organizer's price cap." },
+              ]}
+            />
             {q ? (
               <table>
                 <tbody>
@@ -171,7 +181,14 @@ export default function EventPage() {
           </div>
 
           <div className="card stack">
-            <h3 style={{ margin: 0 }}>Resale market</h3>
+            <TitleWithInfo
+              title="Resale market"
+              items={[
+                { term: "What it is", text: "Tickets other buyers put up for sale. Prices can't go over the organizer's cap." },
+                { term: "Fees", text: "On top of the price you pay the organizer's royalty and the platform's resale fee; the seller gets their price." },
+                { term: "Until when", text: "Resale closes when the event starts." },
+              ]}
+            />
             {market.data && market.data.length > 0 ? (
               market.data.map((t) => (
                 <div key={t.number} className="row between">

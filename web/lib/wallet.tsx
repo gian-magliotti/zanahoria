@@ -7,6 +7,7 @@
 import type { api, DataSigner } from "zanahoria-shared";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { http } from "./api";
+import { startSocialLogin, type PendingSocialLogin } from "./social-login";
 import { CHAIN_MODE, NETWORK, NETWORK_ID, UTXOS_PROJECT_ID } from "./config";
 
 interface Cip30Api {
@@ -70,7 +71,12 @@ interface WalletState {
   networkWarning: string | null;
   connect(walletId: string): Promise<void>;
   /** Social login through UTXOS (Google, email). Needs NEXT_PUBLIC_UTXOS_PROJECT_ID. */
+  /** Google/email sign-in, step 1: opens the UTXOS popup (call from a click). */
   connectSocial(): Promise<void>;
+  /** Set between the two steps: the social wallet is connected, sign-in not confirmed yet. */
+  socialPending: { email?: string } | null;
+  /** Step 2: opens the signing popup (call from a click) and signs in. */
+  confirmSocial(): Promise<void>;
   /** Opens the on-ramp for social wallets (null when not available). */
   addFunds: (() => Promise<void>) | null;
   devLogin(pkh: string, displayName?: string): Promise<void>;
@@ -91,6 +97,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [cip30, setCip30] = useState<Signing | null>(null);
   const [networkWarning, setNetworkWarning] = useState<string | null>(null);
+  const [social, setSocial] = useState<{ pending: PendingSocialLogin; signing: Signing } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -134,34 +141,38 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   );
 
   const connectSocial = useCallback(async () => {
-    if (!UTXOS_PROJECT_ID) throw new Error("Social login is not configured (NEXT_PUBLIC_UTXOS_PROJECT_ID).");
+    if (!UTXOS_PROJECT_ID) throw new Error("Google sign-in isn't available right now.");
     const { Web3Wallet } = await import("@utxos/sdk");
-    const w = await Web3Wallet.enable({ networkId: NETWORK_ID as 0 | 1, projectId: UTXOS_PROJECT_ID });
-    const address = await w.cardano.getChangeAddressBech32();
-    const { nonce, message } = await http.nonce(address);
-    const sig = await w.cardano.signData(address, utf8Hex(message));
-    const profile = w.getUser();
-    setUser(
-      await http.verify({
-        address,
-        nonce,
-        signature: sig.signature,
-        key: sig.key,
-        loginType: "social",
-        ...(profile?.email ? { email: profile.email } : {}),
-      }),
-    );
-    setCip30({
-      kind: "social",
-      name: profile?.email ?? "Social wallet",
-      address,
-      signData: (a, p) => w.cardano.signData(a, p),
-      signTx: (tx, partial) => w.cardano.signTx(tx, partial),
-      onramp: async () => {
-        await w.onramp({ chain: "cardano" });
+    let signing: Signing | null = null;
+    const pending = await startSocialLogin({
+      enable: async () => {
+        const w = await Web3Wallet.enable({ networkId: NETWORK_ID as 0 | 1, projectId: UTXOS_PROJECT_ID });
+        const address = await w.cardano.getChangeAddressBech32();
+        const email = w.getUser()?.email ?? undefined;
+        signing = {
+          kind: "social",
+          name: email ?? "Social wallet",
+          address,
+          signData: (a, p) => w.cardano.signData(a, p),
+          signTx: (tx, partial) => w.cardano.signTx(tx, partial),
+          onramp: async () => {
+            await w.onramp({ chain: "cardano" });
+          },
+        };
+        return { address, email, signData: (a: string, p: string) => w.cardano.signData(a, p) };
       },
+      nonce: (address) => http.nonce(address),
+      verify: (body) => http.verify(body),
     });
+    setSocial({ pending, signing: signing! });
   }, []);
+
+  const confirmSocial = useCallback(async () => {
+    if (!social) throw new Error("Connect with Google first.");
+    setUser(await social.pending.confirm());
+    setCip30(social.signing);
+    setSocial(null);
+  }, [social]);
 
   const devLogin = useCallback(async (pkh: string, displayName?: string) => {
     setUser(await http.devLogin({ pkh, displayName }));
@@ -192,7 +203,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       if (!cip30) throw new Error("connect your wallet to sign");
       // Real mode (L4.12): sign with CIP-30, then L3 merges the witness set and submits.
       await cip30.signTx(txHex, opts?.partial ?? false);
-      throw new Error("submitting real transactions needs L3's SDK (L4.12)");
+      throw new Error("This action isn't available yet. Please try again later.");
     },
     [cip30],
   );
@@ -203,7 +214,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       if (!cip30) throw new Error("connect your wallet to sign");
       // Real mode (L4.12): L3 merges this witness set into the tx before relaying it.
       await cip30.signTx(txHex, true);
-      throw new Error("co-signed redemptions need L3's SDK (L4.12)");
+      throw new Error("Redeeming vouchers isn't available yet. Please try again later.");
     },
     [cip30],
   );
@@ -216,6 +227,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       networkWarning,
       connect,
       connectSocial,
+      socialPending: social ? { email: social.pending.email } : null,
+      confirmSocial,
       addFunds: cip30?.onramp ?? null,
       devLogin,
       logout,
@@ -224,7 +237,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       submit,
       signPartial,
     }),
-    [user, loading, cip30, networkWarning, connect, connectSocial, devLogin, logout, refresh, signer, submit, signPartial],
+    [user, loading, cip30, networkWarning, connect, connectSocial, social, confirmSocial, devLogin, logout, refresh, signer, submit, signPartial],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
