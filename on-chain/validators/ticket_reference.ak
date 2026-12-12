@@ -5,14 +5,15 @@
 //// No parameters: the policy `P` is taken from the 100 token held by the
 //// spent input itself. A UTxO at this address that does not hold exactly one
 //// token named `100(n)` (garbage, EC-L2-05) can never be spent.
+//// The logic lives in `carrot/ticket_reference`.
 
-use aiken/collection/list
 use cardano/address
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use carrot/cip68
+use carrot/ticket_reference.{validate_burn_reference} as reference_custody
 use carrot/types.{BurnReference, ReferenceAction}
 
 validator ticket_reference {
@@ -23,27 +24,7 @@ validator ticket_reference {
     tx: Transaction,
   ) {
     when redeemer is {
-      BurnReference -> {
-        expect Some(own_input) = transaction.find_input(tx.inputs, own_ref)
-        // Every token of the input whose name parses as a canonical 100(n),
-        // whatever its policy. There must be exactly one, with quantity 1.
-        expect [(policy, n, quantity)] = own_input.output.value
-          |> assets.flatten
-          |> list.filter_map(
-              fn(asset) {
-                let (policy, name, quantity) = asset
-                when cip68.reference_number_of(name) is {
-                  Some(n) -> Some((policy, n, quantity))
-                  None -> None
-                }
-              },
-            )
-        and {
-          quantity == 1,
-          assets.quantity_of(tx.mint, policy, cip68.reference_token_name(n)) == -1,
-          assets.quantity_of(tx.mint, policy, cip68.user_token_name(n)) == -1,
-        }
-      }
+      BurnReference -> validate_burn_reference(own_ref, tx)
     }
   }
 
@@ -246,6 +227,16 @@ test quantity_2_of_same_100() fail {
       |> assets.merge(
           assets.from_asset(policy_p, cip68.user_token_name(24), -2),
         ),
+  )
+}
+
+/// Two copies of the same 100 in one UTxO, only one pair burnt: the other
+/// copy would leave the script unburnt.
+test quantity_2_of_same_100_burning_one_pair() fail {
+  run(
+    ref_value(policy_p, 24)
+      |> assets.add(policy_p, cip68.reference_token_name(24), 1),
+    burn_pair(policy_p, 24),
   )
 }
 

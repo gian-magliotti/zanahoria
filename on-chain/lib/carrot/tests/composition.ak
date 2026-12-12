@@ -1,0 +1,251 @@
+//// Composition tests: one full transaction, every script it would run.
+////
+//// Validator modules cannot be imported, so these run the library functions
+//// the validators delegate to (`carrot/ticket_mint`, `carrot/ticket_reference`)
+//// against the same `Transaction`. A tx is valid only if every script passes;
+//// an attack is stopped if at least one fails.
+
+use aiken/collection/list
+use cardano/address.{from_script, from_verification_key}
+use cardano/assets.{AssetName, Assets, PolicyId}
+use cardano/transaction.{
+  InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
+}
+use carrot/cip68.{
+  lot_token_name, reference_token_name, user_token_name, voucher_token_name,
+}
+use carrot/ticket_mint.{
+  validate_burn_ticket, validate_mint_ticket, validate_redeem_voucher,
+}
+use carrot/ticket_reference.{validate_burn_reference}
+
+const policy_e: PolicyId =
+  #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+
+const policy_q: PolicyId =
+  #"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+
+const reference_hash =
+  #"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+
+const lot_hash = #"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+
+const holder = #"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+
+fn out_ref(index: Int) -> OutputReference {
+  OutputReference {
+    transaction_id: #"1111111111111111111111111111111111111111111111111111111111111111",
+    output_index: index,
+  }
+}
+
+fn ada(lovelace: Int) -> Assets {
+  assets.from_lovelace(lovelace)
+}
+
+/// UTxO at `ticket_reference` holding `P.100(n)`.
+fn reference_utxo(index: Int, policy: PolicyId, n: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: Output {
+      address: from_script(reference_hash),
+      value: ada(2_000_000) |> assets.add(policy, reference_token_name(n), 1),
+      datum: InlineDatum(Void),
+      reference_script: None,
+    },
+  }
+}
+
+/// Wallet UTxO holding `P.222(n)` and `v` vouchers (after `Withdraw`).
+fn wallet_utxo(index: Int, policy: PolicyId, n: Int, v: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: Output {
+      address: from_verification_key(holder),
+      value: ada(2_000_000)
+        |> assets.add(policy, user_token_name(n), 1)
+        |> assets.add(policy, voucher_token_name, v),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
+fn lot_utxo(index: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: Output {
+      address: from_script(lot_hash),
+      value: ada(2_000_000) |> assets.add(policy_e, lot_token_name, 1),
+      datum: InlineDatum(Void),
+      reference_script: None,
+    },
+  }
+}
+
+fn mint_of(entries: List<(PolicyId, AssetName, Int)>) -> Assets {
+  list.foldl(
+    entries,
+    assets.zero,
+    fn((p, name, q), acc) { assets.add(acc, p, name, q) },
+  )
+}
+
+fn tx(inputs: List<Input>, entries: List<(PolicyId, AssetName, Int)>) {
+  Transaction { ..placeholder, inputs, mint: mint_of(entries) }
+}
+
+fn burn_pair(policy: PolicyId, n: Int) -> List<(PolicyId, AssetName, Int)> {
+  [(policy, user_token_name(n), -1), (policy, reference_token_name(n), -1)]
+}
+
+/// Every script the tx runs: `E` with its redeemer, plus `BurnReference` for
+/// each `ticket_reference` input.
+fn all_pass(
+  e_branch: fn(PolicyId, Transaction) -> Bool,
+  reference_refs: List<OutputReference>,
+  tx: Transaction,
+) -> Bool {
+  and {
+    e_branch(policy_e, tx),
+    list.all(reference_refs, fn(r) { validate_burn_reference(r, tx) }),
+  }
+}
+
+// --- Burning a ticket: BurnTicket (E) + BurnReference (ticket_reference) ---
+
+test burn_ticket_with_reference_and_vouchers() {
+  let t = tx(
+    [wallet_utxo(0, policy_e, 24, 2), reference_utxo(1, policy_e, 24)],
+    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+  )
+  all_pass(validate_burn_ticket, [out_ref(1)], t)
+}
+
+test burn_two_tickets_in_one_tx() {
+  let t = tx(
+    [
+      wallet_utxo(0, policy_e, 1, 0),
+      wallet_utxo(1, policy_e, 2, 0),
+      reference_utxo(2, policy_e, 1),
+      reference_utxo(3, policy_e, 2),
+    ],
+    list.concat(burn_pair(policy_e, 1), burn_pair(policy_e, 2)),
+  )
+  all_pass(validate_burn_ticket, [out_ref(2), out_ref(3)], t)
+}
+
+/// With the pair burnt, only `BurnTicket` accepts the mint: no other branch
+/// of `E` can be used to authorise it.
+test burn_mint_only_accepted_by_burn_ticket() {
+  let t = tx(
+    [wallet_utxo(0, policy_e, 24, 0), reference_utxo(1, policy_e, 24)],
+    burn_pair(policy_e, 24),
+  )
+  and {
+    all_pass(validate_burn_ticket, [out_ref(1)], t),
+    !all_pass(validate_redeem_voucher, [out_ref(1)], t),
+    !all_pass(validate_mint_ticket, [out_ref(1)], t),
+  }
+}
+
+/// EC-L2-03: burning the 222 alone (the 100 stays at `ticket_reference`) is
+/// rejected by `E` whatever the redeemer.
+test burn_222_alone_is_rejected() {
+  let t = tx(
+    [wallet_utxo(0, policy_e, 24, 0)],
+    [(policy_e, user_token_name(24), -1)],
+  )
+  and {
+    !validate_burn_ticket(policy_e, t),
+    !validate_redeem_voucher(policy_e, t),
+    !validate_mint_ticket(policy_e, t),
+  }
+}
+
+/// Two reference UTxOs spent but only one pair burnt: the other one's
+/// `BurnReference` fails.
+test spend_two_references_burn_one_pair() fail {
+  let t = tx(
+    [
+      wallet_utxo(0, policy_e, 1, 0),
+      reference_utxo(1, policy_e, 1),
+      reference_utxo(2, policy_e, 2),
+    ],
+    burn_pair(policy_e, 1),
+  )
+  all_pass(validate_burn_ticket, [out_ref(1), out_ref(2)], t)
+}
+
+/// An attacker burning a pair of its own policy `Q` cannot use it to release
+/// `E.100(n)` from `ticket_reference`.
+test foreign_pair_cannot_release_reference() fail {
+  let t = tx(
+    [reference_utxo(0, policy_e, 24), wallet_utxo(1, policy_q, 24, 0)],
+    burn_pair(policy_q, 24),
+  )
+  validate_burn_reference(out_ref(0), t)
+}
+
+/// Releasing the 100 while also re-minting the same number under `E` is
+/// rejected: `BurnTicket` forbids positive quantities and the net mint is
+/// not a burn.
+test burn_and_remint_same_tx_is_rejected() {
+  let t = tx(
+    [lot_utxo(0), reference_utxo(1, policy_e, 24)],
+    [
+      (policy_e, user_token_name(24), -1),
+      (policy_e, reference_token_name(24), -1),
+      (policy_e, user_token_name(25), 1),
+      (policy_e, reference_token_name(25), 1),
+    ],
+  )
+  and {
+    !validate_burn_ticket(policy_e, t),
+    !validate_mint_ticket(policy_e, t),
+  }
+}
+
+// --- Primary sale shape: MintTicket ----------------------------------------
+
+/// The mint of a `Buy` tx (lot input, pair + vouchers): `E` accepts it only
+/// as `MintTicket`. `lot.Buy` (L1) checks the number and the outputs.
+test buy_mint_only_accepted_by_mint_ticket() {
+  let t = tx(
+    [lot_utxo(0), wallet_utxo(1, policy_q, 9, 0)],
+    [
+      (policy_e, user_token_name(24), 1),
+      (policy_e, reference_token_name(24), 1),
+      (policy_e, voucher_token_name, 3),
+    ],
+  )
+  and {
+    validate_mint_ticket(policy_e, t),
+    !validate_redeem_voucher(policy_e, t),
+    !validate_burn_ticket(policy_e, t),
+  }
+}
+
+/// A `Buy` tx cannot also spend a reference UTxO: the 100 it holds is not
+/// burnt.
+test buy_cannot_release_a_reference() fail {
+  let t = tx(
+    [lot_utxo(0), reference_utxo(1, policy_e, 3)],
+    [
+      (policy_e, user_token_name(24), 1),
+      (policy_e, reference_token_name(24), 1),
+    ],
+  )
+  all_pass(validate_mint_ticket, [out_ref(1)], t)
+}
+
+// --- Voucher redemption: RedeemVoucher -------------------------------------
+
+/// Redeeming vouchers cannot release a reference UTxO.
+test redeem_cannot_release_a_reference() fail {
+  let t = tx(
+    [wallet_utxo(0, policy_e, 24, 3), reference_utxo(1, policy_e, 24)],
+    [(policy_e, voucher_token_name, -2)],
+  )
+  all_pass(validate_redeem_voucher, [out_ref(1)], t)
+}

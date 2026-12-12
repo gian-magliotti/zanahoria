@@ -1,0 +1,35 @@
+{
+  "description": "Redeemer and datum of the ticket_reference validator (spec/carrot.md §5, §7.5). Asserted in on-chain/lib/carrot/ticket_reference.ak. Same conventions as mint-actions.json; Data values (metadata entries, extra) are written as {\"bytes\": hex} or {\"constructor\": i, \"fields\": [...]}. type names the §5 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "reference_action_burn_reference",
+      "type": "ReferenceAction",
+      "value": {
+        "constructor": "BurnReference"
+      },
+      "cbor": "d87980"
+    },
+    {
+      "name": "cip68_datum_ticket_24",
+      "type": "Cip68Datum",
+      "value": {
+        "metadata": [
+          [
+            {
+              "bytes": "6e616d65"
+            },
+            {
+              "bytes": "5469636b657420233234"
+            }
+          ]
+        ],
+        "version": 1,
+        "extra": {
+          "constructor": 0,
+          "fields": []
+        }
+      },
+      "cbor": "d8799fa1446e616d654a5469636b65742023323401d87980ff"
+    }
+  ]
+}

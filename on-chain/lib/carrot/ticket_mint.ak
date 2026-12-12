@@ -8,6 +8,7 @@
 
 use aiken/collection/dict
 use aiken/collection/list
+use aiken/fuzz
 use cardano/address.{from_script}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{Input, NoDatum, Output, OutputReference, Transaction}
@@ -384,6 +385,20 @@ test redeem_voucher_fails_with_zero_or_no_mint() {
   }
 }
 
+/// A name sorting after `VOUCHER` must not slip past a head-only match.
+test redeem_voucher_fails_with_name_after_voucher() {
+  and {
+    !validate_redeem_voucher(
+      policy,
+      burn_tx([(policy, voucher_token_name, -3), (policy, "ZZZ", -1)]),
+    ),
+    !validate_redeem_voucher(
+      policy,
+      burn_tx([(policy, voucher_token_name, -3), (policy, "ZZZ", 1)]),
+    ),
+  }
+}
+
 // --- BurnTicket ----------------------------------------------------------
 
 test burn_ticket_pair_only() {
@@ -540,6 +555,198 @@ test burn_ticket_fails_with_other_names() {
           (policy, reference_token_name(24), -1),
           (policy, "FOO", -1),
         ],
+      ),
+    ),
+  }
+}
+
+// --- Regression ----------------------------------------------------------
+
+/// `MintTicket` matches `mint(E)` positionally, which relies on the ledger
+/// handing scripts asset names in ascending bytewise order (cardano-ledger
+/// derives `Ord AssetName` from `ShortByteString`, and `transMultiAsset` keeps
+/// the `Map` order). Pins the cases where the 222/100 names are longer than
+/// `"VOUCHER"` (7 bytes): a length-first order would put `VOUCHER` first.
+test mint_ticket_with_vouchers_long_names() {
+  list.all(
+    [99, 100, 999, 1_000, 1_000_000, 9_999_999_999_999_999_999_999_999_999],
+    fn(n) {
+      validate_mint_ticket(
+        policy,
+        mint_tx(
+          [
+            (policy, user_token_name(n), 1),
+            (policy, reference_token_name(n), 1),
+            (policy, voucher_token_name, 1),
+          ],
+        ),
+      )
+    },
+  )
+}
+
+/// A `LOT` held by a reference input does not run `lot.Buy`, so it does not
+/// count.
+test mint_ticket_fails_with_lot_only_as_reference_input() {
+  !validate_mint_ticket(
+    policy,
+    Transaction {
+      ..tx_with(
+        [input(0, assets.from_lovelace(2_000_000))],
+        [
+          (policy, user_token_name(24), 1),
+          (policy, reference_token_name(24), 1),
+        ],
+      ),
+      reference_inputs: [lot_input(1)],
+    },
+  )
+}
+
+/// A name that sorts after `VOUCHER` takes the third slot.
+test mint_ticket_fails_with_name_after_voucher() {
+  !validate_mint_ticket(
+    policy,
+    mint_tx(
+      [
+        (policy, user_token_name(24), 1),
+        (policy, reference_token_name(24), 1),
+        (policy, "ZZZ", 1),
+      ],
+    ),
+  )
+}
+
+test mint_ticket_fails_with_vouchers_and_extra_name() {
+  !validate_mint_ticket(
+    policy,
+    mint_tx(
+      [
+        (policy, user_token_name(24), 1),
+        (policy, reference_token_name(24), 1),
+        (policy, voucher_token_name, 2),
+        (policy, "ZZZ", 1),
+      ],
+    ),
+  )
+}
+
+/// Design note (PR #10): the spec does not require a pair, so burning only
+/// vouchers passes. Vouchers at `tickets` only move through that validator.
+test burn_ticket_vouchers_only() {
+  validate_burn_ticket(policy, burn_tx([(policy, voucher_token_name, -2)]))
+}
+
+/// Burning another policy's unpaired 222 is not `E`'s concern.
+test burn_ticket_ignores_other_policies() {
+  validate_burn_ticket(
+    policy,
+    burn_tx(
+      [
+        (policy, user_token_name(24), -1),
+        (policy, reference_token_name(24), -1),
+        (other_policy, user_token_name(24), -1),
+      ],
+    ),
+  )
+}
+
+/// The three branches are mutually exclusive on a well-formed mint.
+test branches_are_exclusive() {
+  let mint = mint_tx(
+    [
+      (policy, user_token_name(5), 1),
+      (policy, reference_token_name(5), 1),
+      (policy, voucher_token_name, 2),
+    ],
+  )
+  let burn = burn_tx(
+    [(policy, user_token_name(5), -1), (policy, reference_token_name(5), -1)],
+  )
+  let redeem = burn_tx([(policy, voucher_token_name, -2)])
+  and {
+    validate_mint_ticket(policy, mint),
+    !validate_redeem_voucher(policy, mint),
+    !validate_burn_ticket(policy, mint),
+    !validate_mint_ticket(policy, burn),
+    !validate_redeem_voucher(policy, burn),
+    validate_burn_ticket(policy, burn),
+    !validate_mint_ticket(policy, redeem),
+    validate_redeem_voucher(policy, redeem),
+  }
+}
+
+// --- Properties ----------------------------------------------------------
+
+/// Any ticket number and voucher count mint fine.
+test prop_mint_ticket_any_number(
+  (n, v) via fuzz.both(
+    fuzz.int_between(1, 1_000_000_000),
+    fuzz.int_between(0, 50),
+  ),
+) {
+  validate_mint_ticket(
+    policy,
+    mint_tx(
+      [
+        (policy, user_token_name(n), 1),
+        (policy, reference_token_name(n), 1),
+        (policy, voucher_token_name, v),
+      ],
+    ),
+  )
+}
+
+/// A 222 and a 100 of different numbers never mint.
+test prop_mint_ticket_mismatched_numbers(
+  (n, m) via fuzz.both(
+    fuzz.int_between(1, 1_000_000),
+    fuzz.int_between(1, 1_000_000),
+  ),
+) {
+  if n == m {
+    True
+  } else {
+    !validate_mint_ticket(
+      policy,
+      mint_tx(
+        [(policy, user_token_name(n), 1), (policy, reference_token_name(m), 1)],
+      ),
+    )
+  }
+}
+
+/// Burning any set of distinct pairs (plus vouchers) passes, and dropping
+/// either half of any pair fails (EC-L2-03).
+test prop_burn_ticket_pairs(
+  (ns, v) via fuzz.both(
+    fuzz.set_between(fuzz.int_between(1, 10_000), 1, 6),
+    fuzz.int_between(0, 20),
+  ),
+) {
+  let pairs = list.flat_map(
+    ns,
+    fn(n) {
+      [(policy, user_token_name(n), -1), (policy, reference_token_name(n), -1)]
+    },
+  )
+  let vouchers = [(policy, voucher_token_name, -v)]
+  expect [first, ..] = ns
+  and {
+    validate_burn_ticket(policy, burn_tx(list.concat(pairs, vouchers))),
+    !validate_burn_ticket(
+      policy,
+      burn_tx(
+        list.filter(pairs, fn((_, name, _)) { name != user_token_name(first) }),
+      ),
+    ),
+    !validate_burn_ticket(
+      policy,
+      burn_tx(
+        list.filter(
+          pairs,
+          fn((_, name, _)) { name != reference_token_name(first) },
+        ),
       ),
     ),
   }
