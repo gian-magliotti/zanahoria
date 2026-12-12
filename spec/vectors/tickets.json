@@ -1,0 +1,120 @@
+{
+  "description": "Datum and redeemer of the tickets validator (spec/carrot.md §5: TicketDatum, TicketAction with constructor indices 0-4; §7.4). Asserted in on-chain/lib/carrot/tickets.ak. value uses the field names of spec/carrot.md §5 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; Bool is true/false; Option is null (None) or the inner value; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the §5 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "ticket_datum_unlisted",
+      "type": "TicketDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "number": 24,
+        "owner": "04040404040404040404040404040404040404040404040404040404",
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "original_price": 10000000,
+        "max_price": 12000000,
+        "resale_fee": 500,
+        "resale_close": 1798761600000,
+        "withdraw_from": 1798848000000,
+        "listed": null
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d87a80ff"
+    },
+    {
+      "name": "ticket_datum_listed",
+      "type": "TicketDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "number": 24,
+        "owner": "04040404040404040404040404040404040404040404040404040404",
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "original_price": 10000000,
+        "max_price": 12000000,
+        "resale_fee": 500,
+        "resale_close": 1798761600000,
+        "withdraw_from": 1798848000000,
+        "listed": 11000000
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d8799f1a00a7d8c0ffff"
+    },
+    {
+      "name": "ticket_datum_listed_free",
+      "type": "TicketDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "number": 24,
+        "owner": "04040404040404040404040404040404040404040404040404040404",
+        "organizer": "01010101010101010101010101010101010101010101010101010101",
+        "currency": {
+          "policy": "",
+          "name": ""
+        },
+        "original_price": 10000000,
+        "max_price": 12000000,
+        "resale_fee": 500,
+        "resale_close": 1798761600000,
+        "withdraw_from": 1798848000000,
+        "listed": 0
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d8799f00ffff"
+    },
+    {
+      "name": "ticket_action_list",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "List",
+        "price": 11000000
+      },
+      "cbor": "d8799f1a00a7d8c0ff"
+    },
+    {
+      "name": "ticket_action_list_zero",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "List",
+        "price": 0
+      },
+      "cbor": "d8799f00ff"
+    },
+    {
+      "name": "ticket_action_unlist",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "Unlist"
+      },
+      "cbor": "d87a80"
+    },
+    {
+      "name": "ticket_action_buy_resale",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "BuyResale",
+        "buyer": "04040404040404040404040404040404040404040404040404040404"
+      },
+      "cbor": "d87b9f581c04040404040404040404040404040404040404040404040404040404ff"
+    },
+    {
+      "name": "ticket_action_redeem",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "Redeem",
+        "amount": 2
+      },
+      "cbor": "d87c9f02ff"
+    },
+    {
+      "name": "ticket_action_withdraw",
+      "type": "TicketAction",
+      "value": {
+        "constructor": "Withdraw"
+      },
+      "cbor": "d87d80"
+    }
+  ]
+}
