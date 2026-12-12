@@ -32,7 +32,7 @@ describe("home", () => {
   it("renders the hero with the product promise", () => {
     render(<Hero />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/tickets that pay/i);
-    expect(screen.getByText(/escrow/i)).toBeTruthy();
+    expect(screen.getByText(/Every sale waits in an escrow/i)).toBeTruthy();
   });
 
   it("renders an event card with price, sales and a link to the event", () => {

@@ -80,7 +80,6 @@ export function toInput(
   for (const k of ["name", "location", "description", "imageUrl"] as const) {
     if (f[k].trim().length > LIMITS[k]) errors[k] ??= `Use at most ${LIMITS[k]} characters`;
   }
-  if (f.imageUrl.trim() && !/^https?:\/\/\S+$/.test(f.imageUrl.trim())) errors.imageUrl ??= "Paste a link that starts with http:// or https://";
 
   const price = parseAda(f.price);
   if (price === null) errors.price = "Enter the price in ADA, e.g. 10 or 12.5";

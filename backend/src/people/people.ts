@@ -74,6 +74,7 @@ export class PeopleService {
       token: i.token,
       role: i.role,
       inviterName: await this.nameOf(i.createdByPkh),
+      inviterPkh: i.createdByPkh,
       status: this.status(i),
       expiresAt: i.expiresAt.toISOString(),
     };

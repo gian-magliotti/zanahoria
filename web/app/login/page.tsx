@@ -1,7 +1,6 @@
 "use client";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { FlowIcon } from "@/components/art";
 import { Notice } from "@/components/ui";
 import { UTXOS_PROJECT_ID } from "@/lib/config";
 import { useAction } from "@/lib/hooks";
@@ -44,51 +43,63 @@ function LoginInner() {
   ) : null;
 
   return (
-    <div className="split">
-      <section className="card stack">
-        <div className="row">
-          <FlowIcon kind="credential" />
-          <h2 style={{ margin: 0 }}>Sign in</h2>
+    <div className="auth-page">
+      <section className="card auth-card">
+        <div className="auth-art">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/carrot-simbolo.svg" alt="" width={84} height={84} />
         </div>
-        <Notice kind="warn">{networkWarning}</Notice>
-        <Notice kind="error">{error}</Notice>
-        {google}
-        {google && <div className="divider small muted">or</div>}
-        {wallets.length > 0 ? (
-          <div className="stack">
-            {wallets.map((w) => (
-              <button key={w.id} className="btn block" disabled={busy} onClick={() => void run(() => connect(w.id))}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={w.icon} alt="" width={22} height={22} /> {w.name}
-              </button>
-            ))}
+        <div className="stack auth-body">
+          <div style={{ textAlign: "center" }}>
+            <h2 style={{ margin: 0 }}>Sign in</h2>
+            <p className="small muted" style={{ margin: "6px 0 0" }}>
+              Share the carrot or get the stick
+            </p>
           </div>
-        ) : (
-          <p className="small muted" style={{ margin: 0 }}>
-            Using{" "}
-            <a href="https://www.lace.io" target="_blank" rel="noreferrer">
-              Lace
-            </a>{" "}
-            or{" "}
-            <a href="https://eternl.io" target="_blank" rel="noreferrer">
-              Eternl
-            </a>
-            ? Install the extension and reload.
-          </p>
-        )}
+          <Notice kind="warn">{networkWarning}</Notice>
+          <Notice kind="error">{error}</Notice>
+          {google}
+          {google && <div className="divider small muted">or</div>}
+          {wallets.length > 0 ? (
+            <div className="stack" style={{ gap: 10 }}>
+              {wallets.map((w) => (
+                <button key={w.id} className="btn block" disabled={busy} onClick={() => void run(() => connect(w.id))}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={w.icon} alt="" width={22} height={22} /> {w.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="small muted" style={{ margin: 0, textAlign: "center" }}>
+              Using{" "}
+              <a href="https://www.lace.io" target="_blank" rel="noreferrer">
+                Lace
+              </a>{" "}
+              or{" "}
+              <a href="https://eternl.io" target="_blank" rel="noreferrer">
+                Eternl
+              </a>
+              ? Install the extension and reload.
+            </p>
+          )}
+        </div>
       </section>
 
       {canUseDemo && (
-        <section className="card stack">
-          <h2 style={{ margin: 0 }}>Demo identities</h2>
-          <p className="small">
-            Sample accounts to try Carrot. No real money.
-          </p>
-          {DEMO_IDENTITIES.map((d) => (
-            <button key={d.pkh} className="btn block mustard" disabled={busy} onClick={() => void run(() => devLogin(d.pkh, d.label))}>
-              {d.label}
-            </button>
-          ))}
+        <section className="card auth-card stack">
+          <div>
+            <h3 style={{ margin: 0 }}>Try a demo account</h3>
+            <p className="small muted" style={{ margin: "4px 0 0" }}>
+              Sample accounts. No real money.
+            </p>
+          </div>
+          <div className="demo-grid">
+            {DEMO_IDENTITIES.map((d) => (
+              <button key={d.pkh} className="btn small" disabled={busy} onClick={() => void run(() => devLogin(d.pkh, d.label))}>
+                {d.label.replace(" (demo event)", "")}
+              </button>
+            ))}
+          </div>
         </section>
       )}
     </div>

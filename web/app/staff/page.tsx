@@ -9,15 +9,17 @@ function StaffHome() {
   const { data, error, loading } = useLoad(() => http.myEvents(), []);
   return (
     <div className="stack" style={{ gap: 24 }}>
-      <h1 style={{ margin: 0 }}>Staff</h1>
-      <p>Your wallet is your credential: with it you scan tickets at the door and confirm vouchers at the bar.</p>
+      <div>
+        <h1 style={{ margin: 0 }}>Scan tickets</h1>
+        <p className="muted" style={{ margin: "6px 0 0" }}>Pick the event you are working at to open the scanner.</p>
+      </div>
       <Notice kind="error">{error}</Notice>
       {loading && !data ? (
         <Loading />
       ) : data?.staffing.length ? (
         <div className="grid">
           {data.staffing.map((e) => (
-            <EventCard key={e.eventPolicy} event={e} href={`/staff/${e.eventPolicy}`} />
+            <EventCard key={e.eventPolicy} event={e} href={`/staff/${e.eventPolicy}`} cta="Open scanner →" />
           ))}
         </div>
       ) : (

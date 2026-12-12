@@ -5,10 +5,10 @@ import { AddFunds } from "@/components/add-funds";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventArt } from "@/components/art";
-import { Loading, Notice, Progress, Stat, StatusBadge } from "@/components/ui";
+import { Loading, Notice, Progress, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
-import { ada, date, pct, short } from "@/lib/format";
+import { ada, date, pct } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
@@ -70,96 +70,131 @@ export default function EventPage() {
   const paused = platform.data?.paused ?? false;
   const canBuy = e.status === "OnSale" && q && !soldOut && !paused;
 
+  const left = Math.max(0, (e.maxTickets ?? 0) - (e.soldCount ?? 0));
+  const vouchers = e.vouchersPerTicket ?? 0;
+
   return (
     <div className="stack" style={{ gap: 28 }}>
-      <div className="card flat" style={{ padding: 0, height: 180, overflow: "hidden" }}>
-        <EventArt seed={e.eventPolicy} />
-      </div>
-      <div className="split">
-        <section className="stack">
-          <div className="row">
-            <StatusBadge status={e.status} />
-            <span className="mono muted">policy {short(e.eventPolicy, 10)}</span>
-          </div>
-          <h1 style={{ margin: 0 }}>{e.name}</h1>
-          <p className="muted">
+      <div className="event-hero">
+        <div className="event-hero-art">
+          {e.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={e.imageUrl} alt="" className="event-photo" />
+          ) : (
+            <EventArt seed={e.eventPolicy} />
+          )}
+        </div>
+        <div className="event-hero-info">
+          <StatusBadge status={e.status} />
+          <h1>{e.name}</h1>
+          <p>
             {date(e.eventDate)}
             {e.location ? ` · ${e.location}` : ""}
           </p>
-          {e.description && <p>{e.description}</p>}
-          <div className="stats">
-            <Stat label="Sold" value={`${e.soldCount ?? 0}/${e.maxTickets ?? "?"}`} />
-            <Stat label="Vouchers / ticket" value={e.vouchersPerTicket ?? 0} />
-            <Stat label="Resale cap" value={`+${pct(e.maxResaleSurcharge)}`} />
-            <Stat label="Payout" value={date(e.distributionDate).split(",")[0]} />
-          </div>
-          {e.maxTickets !== null && <Progress value={e.soldCount ?? 0} max={e.maxTickets} />}
-          <div className="card flat">
-            <h3>Where the money goes</h3>
-            <p className="small">
-              Ticket payments stay in an on-chain escrow until {date(e.distributionDate)}. Then they are split:
-            </p>
-            <table>
-              <tbody>
-                {e.staff.map((s) => (
-                  <tr key={s.pkh}>
-                    <td>{s.displayName ?? <span className="mono">{short(s.pkh)}</span>}</td>
-                    <td>{s.role ?? "staff"}</td>
-                    <td>{pct(s.bp)}</td>
-                    <td>{s.active ? "" : <span className="badge bad">absent</span>}</td>
-                  </tr>
-                ))}
-                <tr>
-                  <td>
-                    <strong>Organizer</strong>
-                  </td>
-                  <td>the rest</td>
-                  <td>{pct(10_000 - e.staff.filter((s) => s.active).reduce((a, s) => a + s.bp, 0))}</td>
-                  <td />
-                </tr>
-              </tbody>
-            </table>
+        </div>
+      </div>
+
+      <div className="split">
+        <section className="stack">
+          {e.description && (
+            <div className="card stack">
+              <h3 style={{ margin: 0 }}>About</h3>
+              <p style={{ margin: 0, whiteSpace: "pre-line" }}>{e.description}</p>
+            </div>
+          )}
+          <div className="card stack">
+            <h3 style={{ margin: 0 }}>Details</h3>
+            <ul className="facts">
+              <li>
+                <span className="fact-ico" style={{ background: "var(--carrot-blue)" }}>◷</span>
+                <div>
+                  <strong>{date(e.eventDate)}</strong>
+                  <span>Date and time</span>
+                </div>
+              </li>
+              {e.location && (
+                <li>
+                  <span className="fact-ico" style={{ background: "var(--carrot-green)" }}>⌖</span>
+                  <div>
+                    <strong>{e.location}</strong>
+                    <span>Location</span>
+                  </div>
+                </li>
+              )}
+              <li>
+                <span className="fact-ico" style={{ background: "var(--carrot-vermilion)" }}>▦</span>
+                <div style={{ flex: 1 }}>
+                  <strong>{soldOut ? "Sold out" : `${left} tickets left`}</strong>
+                  <span>
+                    {e.soldCount ?? 0} of {e.maxTickets ?? "?"} sold
+                  </span>
+                  {e.maxTickets !== null && <Progress value={e.soldCount ?? 0} max={e.maxTickets} />}
+                </div>
+              </li>
+              {vouchers > 0 && (
+                <li>
+                  <span className="fact-ico" style={{ background: "var(--carrot-mustard)", color: "var(--carrot-charcoal)" }}>★</span>
+                  <div>
+                    <strong>
+                      {vouchers} voucher{vouchers === 1 ? "" : "s"} included
+                    </strong>
+                    <span>Extras that come with each ticket. Show them to the staff to use them.</span>
+                  </div>
+                </li>
+              )}
+              <li>
+                <span className="fact-ico" style={{ background: "var(--fg)", color: "var(--bg)" }}>↻</span>
+                <div>
+                  <strong>Resale up to +{pct(e.maxResaleSurcharge)}</strong>
+                  <span>Can&apos;t go to the event? Resell your ticket here, never above that markup.</span>
+                </div>
+              </li>
+            </ul>
           </div>
         </section>
 
         <aside className="stack">
-          <div className="card stack">
-            <TitleWithInfo
-              as="h2"
-              title="Get a ticket"
-              items={[
-                { term: "Ticket", text: "The price set by the organizer. It waits in the event's escrow until the payout date." },
-                { term: "Management cost", text: "Carrot's fee plus small ADA deposits that every ticket needs on Cardano. You get the deposits back if you move the ticket to your wallet and burn it later." },
-                { term: "If it is cancelled", text: "You can claim back the ticket price. The platform fee is not refunded." },
-                { term: "Your ticket", text: "Stays in your name inside the Carrot contract until the event ends, so it can only be resold here, within the organizer's price cap." },
-              ]}
-            />
-            {q ? (
-              <table>
-                <tbody>
-                  <tr>
-                    <td>Ticket</td>
-                    <td>{ada(q.ticketPrice)}</td>
-                  </tr>
-                  <tr>
-                    <td>Management cost</td>
-                    <td>{ada(q.managementCost)}</td>
-                  </tr>
-                  <tr>
-                    <th>Total</th>
-                    <th>{ada(q.total)}</th>
-                  </tr>
-                </tbody>
-              </table>
-            ) : (
-              <Loading what="Quoting" />
+          <div className="card stack buy-card">
+            <div>
+              <span className="small muted" style={{ textTransform: "uppercase", fontWeight: 800 }}>
+                Ticket
+              </span>
+              {q ? (
+                <div className="price">
+                  {ada(q.ticketPrice)}
+                  <span className="small muted"> + {ada(q.managementCost)} fees</span>
+                </div>
+              ) : (
+                <Loading what="Quoting" />
+              )}
+            </div>
+            {q && (
+              <details className="breakdown">
+                <summary>Price breakdown</summary>
+                <table>
+                  <tbody>
+                    <tr>
+                      <td>Ticket</td>
+                      <td>{ada(q.ticketPrice)}</td>
+                    </tr>
+                    <tr>
+                      <td>Fees and deposits</td>
+                      <td>{ada(q.managementCost)}</td>
+                    </tr>
+                    <tr>
+                      <th>Total</th>
+                      <th>{ada(q.total)}</th>
+                    </tr>
+                  </tbody>
+                </table>
+                <p className="small muted" style={{ margin: "8px 0 0" }}>
+                  Fees include Carrot&apos;s fee and small refundable deposits Cardano needs. If the event is cancelled you
+                  get the ticket price back.
+                </p>
+              </details>
             )}
-            <p className="small muted">
-              The management cost includes the platform fee and refundable deposits. If the event is cancelled the ticket
-              price is refunded; the platform fee is not.
-            </p>
             {e.status === "Cancelled" && <Notice kind="error">This event was cancelled.</Notice>}
-            {paused && <Notice kind="warn">Sales are paused by the platform for now.</Notice>}
+            {paused && <Notice kind="warn">Sales are paused for now.</Notice>}
             {soldOut && e.status === "OnSale" && <Notice kind="warn">Sold out. Check the resale market below.</Notice>}
             <Notice kind="error">{buy.error}</Notice>
             <Notice kind="ok">{buy.message}</Notice>
@@ -170,7 +205,13 @@ export default function EventPage() {
             )}
             {me ? (
               <button className="btn primary block" disabled={!canBuy || buy.busy} onClick={() => void purchase()}>
-                {buy.busy ? (attempt > 1 ? `Lot busy, retrying (${attempt}/${RETRIES})…` : "Confirm in your wallet…") : "Buy ticket"}
+                {buy.busy
+                  ? attempt > 1
+                    ? `Lot busy, retrying (${attempt}/${RETRIES})…`
+                    : "Confirm in your wallet…"
+                  : q
+                    ? `Buy ticket · ${ada(q.total)}`
+                    : "Buy ticket"}
               </button>
             ) : (
               <Link className="btn primary block" href={`/login?next=/events/${policy}`}>

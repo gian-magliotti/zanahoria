@@ -1,4 +1,5 @@
-import { Controller, Get, HttpCode, Inject, Post, Put, UseGuards } from "@nestjs/common";
+import { Controller, Get, HttpCode, Inject, Post, Put, Res, UseGuards } from "@nestjs/common";
+import type { Response } from "express";
 import { api } from "zanahoria-shared";
 import { z } from "zod";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
@@ -42,6 +43,26 @@ export class EventsController {
     @ZBody(api.putStaffProfileRequest) body: api.PutStaffProfileRequest,
   ) {
     return this.events.putStaffProfile(user.pkh, p.policy, p.pkh, body);
+  }
+
+  @Put(":policy/image")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  putImage(
+    @CurrentUser() user: SessionUser,
+    @ZParams(api.eventParams) p: z.infer<typeof api.eventParams>,
+    @ZBody(api.uploadEventImageRequest) body: api.UploadEventImageRequest,
+  ) {
+    return this.events.putImage(user.pkh, p.policy, body, process.env.CARROT_API_BASE_PATH ?? "/api");
+  }
+
+  @Get(":policy/image")
+  async image(@ZParams(api.eventParams) p: z.infer<typeof api.eventParams>, @Res() res: Response) {
+    const img = await this.events.image(p.policy);
+    res.setHeader("Content-Type", img.contentType);
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(img.bytes);
   }
 
   @Get(":policy/staff/me")

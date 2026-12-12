@@ -1,6 +1,7 @@
 // Event display data (DB) merged with the on-chain state (CarrotClient).
 // The DB never decides anything a validator checks (EC-L4-17).
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -8,10 +9,20 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import type { api, CarrotClient, EventView } from "zanahoria-shared";
+import { type api, type CarrotClient, type EventView, api as apiNs } from "zanahoria-shared";
+
+const EVENT_IMAGE_MAX_BYTES = apiNs.EVENT_IMAGE_MAX_BYTES;
+
+/** Real type of an image from its magic bytes. */
+export function sniffImage(b: Buffer): string | null {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (b.length > 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/db.js";
-import { events, staffProfiles } from "../db/schema.js";
+import { eventImages, events, staffProfiles } from "../db/schema.js";
 import { CARROT_CLIENT, DB } from "../tokens.js";
 
 type EventRow = typeof events.$inferSelect;
@@ -103,6 +114,34 @@ export class EventsService {
       .returning();
     if (inserted.length === 0) throw new ConflictException("event already registered");
     return this.toDto(inserted[0]!, view, []);
+  }
+
+  /** The organizer's event photo; checked by its first bytes, not by what the client says. */
+  async putImage(organizerPkh: string, policy: string, req: api.UploadEventImageRequest, basePath: string): Promise<api.EventDto> {
+    const view = await this.chain.getEvent(policy);
+    if (!view) throw new NotFoundException("event not found");
+    if (view.organizer !== organizerPkh) throw new ForbiddenException("only the organizer can change the event photo");
+    const [row] = await this.db.select().from(events).where(eq(events.eventPolicy, policy));
+    if (!row) throw new UnprocessableEntityException("register the event metadata first");
+    const bytes = Buffer.from(req.data, "base64");
+    if (bytes.length > EVENT_IMAGE_MAX_BYTES) throw new BadRequestException("The photo is too big (1 MB max).");
+    if (sniffImage(bytes) !== req.contentType) throw new BadRequestException("That file isn't a JPEG, PNG or WebP photo.");
+    const now = new Date();
+    await this.db
+      .insert(eventImages)
+      .values({ eventPolicy: policy, contentType: req.contentType, data: req.data, updatedAt: now })
+      .onConflictDoUpdate({ target: eventImages.eventPolicy, set: { contentType: req.contentType, data: req.data, updatedAt: now } });
+    await this.db
+      .update(events)
+      .set({ imageUrl: `${basePath}/events/${policy}/image?v=${now.getTime()}` })
+      .where(eq(events.eventPolicy, policy));
+    return this.get(policy);
+  }
+
+  async image(policy: string): Promise<{ contentType: string; bytes: Buffer }> {
+    const [img] = await this.db.select().from(eventImages).where(eq(eventImages.eventPolicy, policy));
+    if (!img) throw new NotFoundException("this event has no photo");
+    return { contentType: img.contentType, bytes: Buffer.from(img.data, "base64") };
   }
 
   async putStaffProfile(organizerPkh: string, policy: string, staffPkh: string, req: api.PutStaffProfileRequest) {

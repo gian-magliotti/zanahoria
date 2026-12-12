@@ -302,6 +302,8 @@ export const inviteDto = z.object({
   token: z.string(),
   role: z.string().nullable(),
   inviterName: z.string().nullable(),
+  /** Public key hash of the organizer (lets the page tell them it's their own link). */
+  inviterPkh: pkh,
   status: inviteStatus,
   expiresAt: z.string(),
 });
@@ -313,3 +315,15 @@ export const inviteResultDto = z.object({
   displayName: z.string().nullable(),
 });
 export type InviteResultDto = z.infer<typeof inviteResultDto>;
+
+// ── event photo ─────────────────────────────────────────────────────────────
+export const EVENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const EVENT_IMAGE_MAX_BYTES = 1_000_000;
+export const uploadEventImageRequest = z
+  .object({
+    contentType: z.enum(EVENT_IMAGE_TYPES),
+    /** Base64 of the file; the browser shrinks photos before uploading. */
+    data: z.string().min(8).max(Math.ceil((EVENT_IMAGE_MAX_BYTES * 4) / 3) + 4),
+  })
+  .strict();
+export type UploadEventImageRequest = z.infer<typeof uploadEventImageRequest>;
