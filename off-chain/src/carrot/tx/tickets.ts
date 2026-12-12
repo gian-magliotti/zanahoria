@@ -21,7 +21,8 @@ import {
   UnauthorizedError,
   ValidationError,
   type VerificationKeyHash,
-  VOUCHER_TOKEN_NAME,
+  voucherCodeOf,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import { LANGUAGE_VERSION } from "../blueprint.js";
@@ -103,6 +104,30 @@ export async function mergePartialWitnesses(
   return tx;
 }
 
+/** Voucher quantities of policy `E` in `value`, keyed by asset name (hex). */
+function voucherAssets(value: Record<string, bigint>, E: string): Record<string, bigint> {
+  const out: Record<string, bigint> = {};
+  for (const [unit, q] of Object.entries(value)) {
+    if (!unit.startsWith(E)) continue;
+    const name = unit.slice(E.length);
+    if (voucherCodeOf(name) !== null && q > 0n) out[name] = q;
+  }
+  return out;
+}
+
+/** The only voucher code the ticket holds; fails when it holds none or several. */
+function singleVoucherCode(value: Record<string, bigint>, E: string): string {
+  const names = Object.keys(voucherAssets(value, E));
+  if (names.length !== 1) {
+    throw new ValidationError(
+      names.length === 0
+        ? "The ticket holds no vouchers."
+        : "The ticket holds several voucher types: name the code to redeem.",
+    );
+  }
+  return voucherCodeOf(names[0]!)!;
+}
+
 /**
  * Build parts for 2-signer voucher redemption (`tickets.Redeem` + `RedeemVoucher`,
  * spec §7.4 / §9, D-7, Invariant 6: NEVER reads Settings).
@@ -113,6 +138,11 @@ export function buildRedeemParts(input: {
   ticket: TicketDatum;
   ticketUtxo: UTxO;
   amount: number;
+  /**
+   * Voucher code (hex) to redeem (L2.12: one type per tx). Optional when the
+   * ticket holds a single voucher type.
+   */
+  code?: string;
   staffPkh: VerificationKeyHash;
   scripts: ResolvedScripts;
   now: number;
@@ -149,8 +179,10 @@ export function buildRedeemParts(input: {
   }
 
   const E = ticket.eventPolicy;
-  const voucherUnit = E + VOUCHER_TOKEN_NAME;
   const value = utxoToValue(input.ticketUtxo);
+  const code = input.code ?? singleVoucherCode(value, E);
+  const voucherName = voucherTokenName(code);
+  const voucherUnit = E + voucherName;
   const currentVouchers = Number(value[voucherUnit] ?? 0n);
   if (amount > currentVouchers) {
     throw new ValidationError(
@@ -172,7 +204,7 @@ export function buildRedeemParts(input: {
     spend.plutus({
       utxo: input.ticketUtxo,
       script: scriptSource(input.scripts.tickets.code, input.ticketsReferenceScript),
-      redeemer: { data: ticketActionToData({ kind: "Redeem", amount }) },
+      redeemer: { data: ticketActionToData({ kind: "Redeem", code, amount }) },
       label: "ticket",
     }),
     referenceInput({ utxo: input.eventUtxo, label: "event" }),
@@ -180,7 +212,7 @@ export function buildRedeemParts(input: {
       script: policySource(input.eventUtxo, input.eventPolicyCode),
       policyId: E,
       redeemer: { data: mintActionToData({ kind: "RedeemVoucher" }) },
-      assets: { [VOUCHER_TOKEN_NAME]: -BigInt(amount) },
+      assets: { [voucherName]: -BigInt(amount) },
     }),
     output({
       address: input.scripts.tickets.address,
@@ -280,14 +312,13 @@ export function buildBurnTicketParts(input: {
   const userName = userTokenName(input.number);
   const refName = referenceTokenName(input.number);
   const walletValue = utxoToValue(input.walletTicketUtxo);
-  const remainingVouchers = walletValue[E + VOUCHER_TOKEN_NAME] ?? 0n;
-
   const burnAssets: Record<string, bigint> = {
     [userName]: -1n,
     [refName]: -1n,
   };
-  if (remainingVouchers > 0n) {
-    burnAssets[VOUCHER_TOKEN_NAME] = -remainingVouchers;
+  // Every voucher type left in the wallet UTxO burns with the ticket (L2.12).
+  for (const [name, q] of Object.entries(voucherAssets(walletValue, E))) {
+    burnAssets[name] = -q;
   }
 
   const parts: TxPart[] = [

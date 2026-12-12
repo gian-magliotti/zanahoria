@@ -106,6 +106,7 @@ const ON_SALE_EVENT: EventDatum = {
   maxTickets: 100,
   lotCount: 10,
   vouchersPerTicket: 1,
+  vouchers: ["4452494e4b"],
   staff: [],
   eventDate: RESALE_CLOSE,
   distributionDate: RESALE_CLOSE + 86_400_000,

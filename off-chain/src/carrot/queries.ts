@@ -10,7 +10,7 @@ import {
   type TicketDatum,
   type TicketView,
   type VerificationKeyHash,
-  VOUCHER_TOKEN_NAME,
+  voucherCodeOf,
 } from "zanahoria-shared/domain";
 
 import { decodeEventDatum, decodeLotDatum, decodeTicketDatum } from "./codec.js";
@@ -27,6 +27,17 @@ function assetQuantity(utxo: UTxO, unit: string): bigint {
   let total = 0n;
   for (const a of utxo.output.amount) {
     if (a.unit === unit) total += BigInt(a.quantity);
+  }
+  return total;
+}
+
+/** Total voucher tokens of policy `E` (every type, L2.12) in `utxo`. */
+function voucherQuantity(utxo: UTxO, E: string): bigint {
+  let total = 0n;
+  for (const a of utxo.output.amount) {
+    if (a.unit.startsWith(E) && voucherCodeOf(a.unit.slice(E.length)) !== null) {
+      total += BigInt(a.quantity);
+    }
   }
   return total;
 }
@@ -194,8 +205,8 @@ export async function listTickets(
     const ticketUnit = datum.eventPolicy + userTokenName(datum.number);
     if (assetQuantity(utxo, ticketUnit) !== 1n) continue;
 
-    const voucherUnit = datum.eventPolicy + VOUCHER_TOKEN_NAME;
-    const vouchersRemaining = Number(assetQuantity(utxo, voucherUnit));
+    // Every voucher type added up (L2.12); the per-type breakdown is L3's.
+    const vouchersRemaining = Number(voucherQuantity(utxo, datum.eventPolicy));
     const suspicious = isTicketSuspicious(datum, events.get(datum.eventPolicy));
 
     results.push({

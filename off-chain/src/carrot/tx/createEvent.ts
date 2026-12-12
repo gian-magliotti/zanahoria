@@ -14,6 +14,7 @@ import {
 import {
   ADA_CURRENCY,
   type CreateEventInput,
+  DEFAULT_VOUCHER_CODE,
   createEventInputSchema,
   EVENT_TOKEN_NAME,
   type EventDatum,
@@ -138,6 +139,8 @@ export function buildCreateEventParts(
     eventDate: validated.eventDate,
     distributionDate: validated.distributionDate,
     status: "OnSale",
+    vouchers:
+      validated.vouchers ?? (validated.vouchersPerTicket === 0 ? [] : [DEFAULT_VOUCHER_CODE]),
   };
 
   const lotDatums: LotDatum[] = ranges.map((r) => ({

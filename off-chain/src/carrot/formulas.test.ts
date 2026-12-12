@@ -6,7 +6,8 @@ import {
   EVENT_TOKEN_NAME,
   LOT_TOKEN_NAME,
   type StaffMember,
-  VOUCHER_TOKEN_NAME,
+  voucherCodeOf,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import {
@@ -134,8 +135,10 @@ describe("Carrot shared formulas (spec §8, L3.5)", () => {
         expect(EVENT_TOKEN_NAME).toBe(vec.hex);
       } else if (vec.name === "lot_token_name") {
         expect(LOT_TOKEN_NAME).toBe(vec.hex);
-      } else if (vec.name === "voucher_token_name") {
-        expect(VOUCHER_TOKEN_NAME).toBe(vec.hex);
+      } else if (vec.name.startsWith("voucher_token_name(")) {
+        const code = Buffer.from(String(vec.value), "ascii").toString("hex");
+        expect(voucherTokenName(code), vec.name).toBe(vec.hex);
+        expect(voucherCodeOf(vec.hex), vec.name).toBe(code);
       }
     }
 

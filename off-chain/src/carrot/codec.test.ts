@@ -78,6 +78,7 @@ const SAMPLE_EVENT: EventDatum = {
   maxTickets: 25,
   lotCount: 10,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [
     { pkh: PKH_STAFF_1, payment: { kind: "Percentage", bp: 1_500 }, active: true },
     { pkh: PKH_STAFF_2, payment: { kind: "Percentage", bp: 0 }, active: false },
@@ -196,7 +197,8 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
     it("round-trips EventAction", () => {
       const actions: EventAction[] = [
         { kind: "MarkAbsent", staffPkh: PKH_STAFF_1 },
-        { kind: "UpdateVouchers", amount: 3 },
+        { kind: "UpdateVouchers", vouchers: ["4452494e4b", "4d45524348"], amount: 3 },
+        { kind: "UpdateVouchers", vouchers: [], amount: 0 },
         { kind: "Cancel" },
         { kind: "Distribute" },
       ];
@@ -230,7 +232,7 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
         { kind: "List", price: 12_000_000n },
         { kind: "Unlist" },
         { kind: "BuyResale", buyer: PKH_BUYER },
-        { kind: "Redeem", amount: 2 },
+        { kind: "Redeem", code: "4452494e4b", amount: 2 },
         { kind: "Withdraw" },
       ];
       for (const a of actions) {
@@ -387,6 +389,7 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
         eventDate: Number(v.event_date),
         distributionDate: Number(v.distribution_date),
         status: toEventStatus(v.status as Record<string, unknown>),
+        vouchers: (v.vouchers as string[]).map(String),
       };
     }
 
@@ -449,7 +452,11 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
                 c === "MarkAbsent"
                   ? { kind: "MarkAbsent", staffPkh: String(vec.value.staff_pkh) }
                   : c === "UpdateVouchers"
-                    ? { kind: "UpdateVouchers", amount: Number(vec.value.amount) }
+                    ? {
+                        kind: "UpdateVouchers",
+                        vouchers: (vec.value.vouchers as string[]).map(String),
+                        amount: Number(vec.value.amount),
+                      }
                     : c === "Cancel"
                       ? { kind: "Cancel" }
                       : { kind: "Distribute" };
@@ -604,7 +611,11 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
                   : ctor === "BuyResale"
                     ? { kind: "BuyResale", buyer: String(vec.value.buyer) }
                     : ctor === "Redeem"
-                      ? { kind: "Redeem", amount: Number(vec.value.amount) }
+                      ? {
+                          kind: "Redeem",
+                          code: String(vec.value.code),
+                          amount: Number(vec.value.amount),
+                        }
                       : { kind: "Withdraw" };
             expect(encodeTicketAction(val).cbor, vec.name).toBe(vec.cbor);
             expect(decodeTicketAction(vec.cbor), vec.name).toEqual(val);

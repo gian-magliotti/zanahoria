@@ -68,6 +68,7 @@ const SAMPLE_EVENT: EventDatum = {
   maxTickets: 10,
   lotCount: 2,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [],
   eventDate: 1_800_000_000_000,
   distributionDate: 1_800_086_400_000,
@@ -215,6 +216,8 @@ describe("buyTicket tx builder (L3.8)", () => {
     expect(outputs[0]!.output.address).toBe(SCRIPTS.lot.address);
     expect(outputs[1]!.output.address).toBe(SCRIPTS.tickets.address);
     expect(outputs[1]!.output.amount.multiasset?.[POLICY_E]?.[userTokenName(3)]).toBe("1");
+    // L2.12: the round of ["DRINK"] with 2 per ticket gives ticket 3 two DRINK.
+    expect(outputs[1]!.output.amount.multiasset?.[POLICY_E]?.["564f55434845525f4452494e4b"]).toBe("2");
     expect(outputs[2]!.output.address).toBe(SCRIPTS.ticketReference.address);
     expect(outputs[2]!.output.amount.multiasset?.[POLICY_E]?.[referenceTokenName(3)]).toBe("1");
     expect(outputs[3]!.output.address).toBe(SCRIPTS.escrow.address);

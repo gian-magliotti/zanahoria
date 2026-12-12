@@ -24,6 +24,7 @@ const SAMPLE_EVENT: EventDatum = {
   maxTickets: 25,
   lotCount: 10,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [],
   eventDate: 1_800_000_000_000,
   distributionDate: 1_800_086_400_000,

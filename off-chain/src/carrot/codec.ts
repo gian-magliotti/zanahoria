@@ -352,6 +352,7 @@ export function eventDatumToData(d: EventDatum): Data {
     d.eventDate,
     d.distributionDate,
     eventStatusToData(d.status),
+    d.vouchers,
   ]);
 }
 
@@ -360,7 +361,7 @@ export function encodeEventDatum(d: EventDatum): EncodedData {
 }
 
 export function decodeEventDatumJson(node: PlutusJson): EventDatum {
-  const f = expectConstr(node, 0, 13, "EventDatum");
+  const f = expectConstr(node, 0, 14, "EventDatum");
   return {
     organizer: expectHash28(f[0], "EventDatum.organizer"),
     eventPolicy: expectHash28(f[1], "EventDatum.eventPolicy"),
@@ -375,6 +376,9 @@ export function decodeEventDatumJson(node: PlutusJson): EventDatum {
     eventDate: expectSafeInt(f[10], "EventDatum.eventDate", 0),
     distributionDate: expectSafeInt(f[11], "EventDatum.distributionDate", 0),
     status: decodeEventStatusJson(f[12]!),
+    vouchers: expectList(f[13], "EventDatum.vouchers").map((code, i) =>
+      expectBytes(code, `EventDatum.vouchers[${i}]`),
+    ),
   };
 }
 
@@ -387,7 +391,7 @@ export function eventActionToData(a: EventAction): Data {
     case "MarkAbsent":
       return mConStr0([a.staffPkh]);
     case "UpdateVouchers":
-      return mConStr1([a.amount]);
+      return mConStr1([a.vouchers, a.amount]);
     case "Cancel":
       return mConStr2([]);
     case "Distribute":
@@ -406,8 +410,14 @@ export function decodeEventAction(cbor: string): EventAction {
       if (fields.length !== 1) throw new CodecError("EventAction.MarkAbsent: expected 1 field");
       return { kind: "MarkAbsent", staffPkh: expectHash28(fields[0], "MarkAbsent.staffPkh") };
     case 1:
-      if (fields.length !== 1) throw new CodecError("EventAction.UpdateVouchers: expected 1 field");
-      return { kind: "UpdateVouchers", amount: expectSafeInt(fields[0], "UpdateVouchers.amount", 0) };
+      if (fields.length !== 2) throw new CodecError("EventAction.UpdateVouchers: expected 2 fields");
+      return {
+        kind: "UpdateVouchers",
+        vouchers: expectList(fields[0], "UpdateVouchers.vouchers").map((code, i) =>
+          expectBytes(code, `UpdateVouchers.vouchers[${i}]`),
+        ),
+        amount: expectSafeInt(fields[1], "UpdateVouchers.amount", 0),
+      };
     case 2:
       if (fields.length !== 0) throw new CodecError("EventAction.Cancel: expected 0 fields");
       return { kind: "Cancel" };
@@ -577,7 +587,7 @@ export function ticketActionToData(a: TicketAction): Data {
     case "BuyResale":
       return mConStr2([a.buyer]);
     case "Redeem":
-      return mConStr(3, [a.amount]);
+      return mConStr(3, [a.code, a.amount]);
     case "Withdraw":
       return mConStr(4, []);
   }
@@ -600,8 +610,12 @@ export function decodeTicketAction(cbor: string): TicketAction {
       if (fields.length !== 1) throw new CodecError("TicketAction.BuyResale: expected 1 field");
       return { kind: "BuyResale", buyer: expectHash28(fields[0], "TicketAction.BuyResale.buyer") };
     case 3:
-      if (fields.length !== 1) throw new CodecError("TicketAction.Redeem: expected 1 field");
-      return { kind: "Redeem", amount: expectSafeInt(fields[0], "TicketAction.Redeem.amount", 1) };
+      if (fields.length !== 2) throw new CodecError("TicketAction.Redeem: expected 2 fields");
+      return {
+        kind: "Redeem",
+        code: expectBytes(fields[0], "TicketAction.Redeem.code"),
+        amount: expectSafeInt(fields[1], "TicketAction.Redeem.amount", 1),
+      };
     case 4:
       if (fields.length !== 0) throw new CodecError("TicketAction.Withdraw: expected 0 fields");
       return { kind: "Withdraw" };

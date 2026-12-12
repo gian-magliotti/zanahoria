@@ -7,7 +7,7 @@ import {
   LOT_TOKEN_NAME,
   type LotDatum,
   type TicketDatum,
-  VOUCHER_TOKEN_NAME,
+  voucherTokenName,
 } from "zanahoria-shared/domain";
 
 import { encodeEventDatum, encodeLotDatum, encodeTicketDatum } from "./codec.js";
@@ -20,6 +20,9 @@ import {
   listEvents,
   type QueryAddresses,
 } from "./queries.js";
+
+/** The voucher type of the fixtures: "VOUCHER_DRINK" (L2.12). */
+const DRINK_VOUCHER = voucherTokenName("4452494e4b");
 
 const ADDRESSES: QueryAddresses = {
   eventAddress: "addr_test1w_event",
@@ -42,6 +45,7 @@ const EVENT_DATUM: EventDatum = {
   maxTickets: 10,
   lotCount: 2,
   vouchersPerTicket: 2,
+  vouchers: ["4452494e4b"],
   staff: [],
   eventDate: 1_800_000_000_000,
   distributionDate: 1_800_086_400_000,
@@ -158,7 +162,7 @@ function makeFixtureFetcher(): IFetcher {
         [
           { unit: "lovelace", quantity: "2000000" },
           { unit: POLICY_E + userTokenName(1), quantity: "1" },
-          { unit: POLICY_E + VOUCHER_TOKEN_NAME, quantity: "2" },
+          { unit: POLICY_E + DRINK_VOUCHER, quantity: "2" },
         ],
         encodeTicketDatum(TICKET_1).cbor,
       ),
