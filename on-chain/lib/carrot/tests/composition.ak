@@ -15,9 +15,10 @@ use carrot/cip68.{
   lot_token_name, reference_token_name, user_token_name, voucher_token_name,
 }
 use carrot/fixtures/base.{
-  buyer, distribution_date, escrow_script, event_date, mock_ref, platform_pkh,
-  reference_script, sample_config, settings_name, settings_policy, stranger,
-  tickets_script, with_settings, with_signer, with_validity,
+  buyer, distribution_date, escrow_script, event_date, event_script, mock_ref,
+  platform_pkh, reference_script, sample_config, settings_name, settings_policy,
+  staff_a, stranger, tickets_script, with_event_ref, with_reference_input,
+  with_settings, with_signer, with_validity,
 }
 use carrot/fixtures/event.{new_event}
 use carrot/fixtures/lot as lot_fixtures
@@ -26,8 +27,13 @@ use carrot/ticket_mint.{
   validate_burn_ticket, validate_mint_ticket, validate_redeem_voucher,
 }
 use carrot/ticket_reference.{validate_burn_reference}
-use carrot/tickets.{validate_buy_resale, validate_list, validate_unlist}
-use carrot/types.{Currency, LotDatum, PlatformConfig, TicketDatum}
+use carrot/tickets.{
+  validate_buy_resale, validate_list, validate_redeem, validate_unlist,
+}
+use carrot/types.{
+  Cancelled, Currency, EventDatum, LotDatum, Percentage, PlatformConfig,
+  StaffMember, TicketDatum,
+}
 
 const policy_e: PolicyId =
   #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
@@ -685,4 +691,225 @@ test buy_resale_with_a_primary_sale_is_rejected() {
     buy_ok(5, 24, 11_000_000, t),
     !lot_buy(t),
   }
+}
+
+// --- Voucher redemption: Redeem (tickets) + RedeemVoucher (E) ------------------
+// The owner (`buyer`) and the active staff member `staff_a` sign, in the hour
+// before `distribution_date`, with the `OnSale` event as a reference input.
+// The tx runs `tickets.Redeem` for the ticket and `E` as `RedeemVoucher`.
+
+fn door_event() -> EventDatum {
+  new_event(
+    100,
+    1,
+    [
+      StaffMember {
+        pkh: staff_a,
+        payment: Percentage { bp: 1_000 },
+        active: True,
+      },
+    ],
+  )
+}
+
+/// Ticket `n` (unlisted unless `listed`) holding `v` vouchers.
+fn voucher_utxo(index: Int, n: Int, listed: Option<Int>, v: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: ticket_output(ticket_value(n, v), ticket_datum(n, listed)),
+  }
+}
+
+fn door_tx(inputs: List<Input>, outputs: List<Output>, burn: Int) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs,
+    outputs,
+    mint: mint_of([(policy_e, voucher_token_name, -burn)]),
+  }
+    |> with_event_ref(door_event())
+    |> with_signer(staff_a)
+    |> with_signer(buyer)
+    |> with_validity(
+        Some(distribution_date - 3_600_000),
+        Some(distribution_date - 1),
+      )
+}
+
+fn redeem_ok(
+  index: Int,
+  n: Int,
+  listed: Option<Int>,
+  amount: Int,
+  t: Transaction,
+) -> Bool {
+  validate_redeem(ticket_datum(n, listed), amount, out_ref(index), t)
+}
+
+/// Both scripts of a redemption pass: 2 of 3 vouchers burnt.
+test redeem_runs_tickets_and_policy() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, None, 3)],
+    [ticket_next_with(24, None, 1)],
+    2,
+  )
+  and {
+    redeem_ok(0, 24, None, 2, t),
+    validate_redeem_voucher(policy_e, t),
+  }
+}
+
+/// Continuation of ticket `n` holding `v` vouchers.
+fn ticket_next_with(n: Int, listed: Option<Int>, v: Int) -> Output {
+  ticket_output(ticket_value(n, v), ticket_datum(n, listed))
+}
+
+/// EC-L2-12: two tickets, a single aggregated burn of 2. `E` accepts the
+/// burn and each `Redeem` alone would see `{VOUCHER: -2}` with its
+/// continuation emptied; the other 2 vouchers go to a wallet. Both spends
+/// are rejected (one ticket per tx).
+test redeem_two_tickets_one_aggregated_burn_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 1, None, 2), voucher_utxo(1, 2, None, 2)],
+    [
+      ticket_next_with(1, None, 0),
+      ticket_next_with(2, None, 0),
+      Output {
+        address: from_verification_key(buyer),
+        value: ada(2_000_000) |> assets.add(policy_e, voucher_token_name, 2),
+        datum: NoDatum,
+        reference_script: None,
+      },
+    ],
+    2,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 1, None, 2, t),
+    !redeem_ok(1, 2, None, 2, t),
+  }
+}
+
+/// EC-L2-12: one ticket per tx even when both burns are complete.
+test redeem_two_tickets_both_burnt_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 1, None, 2), voucher_utxo(1, 2, None, 2)],
+    [ticket_next_with(1, None, 0), ticket_next_with(2, None, 0)],
+    4,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 1, None, 4, t),
+    !redeem_ok(1, 2, None, 4, t),
+  }
+}
+
+/// `Redeem` next to an `Unlist` of another ticket: one input at the tickets
+/// script, so the redemption is rejected.
+test redeem_with_unlist_of_another_ticket_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, None, 3), ticket_utxo(1, 25, Some(9_000_000))],
+    [ticket_next_with(24, None, 1), ticket_next(25, None)],
+    2,
+  )
+  and {
+    unlist_ok(1, 25, 9_000_000, t),
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, None, 2, t),
+  }
+}
+
+/// EC-L2-11: a staff member redeems their own ticket alone. `E` accepts the
+/// burn; `tickets` does not.
+test redeem_staff_own_ticket_is_rejected() {
+  let datum = TicketDatum { ..ticket_datum(24, None), owner: staff_a }
+  let t = Transaction {
+    ..door_tx(
+      [
+        Input {
+          output_reference: out_ref(0),
+          output: ticket_output(ticket_value(24, 3), datum),
+        },
+      ],
+      [ticket_output(ticket_value(24, 1), datum)],
+      2,
+    ),
+    extra_signatories: [staff_a],
+  }
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !validate_redeem(datum, 2, out_ref(0), t),
+  }
+}
+
+/// EC-L2-10: a listed ticket cannot be redeemed (a buyer would get it
+/// without vouchers). `E` accepts the burn; `tickets` does not.
+test redeem_listed_ticket_is_rejected() {
+  let t = door_tx(
+    [voucher_utxo(0, 24, Some(9_000_000), 3)],
+    [ticket_next_with(24, Some(9_000_000), 1)],
+    2,
+  )
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, Some(9_000_000), 2, t),
+  }
+}
+
+/// A fake event: an `OnSale` datum at the event address without `E.EVENT`
+/// (the real event is not referenced). `event_ref` finds no event.
+test redeem_fake_event_without_the_nft_is_rejected() fail {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_reference_input(
+        Input {
+          output_reference: out_ref(901),
+          output: Output {
+            address: from_script(event_script),
+            value: ada(2_000_000),
+            datum: InlineDatum(door_event()),
+            reference_script: None,
+          },
+        },
+      )
+  redeem_ok(0, 24, None, 2, t)
+}
+
+/// A fake event of another policy `Q` (its own `Q.EVENT`, `OnSale`) next to
+/// the real `E` event, cancelled: `event_ref(E)` reads the real one.
+test redeem_event_of_another_policy_is_ignored() {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_event_ref(EventDatum { ..door_event(), event_policy: policy_q })
+    |> with_event_ref(EventDatum { ..door_event(), status: Cancelled })
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !redeem_ok(0, 24, None, 2, t),
+  }
+}
+
+/// Only an event of another policy is referenced: no `E` event at all.
+test redeem_only_an_event_of_another_policy_is_rejected() fail {
+  let t = Transaction {
+    ..door_tx(
+      [voucher_utxo(0, 24, None, 3)],
+      [ticket_next_with(24, None, 1)],
+      2,
+    ),
+    reference_inputs: [],
+  }
+    |> with_event_ref(EventDatum { ..door_event(), event_policy: policy_q })
+  redeem_ok(0, 24, None, 2, t)
 }
