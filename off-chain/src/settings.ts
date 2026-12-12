@@ -26,7 +26,11 @@ import {
   settingsTypedScript,
 } from "@contracts-library/meshjs";
 
-import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./contract.js";
+import {
+  type ChainProvider,
+  findSettingsUtxo,
+  type SettingsRef,
+} from "./carrot/blueprint.js";
 
 // Version note: @contracts-library/meshjs (package.json) ships the Settings
 // validator that the on-chain code reads through contracts-library-aiken
@@ -182,7 +186,7 @@ export type SettingsInput = {
    * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
    * Give the wallet the same provider object (see `GiftCardProvider`).
    */
-  provider: GiftCardProvider;
+  provider: ChainProvider;
   /** The wallet that pays, signs, and holds the key that may change Settings. */
   wallet: TxWallet;
   /**
