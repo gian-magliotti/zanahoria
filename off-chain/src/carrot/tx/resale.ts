@@ -47,6 +47,7 @@ import { userTokenName } from "../formulas.js";
 import { decodePlatformSettingsDatum } from "../platform.js";
 import {
   calculateResaleQuote,
+  estimateMinUtxo,
   feePaddingFor,
   type MinUtxoParams,
 } from "../quote.js";
@@ -88,6 +89,7 @@ export function buildListTicketParts(input: {
   scripts: ResolvedScripts;
   now: number;
   ticketsReferenceScript?: OutRef;
+  protocolParams?: MinUtxoParams;
 }): { parts: TxPart[]; nextTicketDatum: TicketDatum } {
   const { ticket, config, price, now } = input;
   if (config.paused) throw new PlatformPausedError();
@@ -102,6 +104,21 @@ export function buildListTicketParts(input: {
   const nextTicketDatum: TicketDatum = { ...ticket, listed: price };
   const validUntil = Math.min(ticket.resaleClose - 1_000, now + DEFAULT_TTL_MS);
 
+  // `listed = Some(price)` makes the datum longer than `None`, so the
+  // continuation can need more min-UTxO than the ticket holds (L2.11
+  // preprod: 1 706 760 held, 1 732 620 needed). §7.4 lets lovelace grow, never
+  // shrink: top it up to min-UTxO, paid by the owner's wallet.
+  const value = utxoToValue(input.ticketUtxo);
+  const continuation = (lovelace: bigint) =>
+    output({
+      address: input.scripts.tickets.address,
+      value: { ...value, lovelace },
+      datum: { type: "inline", data: ticketDatumToData(nextTicketDatum) },
+      label: "ticketContinuation",
+    });
+  const held = value.lovelace ?? 0n;
+  const min = estimateMinUtxo(continuation(held), input.protocolParams);
+
   const parts: TxPart[] = [
     spend.plutus({
       utxo: input.ticketUtxo,
@@ -110,12 +127,7 @@ export function buildListTicketParts(input: {
       label: "ticket",
     }),
     referenceInput({ utxo: input.settingsUtxo, label: "settings" }),
-    output({
-      address: input.scripts.tickets.address,
-      value: utxoToValue(input.ticketUtxo),
-      datum: { type: "inline", data: ticketDatumToData(nextTicketDatum) },
-      label: "ticketContinuation",
-    }),
+    continuation(held >= min ? held : min),
     guard.pubKey({ keyHash: ticket.owner }),
     validity({ until: validUntil }),
   ];

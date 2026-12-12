@@ -17,6 +17,7 @@ import {
 import type { Blueprint } from "../blueprint.js";
 import { encodeEventDatum, encodeTicketDatum } from "../codec.js";
 import { userTokenName } from "../formulas.js";
+import { estimateMinUtxo } from "../quote.js";
 import { BLUEPRINT_CONTRACT, resolveScripts } from "../scripts.js";
 import {
   buildBuyResaleParts,
@@ -140,6 +141,45 @@ const SETTINGS_UTXO: UTxO = {
     plutusData: "d87980",
   },
 };
+
+describe("List continuation min-UTxO (L2.11 preprod)", () => {
+  const listAt = (lovelace: bigint) => {
+    const utxo = makeTicketUtxo(BASE_TICKET);
+    utxo.output.amount[0]!.quantity = lovelace.toString();
+    const res = buildListTicketParts({
+      ticket: BASE_TICKET,
+      ticketUtxo: utxo,
+      settingsUtxo: SETTINGS_UTXO,
+      config: BASE_CONFIG,
+      price: 11_000_000n,
+      scripts: SCRIPTS,
+      now: RESALE_CLOSE - 60_000,
+    });
+    const out = res.parts.find(
+      (p): p is OutputPart => p.kind === "output" && p.label === "ticketContinuation",
+    )!;
+    return { coin: BigInt(out.output.amount.coin!), min: estimateMinUtxo(out) };
+  };
+
+  it("tops the continuation up when listed = Some(price) needs more min-UTxO than the ticket holds", () => {
+    // What the ticket holds after Buy: the min-UTxO of the unlisted output.
+    const unlisted = buildUnlistTicketParts({
+      ticket: { ...BASE_TICKET, listed: 1n },
+      ticketUtxo: makeTicketUtxo(BASE_TICKET),
+      scripts: SCRIPTS,
+    }).parts.find((p): p is OutputPart => p.kind === "output")!;
+    const held = estimateMinUtxo(unlisted);
+    const { coin, min } = listAt(held);
+    expect(min).toBeGreaterThan(held);
+    expect(coin).toBe(min);
+  });
+
+  it("keeps the lovelace when the ticket already holds more than min-UTxO (never lowers it)", () => {
+    const { coin, min } = listAt(5_000_000n);
+    expect(min).toBeLessThan(5_000_000n);
+    expect(coin).toBe(5_000_000n);
+  });
+});
 
 describe("resale tx builders (L3.10)", () => {
   it("lists, re-lists, and rejects price > maxPrice or after resaleClose", () => {
