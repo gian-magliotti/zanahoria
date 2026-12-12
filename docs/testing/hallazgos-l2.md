@@ -494,3 +494,37 @@ El peor caso usa alrededor del 9 % de la memoria máxima de una tx (14 M).
   y, si falta con `vouchersPerTicket > 0`, el off-chain usa `["GENERAL"]`
   (`DEFAULT_VOUCHER_CODE`). Queda hasta que L3/L4 permitan elegir los
   códigos.
+
+## L2.11 (#42) · Corrida E2E en preprod (M2 y M3)
+
+Verificación completa de M2 y M3 sobre la red real de preprod con los
+validadores de L2.12 (`off-chain/carrot.deployment.json`). Los 13 criterios
+pasaron y los 6 UTxOs con scripts de referencia en la wallet de deploy
+permanecieron intactos al finalizar. Detalle de transacciones y ExUnits reales
+en [`docs/deploy/preprod.md`](../deploy/preprod.md).
+
+- **Firma de `Withdraw`.** El runner reutilizaba un estado de intentos previos
+  y enviaba el retiro con una wallet distinta al dueño guardado en el datum.
+  Koios devolvía `MissingVKeyWitnessesUTXOW` con la credencial del comprador de
+  reventa. El runner elige la wallet a partir del datum actual de la entrada y
+  verifica los firmantes requeridos por el plan antes de enviar. Las pruebas
+  Aiken `withdraw_without_signatures` y
+  `spend_withdraw_without_signature_is_rejected` cubren el requisito on-chain.
+- **Mínimo de `List`.** El campo `listed = Some(price)` amplía el datum. El
+  caso observado llevaba 1 706 760 lovelace y requería 1 732 620. El builder
+  calcula el mínimo de la continuación y conserva cualquier saldo por encima de
+  él (`off-chain/src/carrot/tx/resale.test.ts` verifica el incremento).
+- **Continuación del evento.** `MarkAbsent`, `Cancel` y `Distribute` deben
+  conservar el script de referencia del UTxO de evento. #36 incorporó la
+  preservación en el builder; la regresión en
+  `off-chain/src/carrot/tx/eventAdmin.test.ts` cubre `MarkAbsent` sin pasar
+  código explícito.
+- **Reloj de Koios.** La validez usa el tiempo del último bloque. Para Koios,
+  `chainTime` consulta `/tip` y lee `block_time`;
+  `off-chain/src/settings.test.ts` cubre ese formato y el de Blockfrost/Yaci.
+- **`CloseLot` y `Release` en red real.** Cerrar 20 lotes juntos consumió
+  14 791 862 unidades de memoria y 4 641 247 853 pasos; el SDK limita las
+  tandas a 16 lotes (`B.closeLots.batch1`: 10 226 734 mem = 58,4 % del límite,
+  3 202 062 139 pasos = 32,0 %). `B.release.batch1` con 40 escrows + 1 withdraw
+  consumió 7 319 736 mem (41,8 %) y 3 571 979 793 pasos (35,7 %), confirmando
+  en cadena real que `DEFAULT_RELEASE_MAX_INPUTS = 40` mantiene amplio margen.

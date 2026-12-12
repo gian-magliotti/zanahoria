@@ -75,3 +75,64 @@ confirma cada tanda antes de construir la próxima desde los lotes restantes.
 En el ensayo anterior, el cierre único de 20 lotes consumió 14 791 862
 unidades de memoria y 4 641 247 853 pasos. En la época 331 de preprod, los
 límites son 17 500 000 de memoria, 10 000 000 000 pasos y 16 384 bytes.
+
+### Corrida completa M2 y M3 (2026-12-12)
+
+Se verificaron los 13 criterios de M2, M3 y el cierre completo del Evento A en
+preprod (incluyendo vouchers por tipo en ronda, `List`/`Unlist`/`BuyResale` con
+fees, QR firmado, `Redeem { code, amount }` con co-firma, `Withdraw` post-fecha
+y `Burn` del par 222+100; `MarkAbsent`, 44 compras en Evento B, `Distribute`,
+`Release` en 2 tandas de 40 + 4 UTxOs con montos de §8, `CloseLots` en 2 tandas
+de 16 + 4 lotes, y cancelación + reembolsos incluido tras reventa en Evento C).
+Al finalizar, Koios confirmó que los 6 UTxOs protegidos de la wallet de deploy
+siguen intactos.
+
+- **Evento A (M2):** `46f1db02bb6b8a1c2f90e0aa24f2f88179f2f46edfc0d161faedcdd7`
+- **Evento B (M3 · 44 entradas, 20 lotes):** `a9d06e5368c004a097b4a52cabc131ab2898e87b2d33a95a6ca2d9ae`
+- **Evento C (M3 · cancelación y reembolsos):** `4544bdedd0704ab4a26527327fe285715f16873e74e897f979b0b903`
+
+Mediciones reales sumadas por transacción a partir de `tx_info` de Koios:
+
+| Paso | Redeemers | Memoria | Pasos (CPU) | Fee (tADA) | Bytes | Tx |
+|---|---:|---:|---:|---:|---:|---|
+| `fund-roles` | 0 | 0 | 0 | 0.288525 | 3025 | [`4804a7eb3ba3`](https://preprod.cardanoscan.io/transaction/4804a7eb3ba35fd79c6be0e1fd4988c0131aa2f1f79896750516b663553d9b4d) |
+| `A.create` | 1 | 530688 | 177930277 | 0.604863 | 9227 | [`1c4a8cc0343c`](https://preprod.cardanoscan.io/transaction/1c4a8cc0343c570f7fbf525b78f42a855dca7d312efa27f81db488f0d42f8223) |
+| `A.buy1` | 2 | 1140323 | 396701191 | 0.447408 | 1301 | [`12c587dc0015`](https://preprod.cardanoscan.io/transaction/12c587dc001593cada87a888ec0fc555f50f9637b146e5a5bd25335d604f0fdc) |
+| `A.buy2` | 2 | 1150437 | 399830797 | 0.449494 | 1330 | [`fa94d452d3e7`](https://preprod.cardanoscan.io/transaction/fa94d452d3e701173f38b5d177c5b7e9fad35ca351d0d1fa0ea39c9b576a727d) |
+| `A.list1` | 1 | 355385 | 124045859 | 0.302026 | 794 | [`7d4b98d5135f`](https://preprod.cardanoscan.io/transaction/7d4b98d5135f91fc18acb1feffc2660393a9d0ab77115a0cba622f716d050306) |
+| `A.unlist` | 1 | 237462 | 80929190 | 0.289737 | 740 | [`ef4959858559`](https://preprod.cardanoscan.io/transaction/ef4959858559bc384c08c5cc8afea0ec9433fc48b908bea1aa95f9677c914f92) |
+| `A.list2` | 1 | 355385 | 124045859 | 0.302026 | 794 | [`f22ec9ddd9cc`](https://preprod.cardanoscan.io/transaction/f22ec9ddd9cc0188678cfc0df1ed814cfdfcf057cb8aa8473442f019dc0d23d3) |
+| `A.buyResale` | 1 | 793042 | 286421080 | 0.410875 | 1010 | [`4fbc8bfd42d5`](https://preprod.cardanoscan.io/transaction/4fbc8bfd42d5c64525acfc1c9b0f7bad395e22dcb63b18d6c986f28b3eae4fd9) |
+| `A.redeem.merch` | 2 | 544874 | 183505921 | 0.388036 | 985 | [`316fc8670088`](https://preprod.cardanoscan.io/transaction/316fc8670088e2ec63b4b88d1336b861118f5a23a82ba824b08ad19372149765) |
+| `A.redeem.drink` | 2 | 556472 | 186095107 | 0.388231 | 970 | [`138e27e06d9d`](https://preprod.cardanoscan.io/transaction/138e27e06d9db7e2fdede626ce0cd584006562c08343d66069bb4fadbd15d8e7) |
+| `A.redeem.drink2` | 2 | 537948 | 181443077 | 0.387531 | 986 | [`a995b1e320a5`](https://preprod.cardanoscan.io/transaction/a995b1e320a5216b8a478dfb8b92d468742bcd119a442c4b14bea57d93292dc0) |
+| `A.withdraw` | 1 | 134598 | 47314365 | 0.275878 | 615 | [`1a46d2190f1b`](https://preprod.cardanoscan.io/transaction/1a46d2190f1bbc8fb39fc8639a55a2e425937aac0fab5e8aefc48d5dff9b74f8) |
+| `A.burn` | 2 | 287774 | 88671267 | 0.281608 | 570 | [`d092fcf7a93f`](https://preprod.cardanoscan.io/transaction/d092fcf7a93f4cccb717eeb72c312008703e667f173255a47058ffb248b834bd) |
+| `A.distribute` | 1 | 200660 | 74785588 | 0.490405 | 4941 | [`e7937388ef71`](https://preprod.cardanoscan.io/transaction/e7937388ef719a0e3138c665fad5b8d8bf24b312cfc28891c5d634538fb1f1ab) |
+| `A.release.batch1` | 3 | 569467 | 207224242 | 0.339013 | 799 | [`3842fe653bf3`](https://preprod.cardanoscan.io/transaction/3842fe653bf30182b3b7674633f21b54f227a226d7951250e100f4057da29e7b) |
+| `A.closeLots.batch1` | 2 | 346845 | 108215340 | 0.349981 | 600 | [`6a2f9db5a27d`](https://preprod.cardanoscan.io/transaction/6a2f9db5a27d6fb75b2a9a5e1cb95464b3c99dabdea7a32fc8d231a79754fa67) |
+| `B.create` | 1 | 2252033 | 751785389 | 0.848256 | 11561 | [`b539713dafa3`](https://preprod.cardanoscan.io/transaction/b539713dafa3c877d7ae65a688999825e02f95bee664850a8b1a85e419134e97) |
+| `B.markAbsent` | 1 | 227660 | 83815356 | 0.494550 | 4985 | [`f2d7ce054c77`](https://preprod.cardanoscan.io/transaction/f2d7ce054c774b22b38a75ba1b69329ab84f649ce4890af95790069d61ca6e80) |
+| `B.bulk.sample` (1 de 44) | 2 | 1055302 | 368200355 | 0.438996 | 1268 | [`45c8cd45d850`](https://preprod.cardanoscan.io/transaction/45c8cd45d8500240f4fb39e497dcd31b545f46848e93ee28073f72728c78eb4b) |
+| `B.distribute` | 1 | 204554 | 76953880 | 0.489862 | 4920 | [`e80911f81e85`](https://preprod.cardanoscan.io/transaction/e80911f81e8552050dd044674f4f95195a580e49bc7048bd1ac16a65acafd99d) |
+| `B.release.batch1` (40 escrows) | 41 | 7319736 | 3571979793 | 1.059058 | 2801 | [`8548bd25944c`](https://preprod.cardanoscan.io/transaction/8548bd25944ca2ad6c6bdbe24eab74e52f82e4cfb88ae5f06b74700d036e6ab0) |
+| `B.release.batch2` (4 escrows) | 5 | 682362 | 253424280 | 0.350574 | 841 | [`c4dcf3b8e0a6`](https://preprod.cardanoscan.io/transaction/c4dcf3b8e0a61c64efa90d81abb39b6bf7167a43512144b3a9252a71889f8ee8) |
+| `B.closeLots.batch1` (16 lotes) | 17 | 10226734 | 3202062139 | 1.176909 | 1368 | [`8dd7a2cc322b`](https://preprod.cardanoscan.io/transaction/8dd7a2cc322b89fa31fe87a14f1d0f227cfb63f125828231b3911166f2c16de0) |
+| `B.closeLots.batch2` (4 lotes) | 5 | 1376854 | 424784773 | 0.437517 | 717 | [`d07aeaf98717`](https://preprod.cardanoscan.io/transaction/d07aeaf98717a4baac7fc340f3124bf1531592bac01d3017b6dd06c8a6a02af7) |
+| `C.create` | 1 | 554938 | 186957286 | 0.609773 | 9292 | [`e50be7e7e5a4`](https://preprod.cardanoscan.io/transaction/e50be7e7e5a4d96a94e5da5ae2ab6aef10ca5fade42a0ec197d429a83567f8a6) |
+| `C.buy1` | 2 | 1090869 | 378844472 | 0.443223 | 1300 | [`af3739f060eb`](https://preprod.cardanoscan.io/transaction/af3739f060eb6cb5c35b88524ae89aea256babd8eeb8c2b541b92ae5b011ac88) |
+| `C.buy2` | 2 | 1090869 | 378844472 | 0.443223 | 1300 | [`13fcaa1033f1`](https://preprod.cardanoscan.io/transaction/13fcaa1033f10a1a4f607a49b37abc44a050e9d229f70b1e1254e9b59168cb78) |
+| `C.buy3` | 2 | 1090869 | 378844472 | 0.443267 | 1301 | [`4fda9ee4be38`](https://preprod.cardanoscan.io/transaction/4fda9ee4be384e08810dee0fa0f4d5e1c563bc569856fb49636dc9aff1017cb2) |
+| `C.list` | 1 | 359579 | 126671336 | 0.302457 | 794 | [`0052e3d91bcc`](https://preprod.cardanoscan.io/transaction/0052e3d91bcc5e4a81613a8bfb7614072092c93393b881cb1831fc74d3c5634f) |
+| `C.buyResale` | 1 | 774598 | 275789626 | 0.409044 | 1010 | [`6693e2d1bca1`](https://preprod.cardanoscan.io/transaction/6693e2d1bca1c0812cf21f763046765eb125fd55fb507ef50dc8e615bd5a0d68) |
+| `C.cancel` | 1 | 212221 | 77745817 | 0.490361 | 4920 | [`6551869d9994`](https://preprod.cardanoscan.io/transaction/6551869d9994f39710a48c600d27e86d6c0a52e7d4d6c8ad490250270db63fa3) |
+| `C.refund.resold` | 2 | 442714 | 144611284 | 0.405528 | 714 | [`606e17a7bf20`](https://preprod.cardanoscan.io/transaction/606e17a7bf20d60d54b51238b8cb7e3002753e589d254075f474ea1421143bf5) |
+| `C.refund.locked` | 2 | 442714 | 144611284 | 0.405528 | 714 | [`4abf4c760442`](https://preprod.cardanoscan.io/transaction/4abf4c7604424beaea70fa8d7c4c84cfbf3b733d72fe0800368b7951d30653c8) |
+| `C.withdraw.cancelled` | 1 | 226729 | 74433513 | 0.347514 | 657 | [`94d14ae1c7df`](https://preprod.cardanoscan.io/transaction/94d14ae1c7dfbf00162506fdcc79802b06a66b2ac9977beb200fb64a8ea75906) |
+| `C.refund.wallet` | 1 | 168424 | 55189665 | 0.294263 | 560 | [`e87c1163c4dd`](https://preprod.cardanoscan.io/transaction/e87c1163c4dd358ad782ec99dd25eca176ba41b752a12cc9119303ca21a969ff) |
+| `C.burn.afterRefund` | 2 | 293570 | 87084768 | 0.282488 | 582 | [`42860798adf1`](https://preprod.cardanoscan.io/transaction/42860798adf1d8f8d486696227204b619888c6d024c19b457524189d453383f6) |
+| `C.closeLots.batch1` (2 lotes) | 3 | 590416 | 182082015 | 0.369889 | 612 | [`d6d304ebe10b`](https://preprod.cardanoscan.io/transaction/d6d304ebe10bfd80b351bb5044b3811d3b142074820befdd0277924314f9ae0d) |
+
+Márgenes reales medidos en las tandas grandes respecto de los límites de protocolo de preprod (17 500 000 mem / 10 000 000 000 pasos / 16 384 B):
+- `B.release.batch1` (40 escrows + 1 withdraw): **41,8 % mem**, **35,7 % pasos**, **17,1 % tamaño**.
+- `B.closeLots.batch1` (16 lotes + 1 mint): **58,4 % mem**, **32,0 % pasos**, **8,3 % tamaño**.
