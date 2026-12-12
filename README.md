@@ -111,30 +111,43 @@ cp web/.env.example web/.env.local   # network and chain provider (Koios works w
 just frontend                        # then open http://localhost:3000
 ```
 
-Until the preprod deployment below is done, the app runs on an in-memory demo
-chain and offers demo identities on the sign-in page. Setup details are in
+By default the app runs on an in-memory demo chain with demo identities on the
+sign-in page. To use the preprod deployment below with a browser wallet, set
+`NEXT_PUBLIC_CARROT_CHAIN=real` in `web/.env.local`. Setup details are in
 [Run the app](#run-the-app).
 
 ### Preprod deployment
 
-> **Pending.** The validators are not deployed to preprod yet. The values below
-> are filled in from `carrot.deployment.json` once `just -f off-chain/Justfile deploy`
-> runs on preprod.
+Carrot is deployed on **preprod** (network id 0). The values below were checked
+against the chain through [Koios](https://koios.rest) and recomputed from the
+current blueprint and [`off-chain/carrot.deployment.json`](off-chain/carrot.deployment.json).
+[`docs/deploy/preprod.md`](docs/deploy/preprod.md) lists the deployment
+transactions and the reference-script UTxOs.
 
-| Item | Value |
+| Script | Hash / policy ID | Address |
+|---|---|---|
+| Platform Settings (contracts-library) | NFT policy `d7563a73f2d27afc368a0b039f3be77de19022557eeb469c1b3da603`, token `settings` | `addr_test1wrt4vwnn7tf84lpk3g9s88emua77rypz24lwk35urv76vqchg8wxy` |
+| `event` | `9237a3361d9aff272c63cb37f56386a21f4e5d64d2fc4d35054eac1f` | `addr_test1wzfr0gekrkd07fevv09n0atrs63p7njavnf0cnf4q482c8cyu3wx9` |
+| `lot` | `a747df0e0146afaf5f2b094f3ecae22c370154958da11f11997bebfd` | `addr_test1wzn50hcwq9r2lt6l9vy570k2ugkrwq25jkx6z8c3n9a7hlglm5gzq` |
+| `tickets` | `461286b3e1a21d658a398a55a3464a7d22f7c76fe6c88af888e068c9` | `addr_test1wprp9p4nux3p6ev28x99tg6xff7j9a78dlnv3zhc3rsx3jgqp2hpy` |
+| `ticket_reference` | `4e5421307418a32cf6bf41ca527d67387648d5125ddbd10c91eac057` | `addr_test1wp89ggfswsv2xt8khaqu55navuu8vjx4zfwah5gvj84vq4cht3gmp` |
+| `escrow` | `fa6363652f012b69afbdc9b303cdc803d0505237bb095b31c35c8ede` | `addr_test1wraxxcm99uqjk6d0hhymxq7deqpaq5zjx7asjke3cdwgahst2783n` |
+| `escrow` stake credential (registered) | same as `escrow` | `stake_test17raxxcm99uqjk6d0hhymxq7deqpaq5zjx7asjke3cdwgahstzqlxe` |
+| `event_policy` | one policy ID per event | none: it is a minting policy |
+
+`event_policy` is parameterized by the event's seed UTxO and the `event` and
+`lot` hashes, so every event has its own policy ID. Events created on preprod
+so far:
+
+| Event policy ID | Created (UTC) |
 |---|---|
-| Platform Settings NFT policy ID | pending |
-| Platform Settings address | pending |
-| `event` script address | pending |
-| `lot` script address | pending |
-| `tickets` script address | pending |
-| `ticket_reference` script address | pending |
-| `escrow` script address | pending |
-| `escrow` stake address | pending |
-| Demo event policy ID (`event_policy`) | pending |
+| `73c5cf17e36b9b670bf9014d45b275e3ab2075a5c65e4b8e632606d6` | 2026-12-12 19:57 |
+| `aeaa39119f2bec3fb7c31159c48cce60f8e395171e12d1d7577470ae` | 2026-12-12 20:05 |
+| `36c453c2775bb16901ab48cdaec934decb6317275640bc91626d852f` | 2026-12-12 20:08 |
 
-`event_policy` is parameterized by a seed UTxO, so every event has its own
-policy ID; the table lists the demo event's.
+The platform runs with `fee_bp = 250`, `fee_fixed = 0`, `resale_fee_bp = 100`
+and sales not paused. Any of these can be looked up on
+[Cardanoscan preprod](https://preprod.cardanoscan.io).
 
 ## Team
 
@@ -225,7 +238,7 @@ just frontend        # builds backend + web, then serves http://localhost:3000 (
 ```
 
 - Config: copy `web/.env.example` to `web/.env.local`. It holds the network, the chain provider key (Koios or Blockfrost) and the optional UTXOS project id for Google/email sign-in.
-- Until the off-chain SDK talks to preprod, the app runs on the SDK's in-memory mock chain (`NEXT_PUBLIC_CARROT_CHAIN=mock`) and offers demo identities on the sign-in page.
+- By default the app runs on the SDK's in-memory mock chain (`NEXT_PUBLIC_CARROT_CHAIN=mock`) and offers demo identities on the sign-in page. `NEXT_PUBLIC_CARROT_CHAIN=real` builds and submits real transactions against the preprod deployment, with a CIP-30 wallet (or UTXOS sign-in) and the chain provider set in the same file.
 - Database: embedded Postgres (PGlite) by default; `docker compose up -d` plus `DATABASE_URL` uses a real Postgres.
 - End-to-end tests of the portals: `just -f web/Justfile e2e` (Playwright).
 
@@ -333,7 +346,8 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks are reached through [Koios](https://koios.rest); a `KOIOS_API_KEY` (e.g. free tier) is optional and only raises the rate limit — set it in `off-chain/.env.local`.
+The preprod deployment and `just frontend` target **preprod** (`just frontend`
+sets `CARDANO_NETWORK=preprod` for the API). To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks are reached through [Koios](https://koios.rest); a `KOIOS_API_KEY` (e.g. free tier) is optional and only raises the rate limit — set it in `off-chain/.env.local`.
 
 ### Contributing
 
