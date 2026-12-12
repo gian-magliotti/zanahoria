@@ -38,6 +38,11 @@ export interface CarrotClient {
   createEvent(input: CreateEventInput): Promise<TxPlan & { eventPolicy: PolicyId }>;
   buyTicket(eventPolicy: PolicyId, buyer: Party): Promise<TxPlan & { number: number }>;
   markAbsent(eventPolicy: PolicyId, staffPkh: VerificationKeyHash): Promise<TxPlan>;
+  updateVouchers(
+    eventPolicy: PolicyId,
+    vouchers: string[],
+    amount: number,
+  ): Promise<TxPlan>;
   cancelEvent(eventPolicy: PolicyId): Promise<TxPlan>;
   distribute(eventPolicy: PolicyId): Promise<TxPlan>;
   releaseNextBatch(eventPolicy: PolicyId): Promise<TxPlan | null>;
@@ -50,6 +55,7 @@ export interface CarrotClient {
     number: number,
     amount: number,
     staffPkh: VerificationKeyHash,
+    code?: string,
   ): Promise<TxPlan>;
   withdrawTicket(eventPolicy: PolicyId, number: number): Promise<TxPlan>;
   burnTicket(eventPolicy: PolicyId, number: number): Promise<TxPlan>;

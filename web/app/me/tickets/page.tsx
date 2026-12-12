@@ -1,4 +1,5 @@
 "use client";
+import { api } from "zanahoria-shared";
 import Link from "next/link";
 import { RequireLogin } from "@/components/require-login";
 import { TicketHistory } from "@/components/ticket-history";
@@ -44,11 +45,17 @@ function MyTickets() {
                 badges={
                   <>
                     <StatusBadge status={t.eventStatus} />
-                    {t.vouchers > 0 && (
-                      <span className="badge">
-                        {t.vouchers} voucher{t.vouchers === 1 ? "" : "s"}
-                      </span>
-                    )}
+                    {t.voucherTypes.length > 0
+                      ? t.voucherTypes.map((v) => (
+                          <span key={v.code} className="badge">
+                            {v.amount} × {api.decodeVoucherLabel(v.code)}
+                          </span>
+                        ))
+                      : t.vouchers > 0 && (
+                          <span className="badge">
+                            {t.vouchers} voucher{t.vouchers === 1 ? "" : "s"}
+                          </span>
+                        )}
                     {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
                   </>
                 }

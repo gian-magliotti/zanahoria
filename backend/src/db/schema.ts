@@ -92,6 +92,7 @@ export const redemptionRequests = pgTable(
     ownerPkh: text("owner_pkh").notNull(),
     staffPkh: text("staff_pkh").notNull(),
     amount: integer("amount").notNull(),
+    voucherCode: text("voucher_code"),
     unsignedTx: text("unsigned_tx").notNull(),
     ownerWitness: text("owner_witness").notNull().default(""),
     bodyHash: text("body_hash").notNull(),

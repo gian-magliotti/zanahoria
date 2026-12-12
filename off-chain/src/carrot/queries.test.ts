@@ -19,10 +19,14 @@ import {
   getTicketsByOwner,
   listEvents,
   type QueryAddresses,
+  readVouchersFromUtxos,
 } from "./queries.js";
 
-/** The voucher type of the fixtures: "VOUCHER_DRINK" (L2.12). */
-const DRINK_VOUCHER = voucherTokenName("4452494e4b");
+/** Voucher types of the fixtures: "VOUCHER_DRINK" and "VOUCHER_MERCH" (L2.12). */
+const DRINK_CODE = "4452494e4b";
+const MERCH_CODE = "4d45524348";
+const DRINK_VOUCHER = voucherTokenName(DRINK_CODE);
+const MERCH_VOUCHER = voucherTokenName(MERCH_CODE);
 
 const ADDRESSES: QueryAddresses = {
   eventAddress: "addr_test1w_event",
@@ -163,6 +167,7 @@ function makeFixtureFetcher(): IFetcher {
           { unit: "lovelace", quantity: "2000000" },
           { unit: POLICY_E + userTokenName(1), quantity: "1" },
           { unit: POLICY_E + DRINK_VOUCHER, quantity: "2" },
+          { unit: POLICY_E + MERCH_VOUCHER, quantity: "1" },
         ],
         encodeTicketDatum(TICKET_1).cbor,
       ),
@@ -222,11 +227,36 @@ describe("Carrot chain queries (L3.6)", () => {
 
     expect(owner1.map((t) => t.number).sort()).toEqual([1, 3]);
     expect(owner2).toHaveLength(1);
+    expect(owner2[0]!.vouchers).toEqual([]);
     expect(owner2[0]!.vouchersRemaining).toBe(0);
 
     const t1 = await getTicket(fetcher, ADDRESSES, POLICY_E, 1);
-    expect(t1?.vouchersRemaining).toBe(2);
+    expect(t1?.vouchers).toEqual([
+      { code: DRINK_CODE, amount: 2 },
+      { code: MERCH_CODE, amount: 1 },
+    ]);
+    expect(t1?.vouchersRemaining).toBe(3);
     expect(t1?.suspicious).toBe(false);
+
+    // Wallet-level voucher aggregation across multiple withdrawn UTxOs
+    const walletBalances = readVouchersFromUtxos(
+      [
+        makeUtxo("addr_test1_wallet", 0, [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit: POLICY_E + DRINK_VOUCHER, quantity: "1" },
+        ]),
+        makeUtxo("addr_test1_wallet", 1, [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit: POLICY_E + DRINK_VOUCHER, quantity: "2" },
+          { unit: POLICY_E + MERCH_VOUCHER, quantity: "1" },
+        ]),
+      ],
+      POLICY_E,
+    );
+    expect(walletBalances).toEqual([
+      { code: DRINK_CODE, amount: 3 },
+      { code: MERCH_CODE, amount: 1 },
+    ]);
   });
 
   it("marks tickets with inconsistent datum as suspicious and excludes them from getListedTickets (EC-L2-14)", async () => {

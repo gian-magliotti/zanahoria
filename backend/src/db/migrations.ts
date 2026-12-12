@@ -171,4 +171,14 @@ ALTER TABLE event_images ADD PRIMARY KEY (event_policy);
 ALTER TABLE events DROP COLUMN ticket_image_url;
 `,
   },
+  {
+    // Typed vouchers (L2.12): store the hex voucher code on each redemption request.
+    id: "0006_redemption_voucher_code",
+    up: `
+ALTER TABLE redemption_requests ADD COLUMN voucher_code text;
+`,
+    down: `
+ALTER TABLE redemption_requests DROP COLUMN voucher_code;
+`,
+  },
 ];

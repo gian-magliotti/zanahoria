@@ -7,6 +7,7 @@ import {
   ResalePriceExceedsCapError,
   SoldOutError,
   TicketListedError,
+  ValidationError,
 } from "zanahoria-shared/domain";
 
 import { createMockCarrotClient } from "./mock.js";
@@ -194,5 +195,125 @@ describe("createMockCarrotClient (L3.1 contract)", () => {
     await expect(
       client.burnTicket(created.eventPolicy, bought.number),
     ).rejects.toThrow(RefundPendingError);
+  });
+
+  it("assigns typed vouchers round-robin (full cycle, repeats, zero-voucher) and redeems per type (L2.12)", async () => {
+    const now = 1_800_000_000_000;
+    const client = createMockCarrotClient({ now: () => now });
+    const DRINK = Buffer.from("DRINK").toString("hex");
+    const MERCH = Buffer.from("MERCH").toString("hex");
+    const VIP = Buffer.from("VIP").toString("hex");
+
+    // 1. Full round-robin cycle with repeats: ["DRINK", "DRINK", "MERCH"], 1 per ticket across 6 tickets
+    const ev1 = await client.createEvent({
+      organizer: PKH_ORG,
+      currency: ADA_CURRENCY,
+      ticketPrice: 10_000_000n,
+      maxResaleSurcharge: 1_000,
+      resaleFee: 500,
+      maxTickets: 6,
+      lotCount: 1,
+      vouchersPerTicket: 1,
+      vouchers: [DRINK, DRINK, MERCH],
+      staff: [{ pkh: PKH_STAFF, payment: { kind: "Percentage", bp: 1_000 } }],
+      eventDate: now + 86_400_000,
+      distributionDate: now + 172_800_000,
+    });
+    await client.submit(ev1.unsignedTxHex);
+
+    const expectedCycle = [DRINK, DRINK, MERCH, DRINK, DRINK, MERCH];
+    for (let i = 0; i < 6; i++) {
+      const buy = await client.buyTicket(ev1.eventPolicy, { pkh: PKH_BUYER_1 });
+      await client.submit(buy.unsignedTxHex);
+      const t = await client.getTicket(ev1.eventPolicy, buy.number);
+      expect(t?.vouchers).toEqual([{ code: expectedCycle[i], amount: 1 }]);
+      expect(t?.vouchersRemaining).toBe(1);
+    }
+
+    // Ticket #1 holds DRINK only -> redeeming MERCH (a code it doesn't have) fails
+    await expect(
+      client.buildRedeem(ev1.eventPolicy, 1, 1, PKH_STAFF, MERCH),
+    ).rejects.toThrow(ValidationError);
+
+    // 2. Multiple voucher types on one ticket + updateVouchers mid-sale
+    const ev2 = await client.createEvent({
+      organizer: PKH_ORG,
+      currency: ADA_CURRENCY,
+      ticketPrice: 10_000_000n,
+      maxResaleSurcharge: 1_000,
+      resaleFee: 500,
+      maxTickets: 4,
+      lotCount: 1,
+      vouchersPerTicket: 2,
+      vouchers: [DRINK, DRINK, MERCH],
+      staff: [{ pkh: PKH_STAFF, payment: { kind: "Percentage", bp: 1_000 } }],
+      eventDate: now + 86_400_000,
+      distributionDate: now + 172_800_000,
+    });
+    await client.submit(ev2.unsignedTxHex);
+
+    // Ticket #1 gets DRINK:2; Ticket #2 gets DRINK:1, MERCH:1
+    const b1 = await client.buyTicket(ev2.eventPolicy, { pkh: PKH_BUYER_1 });
+    await client.submit(b1.unsignedTxHex);
+    const b2 = await client.buyTicket(ev2.eventPolicy, { pkh: PKH_BUYER_1 });
+    await client.submit(b2.unsignedTxHex);
+
+    expect((await client.getTicket(ev2.eventPolicy, 1))?.vouchers).toEqual([
+      { code: DRINK, amount: 2 },
+    ]);
+    expect((await client.getTicket(ev2.eventPolicy, 2))?.vouchers).toEqual([
+      { code: DRINK, amount: 1 },
+      { code: MERCH, amount: 1 },
+    ]);
+
+    // Multi-type ticket #2: omitting code throws ValidationError
+    await expect(
+      client.buildRedeem(ev2.eventPolicy, 2, 1, PKH_STAFF),
+    ).rejects.toThrow(ValidationError);
+
+    // Redeem MERCH leaves DRINK intact
+    const rMerch = await client.buildRedeem(ev2.eventPolicy, 2, 1, PKH_STAFF, MERCH);
+    await client.submit(rMerch.unsignedTxHex);
+    const t2After = await client.getTicket(ev2.eventPolicy, 2);
+    expect(t2After?.vouchers).toEqual([{ code: DRINK, amount: 1 }]);
+    expect(t2After?.vouchersRemaining).toBe(1);
+
+    // UpdateVouchers mid-sale to [VIP], amount=2 -> future ticket #3 gets VIP:2, existing untouched
+    await expect(
+      client.updateVouchers(ev2.eventPolicy, [], 2),
+    ).rejects.toThrow(ValidationError);
+    const upd = await client.updateVouchers(ev2.eventPolicy, [VIP], 2);
+    await client.submit(upd.unsignedTxHex);
+
+    const b3 = await client.buyTicket(ev2.eventPolicy, { pkh: PKH_BUYER_2 });
+    await client.submit(b3.unsignedTxHex);
+    expect((await client.getTicket(ev2.eventPolicy, 3))?.vouchers).toEqual([
+      { code: VIP, amount: 2 },
+    ]);
+
+    // 3. Zero-voucher event
+    const ev0 = await client.createEvent({
+      organizer: PKH_ORG,
+      currency: ADA_CURRENCY,
+      ticketPrice: 10_000_000n,
+      maxResaleSurcharge: 1_000,
+      resaleFee: 500,
+      maxTickets: 2,
+      lotCount: 1,
+      vouchersPerTicket: 0,
+      vouchers: [],
+      staff: [{ pkh: PKH_STAFF, payment: { kind: "Percentage", bp: 1_000 } }],
+      eventDate: now + 86_400_000,
+      distributionDate: now + 172_800_000,
+    });
+    await client.submit(ev0.unsignedTxHex);
+    const b0 = await client.buyTicket(ev0.eventPolicy, { pkh: PKH_BUYER_1 });
+    await client.submit(b0.unsignedTxHex);
+    const t0 = await client.getTicket(ev0.eventPolicy, 1);
+    expect(t0?.vouchers).toEqual([]);
+    expect(t0?.vouchersRemaining).toBe(0);
+    await expect(
+      client.buildRedeem(ev0.eventPolicy, 1, 1, PKH_STAFF),
+    ).rejects.toThrow(ValidationError);
   });
 });

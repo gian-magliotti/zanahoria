@@ -35,6 +35,7 @@ import {
   findSettingsUtxo,
   LANGUAGE_VERSION,
 } from "../blueprint.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 import {
   decodeEventDatum,
   decodeTicketDatum,
@@ -325,7 +326,7 @@ export async function buildListTicketTx(input: {
   });
   return new TxBuilder({ network: input.network, provider: input.provider }).build(
     parts,
-    { payer: input.wallet },
+    { payer: protectReferenceScriptsWallet(input.wallet) },
   );
 }
 
@@ -352,7 +353,7 @@ export async function buildUnlistTicketTx(input: {
   });
   return new TxBuilder({ network: input.network, provider: input.provider }).build(
     parts,
-    { payer: input.wallet },
+    { payer: protectReferenceScriptsWallet(input.wallet) },
   );
 }
 
@@ -397,6 +398,6 @@ export async function buildBuyResaleTx(input: {
   const built = await new TxBuilder({
     network: input.network,
     provider: input.provider,
-  }).build(parts, { payer: input.wallet });
+  }).build(parts, { payer: protectReferenceScriptsWallet(input.wallet) });
   return { built, quote };
 }

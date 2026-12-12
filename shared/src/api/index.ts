@@ -100,6 +100,8 @@ export const eventDto = z.object({
   maxTickets: z.number().nullable(),
   soldCount: z.number().nullable(),
   vouchersPerTicket: z.number().nullable(),
+  /** Event voucher codes (lowercase hex, L2.12). */
+  vouchers: z.array(z.string()).default([]),
   resaleFee: z.number().nullable(),
   maxResaleSurcharge: z.number().nullable(),
   eventDate: z.number().nullable(),
@@ -135,6 +137,12 @@ export type StaffViewDto = z.infer<typeof staffViewDto>;
 export const ticketStatus = z.enum(["locked", "listed", "resold", "retired", "burned"]);
 export type TicketStatus = z.infer<typeof ticketStatus>;
 
+export const voucherBalanceDto = z.object({
+  code: z.string(),
+  amount: z.number().int().min(0),
+});
+export type VoucherBalanceDto = z.infer<typeof voucherBalanceDto>;
+
 export const ticketDto = z.object({
   eventPolicy: policy,
   eventName: z.string().nullable(),
@@ -145,7 +153,10 @@ export const ticketDto = z.object({
   listed: lovelace.nullable(),
   originalPrice: lovelace,
   maxPrice: lovelace,
+  /** Total remaining vouchers across all types. */
   vouchers: z.number(),
+  /** Per-type voucher balances remaining on the ticket (L2.12). */
+  voucherTypes: z.array(voucherBalanceDto).default([]),
   resaleClose: z.number(),
   withdrawFrom: z.number(),
   eventStatus,
@@ -206,15 +217,43 @@ export const checkInBatchResult = z.object({
 });
 export type CheckInBatchResult = z.infer<typeof checkInBatchResult>;
 
-// ---------- voucher redemption (D-16) ----------
-// The guest shows a QR with REDEEM_PREFIX + amount + their signed ticket QR;
-// the bartender scans it, the guest approves (signs) on their phone, the
-// bartender co-signs and submits.
+// ---------- voucher redemption (D-16, L2.12) ----------
+// The guest shows a QR with REDEEM_PREFIX + amount (+ optional hex voucherCode) +
+// their signed ticket QR; the bartender scans it, the guest approves (signs) on
+// their phone, the bartender co-signs and submits.
 export const REDEEM_PREFIX = "carrot-redeem:";
-export const redeemCode = (amount: number, ticketQr: string): string => `${REDEEM_PREFIX}${amount}:${ticketQr}`;
-export function parseRedeemCode(code: string): { amount: number; ticketQr: string } | null {
-  const m = /^carrot-redeem:([1-9]\d{0,2}):(\S+)$/.exec(code.trim());
-  return m ? { amount: Number(m[1]), ticketQr: m[2]! } : null;
+export const redeemCode = (amount: number, ticketQr: string, voucherCode?: string): string =>
+  voucherCode ? `${REDEEM_PREFIX}${amount}:${voucherCode}:${ticketQr}` : `${REDEEM_PREFIX}${amount}:${ticketQr}`;
+export function parseRedeemCode(code: string): { amount: number; voucherCode: string | null; ticketQr: string } | null {
+  const trimmed = code.trim();
+  const typed = /^carrot-redeem:([1-9]\d{0,2}):((?:[0-9a-f]{2}){1,16}):(\S+)$/.exec(trimmed);
+  if (typed) {
+    return { amount: Number(typed[1]), voucherCode: typed[2]!, ticketQr: typed[3]! };
+  }
+  const legacy = /^carrot-redeem:([1-9]\d{0,2}):(\S+)$/.exec(trimmed);
+  return legacy ? { amount: Number(legacy[1]), voucherCode: null, ticketQr: legacy[2]! } : null;
+}
+
+/** Encode a UTF-8 voucher label (e.g. "DRINK") to lowercase hex. */
+export function encodeVoucherCode(label: string): string {
+  const bytes = new TextEncoder().encode(label.trim());
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Decode a hex voucher code (e.g. "4452494e4b") to a readable label ("DRINK"). */
+export function decodeVoucherLabel(codeHex: string): string {
+  if (!/^([0-9a-f]{2})+$/.test(codeHex)) return codeHex;
+  try {
+    const bytes = new Uint8Array(codeHex.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = parseInt(codeHex.slice(i * 2, i * 2 + 2), 16);
+    }
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (/^[\x20-\x7e\u00a0-\uffff]+$/.test(text)) return text;
+  } catch {
+    // non-UTF8 bytes: fall back to hex
+  }
+  return codeHex;
 }
 
 export const redemptionStatus = z.enum(["awaiting_owner", "pending", "taken", "submitted", "expired", "cancelled"]);
@@ -239,6 +278,8 @@ export const redemptionDto = z.object({
   ownerPkh: pkh,
   staffPkh: pkh,
   amount: z.number(),
+  /** Hex voucher code being redeemed, or null for legacy/untyped requests (L2.12). */
+  voucherCode: z.string().nullable().default(null),
   unsignedTx: z.string(),
   ownerWitness: z.string(),
   bodyHash: z.string(),
@@ -265,6 +306,7 @@ export const CHAIN_RPC_METHODS = [
   "createEvent",
   "buyTicket",
   "markAbsent",
+  "updateVouchers",
   "cancelEvent",
   "distribute",
   "releaseNextBatch",

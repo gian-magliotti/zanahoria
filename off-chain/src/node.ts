@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  deserializeAddress,
   type KoiosProvider,
   MeshWallet,
   type NetworkInput,
@@ -218,6 +219,16 @@ export async function createWalletFromEnv(env: CarrotEnv): Promise<{
   return { wallet, provider };
 }
 
+/** Generate a fresh 24-word mnemonic (devnet/testing helper). */
+export function brewMnemonic(): string[] {
+  return MeshWallet.brew() as string[];
+}
+
+/** Extract the 28-byte payment pubKeyHash (hex) from a bech32 Cardano address. */
+export function addressPubKeyHash(address: string): string {
+  return deserializeAddress(address).pubKeyHash;
+}
+
 /**
  * Wire up the provider, wallet, resolved network, and `CarrotPlatform` from
  * a persisted `CarrotDeployment`.
@@ -326,20 +337,30 @@ export async function topupOnDevnet(
   address: string,
   ada: string,
   maxAttempts = 6,
+  attemptTimeoutMs = 20_000,
 ): Promise<boolean> {
   if (provider instanceof YaciProvider) {
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await provider.addressTopup(address, ada);
+        await Promise.race([
+          provider.addressTopup(address, ada),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`Yaci faucet topup timed out after ${attemptTimeoutMs}ms`)),
+              attemptTimeoutMs,
+            );
+          }),
+        ]);
         return true;
       } catch (err) {
         lastError = err;
         if (attempt < maxAttempts) {
-          // Parallel tests hitting Yaci's single-UTxO faucet can get HTTP 500
-          // until the previous faucet tx confirms in the next 1s block.
           await wait(2_000 + Math.floor(Math.random() * 1_500));
         }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
     }
     throw lastError;

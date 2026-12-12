@@ -100,7 +100,9 @@ describe.runIf(canRun)("buyTicket devnet integration (L3.8 / M1)", () => {
         ticketsAddress: scripts.tickets.address,
       };
 
-      // 2. Create Event (maxTickets=3, lotCount=3)
+      // 2. Create Event (maxTickets=3, lotCount=3) with typed vouchers round-robin (L2.12)
+      const DRINK = Buffer.from("DRINK").toString("hex");
+      const MERCH = Buffer.from("MERCH").toString("hex");
       const now = await chainTime(provider);
       const eventInput: CreateEventInput = {
         organizer: pubKeyHash,
@@ -111,6 +113,7 @@ describe.runIf(canRun)("buyTicket devnet integration (L3.8 / M1)", () => {
         maxTickets: 3,
         lotCount: 3,
         vouchersPerTicket: 1,
+        vouchers: [DRINK, DRINK, MERCH],
         staff: [],
         eventDate: now + 3_600_000,
         distributionDate: now + 7_200_000,
@@ -148,8 +151,14 @@ describe.runIf(canRun)("buyTicket devnet integration (L3.8 / M1)", () => {
       const ev = await getEvent(provider, queryAddrs, created.eventPolicy);
       expect(ev?.soldCount).toBe(3);
 
-      const owned = await getTicketsByOwner(provider, queryAddrs, pubKeyHash);
-      expect(owned.filter((t) => t.eventPolicy === created.eventPolicy)).toHaveLength(3);
+      const owned = (await getTicketsByOwner(provider, queryAddrs, pubKeyHash))
+        .filter((t) => t.eventPolicy === created.eventPolicy)
+        .sort((a, b) => a.number - b.number);
+      expect(owned).toHaveLength(3);
+      // Round-robin ["DRINK", "DRINK", "MERCH"] with 1 voucher/ticket: #1 DRINK, #2 DRINK, #3 MERCH
+      expect(owned[0]!.vouchers).toEqual([{ code: DRINK, amount: 1 }]);
+      expect(owned[1]!.vouchers).toEqual([{ code: DRINK, amount: 1 }]);
+      expect(owned[2]!.vouchers).toEqual([{ code: MERCH, amount: 1 }]);
 
       // 4. Fourth buy -> SoldOutError
       await expect(

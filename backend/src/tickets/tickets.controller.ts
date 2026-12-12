@@ -40,6 +40,7 @@ export class TicketsService {
       originalPrice: t.originalPrice.toString(),
       maxPrice: t.maxPrice.toString(),
       vouchers: t.vouchersRemaining,
+      voucherTypes: t.vouchers,
       resaleClose: t.resaleClose,
       withdrawFrom: t.withdrawFrom,
       eventStatus,

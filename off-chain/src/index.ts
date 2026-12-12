@@ -22,6 +22,7 @@ export * from "./carrot/scripts.js";
 export * from "./carrot/tx/buyTicket.js";
 export * from "./carrot/tx/createEvent.js";
 export * from "./carrot/tx/eventAdmin.js";
+export * from "./carrot/tx/payer.js";
 export * from "./carrot/tx/release.js";
 export * from "./carrot/tx/resale.js";
 export * from "./carrot/tx/tickets.js";

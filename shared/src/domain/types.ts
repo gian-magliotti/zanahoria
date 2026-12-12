@@ -156,7 +156,17 @@ export type StaffView = {
   estimatedPayout: Lovelace;
 };
 
+/** Remaining balance of a single voucher type on a ticket or wallet (L2.12). */
+export type VoucherBalance = {
+  /** Lowercase hex voucher code (1 to 16 bytes). */
+  code: string;
+  amount: number;
+};
+
 export type TicketView = TicketDatum & {
+  /** Per-type voucher balances remaining on the ticket (L2.12). */
+  vouchers: VoucherBalance[];
+  /** Total remaining vouchers across all types (`sum(vouchers.amount)`). */
   vouchersRemaining: number;
   /** True when datum fields disagree with the authoritative EventDatum (EC-L2-14). */
   suspicious: boolean;

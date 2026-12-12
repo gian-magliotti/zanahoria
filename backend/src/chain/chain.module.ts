@@ -5,6 +5,7 @@ import { createMockCarrotClient, type MockCarrotClient } from "zanahoria-off-cha
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
 import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE } from "../tokens.js";
+import { ChainController } from "./chain.controller.js";
 import { createRealClient, realClientOptions } from "./real-client.js";
 import { MockChainLog, type TicketEventSource } from "./ticket-events.js";
 
@@ -58,6 +59,7 @@ export class ChainModule {
     const providers = chainProviders(over);
     return {
       module: ChainModule,
+      controllers: [ChainController],
       providers,
       exports: [CARROT_CLIENT, TICKET_EVENT_SOURCE, MOCK_ADMIN],
     };

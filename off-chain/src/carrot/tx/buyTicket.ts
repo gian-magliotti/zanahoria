@@ -40,6 +40,7 @@ import {
   findSettingsUtxo,
   LANGUAGE_VERSION,
 } from "../blueprint.js";
+import { utf8ToHex } from "../bytes.js";
 import {
   cip68DatumToData,
   decodeEventDatum,
@@ -57,6 +58,7 @@ import {
   userTokenName,
 } from "../formulas.js";
 import { decodePlatformSettingsDatum } from "../platform.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 import { calculateBuyQuote, type MinUtxoParams } from "../quote.js";
 import type { ResolvedScripts } from "../scripts.js";
 import { MAX_SAFE_TX_BYTES } from "./createEvent.js";
@@ -231,10 +233,7 @@ export function buildBuyTicketParts(
   const metadata =
     input.cip68Metadata ??
     new Map<string, Data>([
-      [
-        Buffer.from("name", "utf-8").toString("hex"),
-        Buffer.from(`Carrot #${n}`, "utf-8").toString("hex"),
-      ],
+      [utf8ToHex("name"), utf8ToHex(`Carrot #${n}`)],
     ]);
 
   const lotScriptSource = input.lotReferenceScript
@@ -459,7 +458,9 @@ export async function buildBuyTicketTx(input: {
         cip68Metadata: input.cip68Metadata,
       });
 
-      const built = await builder.build(parts, { payer: wallet });
+      const built = await builder.build(parts, {
+        payer: protectReferenceScriptsWallet(wallet),
+      });
       const txBytes = built.tx.length / 2;
       if (txBytes > MAX_SAFE_TX_BYTES) {
         throw new ValidationError(

@@ -1,5 +1,5 @@
 "use client";
-import type { api } from "zanahoria-shared";
+import { api } from "zanahoria-shared";
 import { Forbidden } from "@/components/forbidden";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -203,12 +203,15 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
   const mine = useRef(new Set<string>()); // scanned here: confirm without another click
   const working = useRef(new Set<string>());
 
+  const voucherText = (r: api.RedemptionDto) =>
+    r.voucherCode ? `${r.amount} × ${api.decodeVoucherLabel(r.voucherCode)}` : `${r.amount} voucher(s)`;
+
   async function scan(code: string) {
     setBusy(true);
     try {
       const r = await http.scanRedemption(policy, { code: code.trim() });
       mine.current.add(r.id);
-      setResult({ color: "yellow", text: `Ticket #${r.ticketNumber}: ${r.amount} voucher(s)`, detail: "Waiting for the guest to approve on their phone…" });
+      setResult({ color: "yellow", text: `Ticket #${r.ticketNumber}: ${voucherText(r)}`, detail: "Waiting for the guest to approve on their phone…" });
       await list.reload();
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : errorText(e);
@@ -229,7 +232,7 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
       await http.completeRedemption(r.id, { txHash, bodyHash: await sha256Hex(r.unsignedTx) });
       return true;
     });
-    if (ok) setResult({ color: "green", text: `Redeemed ${r.amount} voucher(s) · ticket #${r.ticketNumber}` });
+    if (ok) setResult({ color: "green", text: `Redeemed ${voucherText(r)} · ticket #${r.ticketNumber}` });
     mine.current.delete(r.id);
     await list.reload();
   }
@@ -267,7 +270,7 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
           {rows.map((r) => (
             <div key={r.id} className="row between card flat" style={{ padding: 12 }}>
               <span>
-                Ticket #{r.ticketNumber} · {r.amount} voucher(s)
+                Ticket #{r.ticketNumber} · {voucherText(r)}
               </span>
               {r.status === "awaiting_owner" ? (
                 <span className="badge">Waiting for guest</span>

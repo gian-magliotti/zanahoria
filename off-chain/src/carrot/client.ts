@@ -40,7 +40,7 @@ import {
   decodeEventDatum,
   decodeTicketDatum,
 } from "./codec.js";
-import type { CarrotDeployment } from "./deployment.js";
+import type { CarrotDeployment, OutRef } from "./deployment.js";
 import { referenceTokenName, userTokenName } from "./formulas.js";
 import { CarrotPlatform } from "./platform.js";
 import { createTicketQr, verifyTicketQr } from "./qr.js";
@@ -62,6 +62,7 @@ import {
   buildCloseLotsTx,
   buildDistributeTx,
   buildMarkAbsentTx,
+  buildUpdateVouchersTx,
 } from "./tx/eventAdmin.js";
 import { buildReleaseNextBatchTx } from "./tx/release.js";
 import {
@@ -75,10 +76,12 @@ import {
   buildRedeemParts,
   buildWithdrawTicketParts,
 } from "./tx/tickets.js";
+import { protectReferenceScriptsWallet } from "./tx/payer.js";
 
 export type CreateCarrotClientOptions = {
   provider: ChainProvider;
-  wallet: TxWallet;
+  /** Optional for read-only callers (e.g. backend API); required to build txs. */
+  wallet?: TxWallet;
   network: NetworkInput;
   deployment: CarrotDeployment;
   /** Defaults to the build-time bundled blueprint (`BlueprintMissingError` if absent). */
@@ -107,7 +110,13 @@ function toTxPlan(
 export function createCarrotClient(
   options: CreateCarrotClientOptions,
 ): CarrotClient {
-  const { provider, wallet, network, deployment } = options;
+  const { provider, network, deployment } = options;
+  const protectedRefs: OutRef[] = Object.values(
+    deployment.referenceScripts,
+  ).filter((r): r is OutRef => r !== undefined);
+  const wallet = options.wallet
+    ? protectReferenceScriptsWallet(options.wallet, protectedRefs)
+    : undefined;
   const blueprint =
     options.blueprint !== undefined ? options.blueprint : bundledBlueprint;
   const scripts = resolveScripts(blueprint, deployment);
@@ -124,6 +133,15 @@ export function createCarrotClient(
     network,
     deployment: deployment.settings,
   });
+
+  const requireWallet = (): TxWallet => {
+    if (!wallet) {
+      throw new ValidationError(
+        "A signing wallet is required to build transactions; this CarrotClient was created in read-only mode.",
+      );
+    }
+    return wallet;
+  };
 
   const addressFor = async (pkh: VerificationKeyHash): Promise<string> => {
     if (options.resolveAddress) return options.resolveAddress(pkh);
@@ -235,7 +253,7 @@ export function createCarrotClient(
     ): Promise<TxPlan & { eventPolicy: PolicyId }> {
       const res = await buildCreateEventTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventInput: input,
@@ -256,7 +274,7 @@ export function createCarrotClient(
       const platformAddress = await addressFor(config.platformPkh);
       const res = await buildBuyTicketTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -278,7 +296,7 @@ export function createCarrotClient(
       if (!ev) throw new EventNotFoundError(eventPolicy);
       const built = await buildMarkAbsentTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -290,12 +308,36 @@ export function createCarrotClient(
       ]);
     },
 
+    async updateVouchers(
+      eventPolicy: PolicyId,
+      vouchers: string[],
+      amount: number,
+    ): Promise<TxPlan> {
+      const ev = await getEvent(provider, addresses, eventPolicy);
+      if (!ev) throw new EventNotFoundError(eventPolicy);
+      const built = await buildUpdateVouchersTx({
+        provider,
+        wallet: requireWallet(),
+        network,
+        scripts,
+        eventPolicy,
+        vouchers,
+        amount,
+        eventReferenceScript: deployment.referenceScripts.event,
+      });
+      return toTxPlan(
+        built,
+        `UpdateVouchers (${amount}, ${vouchers.length} code(s)) (${eventPolicy})`,
+        [ev.organizer],
+      );
+    },
+
     async cancelEvent(eventPolicy: PolicyId): Promise<TxPlan> {
       const ev = await getEvent(provider, addresses, eventPolicy);
       if (!ev) throw new EventNotFoundError(eventPolicy);
       const built = await buildCancelEventTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -307,7 +349,7 @@ export function createCarrotClient(
     async distribute(eventPolicy: PolicyId): Promise<TxPlan> {
       const built = await buildDistributeTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -319,7 +361,7 @@ export function createCarrotClient(
     async releaseNextBatch(eventPolicy: PolicyId): Promise<TxPlan | null> {
       const res = await buildReleaseNextBatchTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -338,7 +380,7 @@ export function createCarrotClient(
       if (!ev) throw new EventNotFoundError(eventPolicy);
       const { built, closedCount } = await buildCloseLotsTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -358,7 +400,7 @@ export function createCarrotClient(
       if (!ticket) throw new TicketNotFoundError(eventPolicy, number);
       const built = await buildListTicketTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -379,7 +421,7 @@ export function createCarrotClient(
       if (!ticket) throw new TicketNotFoundError(eventPolicy, number);
       const built = await buildUnlistTicketTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -407,7 +449,7 @@ export function createCarrotClient(
         ]);
       const { built } = await buildBuyResaleTx({
         provider,
-        wallet,
+        wallet: requireWallet(),
         network,
         scripts,
         eventPolicy,
@@ -426,6 +468,7 @@ export function createCarrotClient(
       number: number,
       amount: number,
       staffPkh: VerificationKeyHash,
+      code?: string,
     ): Promise<TxPlan> {
       const [eventUtxo, ticketUtxo, now] = await Promise.all([
         fetchEventUtxo(eventPolicy),
@@ -439,6 +482,7 @@ export function createCarrotClient(
         eventUtxo,
         ticket,
         ticketUtxo,
+        code,
         amount,
         staffPkh,
         scripts,
@@ -446,11 +490,11 @@ export function createCarrotClient(
         ticketsReferenceScript: deployment.referenceScripts.tickets,
       });
       const built = await new TxBuilder({ network, provider }).build(parts, {
-        payer: wallet,
+        payer: requireWallet(),
       });
       return toTxPlan(
         built,
-        `Redeem ${amount} voucher(s) on ticket #${number}`,
+        `Redeem ${amount} voucher(s)${code ? ` (${code})` : ""} on ticket #${number}`,
         requiredSigners,
       );
     },
@@ -478,7 +522,7 @@ export function createCarrotClient(
         ticketsReferenceScript: deployment.referenceScripts.tickets,
       });
       const built = await new TxBuilder({ network, provider }).build(parts, {
-        payer: wallet,
+        payer: requireWallet(),
       });
       return toTxPlan(built, `Withdraw ticket #${number}`, [ticket.owner]);
     },
@@ -510,7 +554,7 @@ export function createCarrotClient(
       });
 
       const builder = new TxBuilder({ network, provider });
-      const { changeAddress } = await builder.readPayer(wallet);
+      const { changeAddress } = await builder.readPayer(requireWallet());
       const holderUtxos = await provider.fetchAddressUTxOs(
         changeAddress,
         eventPolicy + userTokenName(number),
@@ -533,7 +577,7 @@ export function createCarrotClient(
         hasUnclaimedEscrow,
         referenceScriptRef: deployment.referenceScripts.ticketReference,
       });
-      const built = await builder.build(parts, { payer: wallet });
+      const built = await builder.build(parts, { payer: requireWallet() });
       return toTxPlan(built, `Burn ticket #${number}`, []);
     },
 
@@ -567,7 +611,7 @@ export function createCarrotClient(
       }
 
       const builder = new TxBuilder({ network, provider });
-      const { changeAddress } = await builder.readPayer(wallet);
+      const { changeAddress } = await builder.readPayer(requireWallet());
 
       const lockedUtxos = await provider.fetchAddressUTxOs(
         scripts.tickets.address,
@@ -599,7 +643,7 @@ export function createCarrotClient(
         escrowReferenceScript: deployment.referenceScripts.escrow,
         ticketsReferenceScript: deployment.referenceScripts.tickets,
       });
-      const built = await builder.build(parts, { payer: wallet });
+      const built = await builder.build(parts, { payer: requireWallet() });
       return toTxPlan(built, `ClaimRefund ticket #${number}`, []);
     },
 

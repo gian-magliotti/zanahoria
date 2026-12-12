@@ -240,4 +240,17 @@ describe("eventAdmin tx builders (L3.9)", () => {
     });
     expect(fullRes.closedCount).toBe(1);
   });
+
+  it("preserves eventUtxo.output.scriptRef on continuations when preserveScriptRefCode is omitted (§7.0)", () => {
+    const utxoWithRef = makeEventUtxo(BASE_EVENT);
+    utxoWithRef.output.scriptRef = `8203${POLICY.code}`;
+    const res = buildUpdateVouchersParts({
+      event: BASE_EVENT,
+      eventUtxo: utxoWithRef,
+      amount: 4,
+      scripts: SCRIPTS,
+    });
+    const out = res.parts.find((p): p is OutputPart => p.kind === "output");
+    expect(out?.output.script_ref).toBe(`8203${POLICY.code}`);
+  });
 });

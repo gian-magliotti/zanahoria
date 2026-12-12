@@ -30,6 +30,7 @@ import {
 } from "../codec.js";
 import { releaseShares } from "../formulas.js";
 import type { ResolvedScripts } from "../scripts.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 
 /** Default maximum escrow UTxOs spent per `Release` batch (spec §9 / D-13). */
 export const DEFAULT_RELEASE_MAX_INPUTS = 40;
@@ -275,7 +276,9 @@ export async function buildReleaseNextBatchTx(input: {
     });
 
     try {
-      const built = await builder.build(parts, { payer: input.wallet });
+      const built = await builder.build(parts, {
+        payer: protectReferenceScriptsWallet(input.wallet),
+      });
       return { built, batch };
     } catch (err) {
       if (!isBudgetError(err) || maxInputs === 1) throw err;
