@@ -105,3 +105,65 @@ de spec) y qué test lo cubre.
 - **Invariante 6.** `Redeem` no lee Settings: `redeem_paused`.
 - **Spec:** sin cambios. El código implementa la fila `Redeem{amount}` de §7.4
   tal cual.
+
+## L2.7 (#27) · testing diferido (#25)
+
+Tests en `on-chain/lib/carrot/tests/tickets.ak` (46 nuevos). Los fixtures de
+`carrot/tickets` son privados, así que el módulo copia los pocos builders que
+necesita y toma el resto de `fixtures/base` y `fixtures/event`.
+
+| Mutantes | Sobrevivientes | Equivalentes |
+|---|---|---|
+| 33 | 0 | 0 |
+
+Corridos con `aiken check -m carrot/tickets -m carrot/tests/tickets`
+(`-m tickets` no sirve: filtra por nombre de test, no por módulo).
+
+- **Sin bugs.** `validate_withdraw` implementa la fila `Withdraw` de §7.4 tal
+  cual. Spec: sin cambios.
+- **Mutantes que solo matan los tests nuevos.** Con la cobertura reducida de
+  #27, 10 de los 33 sobrevivían: `after(withdraw_from - 1)` y
+  `!before(withdraw_from)` (`withdraw_from_one_ms_before_withdraw_from`),
+  `status != OnSale` (`withdraw_before_the_date_event_distributing`),
+  credencial de pago → dirección completa
+  (`withdraw_222_back_with_another_stake_credential`), `> 0` → `>= 0`
+  (`withdraw_with_another_output_at_the_tickets_script`), `!list.any` →
+  `!list.all` (`withdraw_222_back_next_to_a_wallet_output`), buscar el
+  `VOUCHER` en lugar del 222 (`withdraw_222_back_without_the_vouchers`),
+  `own_ticket` sin chequeo de cantidad o con `<= 1`
+  (`withdraw_input_without_the_222` y los de otro número u otra policy) y
+  el dispatch `Withdraw -> True` (`spend_withdraw_without_signature_is_rejected`).
+  El dispatch `Withdraw -> Unlist` ya lo mataba `spend_withdraw` en
+  `validators/tickets.ak`.
+- **EC-L2-13 por credencial de pago.** El 222 que vuelve a tickets con otro
+  stake credential, con el mismo datum, sin los vouchers o al lado de otra
+  salida a la wallet se rechaza (`withdraw_222_back_*`). Otra salida en
+  tickets sin este 222 (ADA, vouchers, el 222 de otro número o de otra
+  policy) no molesta (`withdraw_with_another_output_at_the_tickets_script`,
+  `withdraw_with_a_222_of_another_policy_at_the_tickets_script`).
+- **Bordes de fecha.** Validez desde `withdraw_from` pasa, desde
+  `withdraw_from - 1` falla, una validez que cruza la fecha falla, y sin lower
+  bound solo pasa con el evento `Cancelled`
+  (`withdraw_without_lower_bound_*`). Un lower bound exclusivo en
+  `withdraw_from - 1` cuenta como "desde `withdraw_from`". EC-L2-14: la fecha
+  sale del datum, no del evento (`withdraw_date_from_the_datum_not_the_event`).
+- **Sin ref de evento, falla con error, no con `False`.** Antes de la fecha,
+  o con una validez que no alcanza para `after`, el `or` evalúa
+  `utils.event_ref`, que hace `expect` y aborta. El resultado es el mismo
+  (tx rechazada); los tests correspondientes son `fail`.
+- **Autenticación del evento.** Un `Cancelled` de otra policy o con el
+  `EVENT` de otra policy no cuenta; un `OnSale` falso de otra policy al lado
+  del `Cancelled` real no molesta. Después de la fecha el evento no se lee
+  (`withdraw_after_the_date_event_on_sale`, `..._distributing`).
+- **Invariante 6.** `Withdraw` pasa con Settings pausado y sin Settings.
+- **Composición.** `Withdraw` + `BurnTicket` + `BurnReference` en una sola tx
+  pasa (`withdraw_burn_ticket_and_burn_reference_in_one_tx`); dos tickets en
+  la misma tx, en salidas separadas o en una sola, también. Si uno vuelve a
+  tickets, su `Withdraw` falla aunque el del otro pase.
+- **Wrapper.** Los módulos de validadores no se pueden importar, así que el
+  rechazo se prueba sobre `validate_tickets` con `Withdraw`
+  (`spend_withdraw_without_signature_is_rejected`,
+  `spend_withdraw_222_back_is_rejected`). Un test negativo dentro de
+  `validators/tickets.ak` (lo único que agrega es `expect Some(datum)`) queda
+  pendiente.
+- **Pendiente:** Refund del escrow + `Withdraw` en la misma tx (L2.9).
