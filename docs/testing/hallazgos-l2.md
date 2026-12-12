@@ -410,7 +410,7 @@ tests nuevos se confirmaron en rojo comentando la condición que cubren.
 - **`List` con el evento cancelado.** Sigue permitido (no lee el evento).
   Ya no tiene efecto, porque `BuyResale` falla; L3/L4 deberían ocultarlo.
 
-## L2.12 (#PR) · Vouchers por tipo, con reparto en ronda
+## L2.12 (#35) · Vouchers por tipo, con reparto en ronda
 
 Parte L1 (#1) y parte L2 (#2) en un solo PR. Cobertura reducida (ver #25):
 una sola property nueva (la equivalencia de la ronda) y sin mutation testing
