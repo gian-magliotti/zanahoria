@@ -9,8 +9,8 @@ use cardano/transaction.{Input, Output, OutputReference, Transaction}
 use carrot/cip68.{event_token_name, lot_token_name}
 use carrot/fixtures/base.{
   distribution_date, event_date, event_policy, event_script, key_output,
-  lot_script, mock_ref, mock_tx, organizer, script_output, with_input, with_mint,
-  with_output, with_signer, with_validity,
+  lot_script, mock_ref, mock_tx, organizer, script_output, with_event_ref,
+  with_input, with_mint, with_output, with_signer, with_validity,
 }
 use carrot/types.{
   Currency, EventDatum, LotDatum, OnSale, Percentage, StaffMember,
@@ -140,5 +140,33 @@ pub fn event_spend_tx(old: EventDatum, new: EventDatum) -> Transaction {
     |> with_validity(
         Some(event_date - 2 * one_hour),
         Some(event_date - one_hour),
+      )
+}
+
+// --- Lot UTxO spends ---------------------------------------------------------
+
+/// Lot `index` as the input being spent (output reference `mock_ref(20 + index)`).
+pub fn lot_input(index: Int, first: Int, last: Int, sold: Int) -> Input {
+  Input {
+    output_reference: mock_ref(20 + index),
+    output: lot_output(first, last, sold),
+  }
+}
+
+/// A transaction that closes `lots` of the event `event`: spends them, burns
+/// their `LOT` tokens, returns the min-ADA to the organizer and carries the
+/// event as a reference input. Signed by the organizer, one hour after the
+/// event date.
+pub fn close_lots_tx(lots: List<Input>, event: EventDatum) -> Transaction {
+  list.foldl(lots, mock_tx(), fn(lot, tx) { tx |> with_input(lot) })
+    |> with_event_ref(event)
+    |> with_mint(
+        assets.from_asset(event_policy, lot_token_name, -list.length(lots)),
+      )
+    |> with_output(key_output(organizer, 1_500_000 * list.length(lots)))
+    |> with_signer(organizer)
+    |> with_validity(
+        Some(event_date + one_hour),
+        Some(event_date + 2 * one_hour),
       )
 }
