@@ -1,0 +1,31 @@
+# Web component (Next.js) — Carrot portals: participants, organizer, platform
+# admin and the staff app. Part of zanahoria. Talks to the backend over /api
+# (proxied to BACKEND_URL); see .env.example.
+
+export NEXT_TELEMETRY_DISABLED := "1"
+
+# Installs exactly what package-lock.json pins (npm ci: never rewrites the lockfile,
+# fails if it disagrees with package.json). Add a library with `npm install <pkg>`
+# on purpose and commit both files.
+_install:
+    @if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then npm ci --no-fund --no-audit --loglevel=error; fi
+    @just -f ../shared/Justfile build
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent typecheck
+    @npm run --silent test
+
+# Dev server on :3000 with hot reload (needs the backend: just -f backend/Justfile dev).
+dev: _install
+    npm run dev
+
+clean:
+    @rm -rf node_modules .next tsconfig.tsbuildinfo
+
+# End-to-end tests of the three portals (Playwright, mock chain). Needs the
+# backend and web built (`just build`) and ports 3000/4000 free.
+e2e: _install
+    npx playwright test

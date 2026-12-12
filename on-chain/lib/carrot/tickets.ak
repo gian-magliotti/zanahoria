@@ -1,0 +1,910 @@
+//// Tickets contract (spec/carrot.md §7.4): custody of the CIP-68 222 token
+//// and its vouchers, owned through `TicketDatum.owner`.
+////
+//// `validators/tickets.ak` is a thin wrapper around `validate_tickets`, which
+//// lives here so that composition tests can run it next to the other scripts
+//// of the same transaction.
+////
+//// Building blocks for every branch:
+////   - `own_ticket`: the spent input, which must hold `E.222(d.number)`;
+////   - `ticket_continuation`: the single output holding that 222, with the
+////     common continuation checks of §7.0 and its datum decoded;
+////   - `same_tokens`: the continuation keeps the non-ADA value unchanged.
+//// `List`/`Unlist` (L2.4) are built from them; `BuyResale`, `Redeem` and
+//// `Withdraw` are added by L2.5–L2.7.
+
+use aiken/cbor
+use aiken/collection/list
+use aiken/fuzz
+use cardano/address.{Address, Inline, Script, VerificationKey}
+use cardano/assets.{AssetName, Assets, PolicyId}
+use cardano/transaction.{
+  DatumHash, InlineDatum, NoDatum, Output, OutputReference, Transaction,
+}
+use carrot/cip68
+use carrot/fixtures/base.{
+  buyer, distribution_date, event_date, event_policy, mock_input, mock_ref,
+  mock_tx, organizer, other_policy, sample_config, script_output, settings_name,
+  settings_policy, stranger, tickets_script, with_input, with_output,
+  with_settings, with_signer, with_validity,
+}
+use carrot/platform
+use carrot/types.{
+  BuyResale, Currency, PlatformConfig, Redeem, TicketAction, TicketDatum, Unlist,
+  Withdraw,
+}
+use carrot/utils
+
+/// Entry point of the `tickets` validator: dispatches on the redeemer.
+/// `settings_policy` and `settings_name` are the validator parameters.
+pub fn validate_tickets(
+  settings_policy: PolicyId,
+  settings_name: AssetName,
+  datum: TicketDatum,
+  redeemer: TicketAction,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  when redeemer is {
+    types.List { price } ->
+      validate_list(settings_policy, settings_name, datum, price, own_ref, tx)
+    Unlist -> validate_unlist(datum, own_ref, tx)
+    BuyResale { .. } -> fail @"BuyResale: not implemented (L2.5)"
+    Redeem { .. } -> fail @"Redeem: not implemented (L2.6)"
+    Withdraw -> fail @"Withdraw: not implemented (L2.7)"
+  }
+}
+
+/// The spent output. It must hold exactly one `d.event_policy.222(d.number)`:
+/// a UTxO at the address without it (garbage, or a copy of another ticket's
+/// datum) can never be spent (EC-L2-05).
+pub fn own_ticket(
+  datum: TicketDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Output {
+  expect Some(input) = transaction.find_input(tx.inputs, own_ref)
+  expect
+    assets.quantity_of(
+      input.output.value,
+      datum.event_policy,
+      cip68.user_token_name(datum.number),
+    ) == 1
+  input.output
+}
+
+/// Continuation of the ticket (§7.0, §7.4): the single output holding
+/// `d.event_policy.222(d.number)`. It must sit at the same address as the
+/// spent output (stake credential included), carry an inline datum that
+/// decodes as `TicketDatum`, keep the same `reference_script` and not lower
+/// the lovelace. Returns the output and its datum; the non-ADA value and the
+/// datum fields are checked by each rule.
+pub fn ticket_continuation(
+  datum: TicketDatum,
+  own: Output,
+  tx: Transaction,
+) -> (Output, TicketDatum) {
+  let user_token = cip68.user_token_name(datum.number)
+  expect [continuation] = list.filter(
+    tx.outputs,
+    fn(output) {
+      assets.quantity_of(output.value, datum.event_policy, user_token) > 0
+    },
+  )
+  expect InlineDatum(raw) = continuation.datum
+  expect new_datum: TicketDatum = raw
+  expect continuation.address == own.address
+  expect continuation.reference_script == own.reference_script
+  expect assets.lovelace_of(continuation.value) >= assets.lovelace_of(own.value)
+  (continuation, new_datum)
+}
+
+/// "Same value" (§7.4) beyond the lovelace rule of the continuation: the
+/// non-ADA value (222 and vouchers) is unchanged.
+pub fn same_tokens(own: Output, continuation: Output) -> Bool {
+  assets.without_lovelace(continuation.value) == assets.without_lovelace(
+    own.value,
+  )
+}
+
+/// `List{price}` (§7.4, EC-L2-06): signed by the owner, `0 ≤ price ≤
+/// max_price`, `before(resale_close)`, the platform is not paused, and the
+/// continuation keeps the value with `listed = Some(price)` and every other
+/// field unchanged. Re-listing at a new price is allowed.
+pub fn validate_list(
+  settings_policy: PolicyId,
+  settings_name: AssetName,
+  datum: TicketDatum,
+  price: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let own = own_ticket(datum, own_ref, tx)
+  let (continuation, new_datum) = ticket_continuation(datum, own, tx)
+  and {
+    utils.signed_by(tx, datum.owner),
+    price >= 0,
+    price <= datum.max_price,
+    utils.before(tx.validity_range, datum.resale_close),
+    same_tokens(own, continuation),
+    new_datum == TicketDatum { ..datum, listed: Some(price) },
+    !platform.read_config(tx, settings_policy, settings_name).paused,
+  }
+}
+
+/// `Unlist` (§7.4, EC-L2-07): signed by the owner, the ticket is listed, and
+/// the continuation keeps the value with `listed = None` and every other
+/// field unchanged. Never reads Settings and has no deadline, so a pause or
+/// `resale_close` never traps a listing (invariant 6).
+pub fn validate_unlist(
+  datum: TicketDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let own = own_ticket(datum, own_ref, tx)
+  let (continuation, new_datum) = ticket_continuation(datum, own, tx)
+  and {
+    utils.signed_by(tx, datum.owner),
+    datum.listed != None,
+    same_tokens(own, continuation),
+    new_datum == TicketDatum { ..datum, listed: None },
+  }
+}
+
+// ------------------------------------------------------------------- tests
+// spec/carrot.md §7.0 (continuation), §7.4, plan L2.4, EC-L2-05/06/07.
+
+const number: Int = 24
+
+/// `ticket_price` 10 ADA, `max_resale_surcharge` 20 %, `resale_fee` 5 %.
+fn sample_ticket(listed: Option<Int>) -> TicketDatum {
+  TicketDatum {
+    event_policy,
+    number,
+    owner: buyer,
+    organizer,
+    currency: Currency { policy: "", name: "" },
+    original_price: 10_000_000,
+    max_price: 12_000_000,
+    resale_fee: 500,
+    resale_close: event_date,
+    withdraw_from: distribution_date,
+    listed,
+  }
+}
+
+fn ticket_value() -> Assets {
+  assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(number), 1)
+    |> assets.add(event_policy, cip68.voucher_token_name, 2)
+}
+
+fn ticket_output(datum: TicketDatum) -> Output {
+  script_output(tickets_script, ticket_value(), datum)
+}
+
+/// A tx spending the ticket (input 0) with `datum`, a continuation holding
+/// `next`, signed by the owner, valid before `resale_close`, Settings not
+/// paused.
+fn ticket_tx(datum: TicketDatum, next: TicketDatum) -> Transaction {
+  mock_tx()
+    |> with_input(mock_input(0, ticket_output(datum)))
+    |> with_output(ticket_output(next))
+    |> with_signer(datum.owner)
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+    |> with_settings(sample_config())
+}
+
+fn list_tx(datum: TicketDatum, price: Int) -> Transaction {
+  ticket_tx(datum, TicketDatum { ..datum, listed: Some(price) })
+}
+
+fn unlist_tx(datum: TicketDatum) -> Transaction {
+  ticket_tx(datum, TicketDatum { ..datum, listed: None })
+}
+
+fn run_list(datum: TicketDatum, price: Int, tx: Transaction) -> Bool {
+  validate_list(settings_policy, settings_name, datum, price, mock_ref(0), tx)
+}
+
+fn run_unlist(datum: TicketDatum, tx: Transaction) -> Bool {
+  validate_unlist(datum, mock_ref(0), tx)
+}
+
+fn with_outputs(tx: Transaction, outputs: List<Output>) -> Transaction {
+  Transaction { ..tx, outputs }
+}
+
+fn with_inputs_value(tx: Transaction, value: Assets) -> Transaction {
+  expect [input] = tx.inputs
+  Transaction {
+    ..tx,
+    inputs: [mock_input(0, Output { ..input.output, value })],
+  }
+}
+
+/// Replaces the continuation (the only output) by `f(continuation)`.
+fn map_continuation(tx: Transaction, f: fn(Output) -> Output) -> Transaction {
+  expect [continuation] = tx.outputs
+  with_outputs(tx, [f(continuation)])
+}
+
+fn without_signers(tx: Transaction) -> Transaction {
+  Transaction { ..tx, extra_signatories: [] }
+}
+
+fn without_settings(tx: Transaction) -> Transaction {
+  Transaction { ..tx, reference_inputs: [] }
+}
+
+fn paused_settings(tx: Transaction) -> Transaction {
+  without_settings(tx)
+    |> with_settings(PlatformConfig { ..sample_config(), paused: True })
+}
+
+fn listed_ticket() -> TicketDatum {
+  sample_ticket(Some(11_000_000))
+}
+
+// --- Continuation (common to every branch with a continuation) ---------------
+
+/// EC-L2-05: garbage (ADA only) carrying a copy of a real ticket datum.
+test continuation_garbage_input_ada_only() fail {
+  let tx = list_tx(sample_ticket(None), 11_000_000)
+    |> with_inputs_value(assets.from_lovelace(2_000_000))
+  run_list(sample_ticket(None), 11_000_000, tx)
+}
+
+/// EC-L2-05: the input holds the 222 of another ticket (the datum of another
+/// entry).
+test continuation_input_holds_222_of_another_number() fail {
+  let tx = list_tx(sample_ticket(None), 11_000_000)
+    |> with_inputs_value(
+        assets.from_lovelace(2_000_000)
+          |> assets.add(event_policy, cip68.user_token_name(25), 1),
+      )
+  run_list(sample_ticket(None), 11_000_000, tx)
+}
+
+test continuation_input_holds_222_of_another_policy() fail {
+  let tx = list_tx(sample_ticket(None), 11_000_000)
+    |> with_inputs_value(
+        assets.from_lovelace(2_000_000)
+          |> assets.add(other_policy, cip68.user_token_name(number), 1),
+      )
+  run_list(sample_ticket(None), 11_000_000, tx)
+}
+
+/// Two copies of the 222 in the spent output (impossible for a real ticket,
+/// whose policy mints exactly one).
+test continuation_input_holds_two_copies_of_the_222() fail {
+  let datum = sample_ticket(None)
+  let doubled = ticket_value()
+    |> assets.add(event_policy, cip68.user_token_name(number), 1)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_inputs_value(doubled)
+    |> map_continuation(fn(o) { Output { ..o, value: doubled } })
+  run_list(datum, 11_000_000, tx)
+}
+
+/// Other outputs (change, fees) next to the continuation do not matter.
+test continuation_next_to_other_outputs() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_output(base.key_output(buyer, 5_000_000))
+    |> with_output(
+        script_output(tickets_script, assets.from_lovelace(3_000_000), datum),
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+/// The spent output reference is not among the inputs.
+test continuation_own_input_missing() fail {
+  validate_list(
+    settings_policy,
+    settings_name,
+    sample_ticket(None),
+    11_000_000,
+    mock_ref(1),
+    list_tx(sample_ticket(None), 11_000_000),
+  )
+}
+
+test continuation_two_outputs_with_the_222() fail {
+  let datum = sample_ticket(None)
+  let next = ticket_output(TicketDatum { ..datum, listed: Some(11_000_000) })
+  let tx = list_tx(datum, 11_000_000) |> with_output(next)
+  run_list(datum, 11_000_000, tx)
+}
+
+/// The 222 leaves the contract: no output holds it.
+test continuation_missing() fail {
+  let datum = sample_ticket(None)
+  run_list(datum, 11_000_000, list_tx(datum, 11_000_000) |> with_outputs([]))
+}
+
+test continuation_at_another_script() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) { Output { ..o, address: address.from_script(stranger) } },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_at_a_wallet() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) { Output { ..o, address: address.from_verification_key(buyer) } },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+/// Same payment credential, a stake credential added.
+test continuation_with_another_stake_credential() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            address: Address {
+              payment_credential: Script(tickets_script),
+              stake_credential: Some(Inline(VerificationKey(stranger))),
+            },
+          }
+        },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_lowers_the_lovelace() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", -1) } },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+/// More lovelace in the continuation is fine.
+test continuation_raises_the_lovelace() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", 500_000) } },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_takes_a_voucher_out() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            value: assets.add(
+              o.value,
+              event_policy,
+              cip68.voucher_token_name,
+              -1,
+            ),
+          }
+        },
+      )
+  !run_list(datum, 11_000_000, tx)
+}
+
+test continuation_adds_a_token() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) {
+          Output { ..o, value: assets.add(o.value, other_policy, "junk", 1) }
+        },
+      )
+  !run_list(datum, 11_000_000, tx)
+}
+
+test continuation_datum_hash() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            datum: DatumHash(
+              #"0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+          }
+        },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_without_datum() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(fn(o) { Output { ..o, datum: NoDatum } })
+  run_list(datum, 11_000_000, tx)
+}
+
+/// Re-listing at the same price with the datum dropped: the expected datum
+/// equals the spent one, so only the inline-datum rule stops it.
+test continuation_relist_same_price_without_datum() fail {
+  let datum = listed_ticket()
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(fn(o) { Output { ..o, datum: NoDatum } })
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_relist_same_price_with_datum_hash() fail {
+  let datum = listed_ticket()
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            datum: DatumHash(
+              #"0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+          }
+        },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_datum_not_a_ticket_datum() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(fn(o) { Output { ..o, datum: InlineDatum(Void) } })
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_adds_a_reference_script() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> map_continuation(
+        fn(o) { Output { ..o, reference_script: Some(stranger) } },
+      )
+  run_list(datum, 11_000_000, tx)
+}
+
+/// The spent output already had a reference script and the continuation
+/// keeps it.
+test continuation_keeps_an_existing_reference_script() {
+  let datum = sample_ticket(None)
+  let with_script = fn(o) { Output { ..o, reference_script: Some(stranger) } }
+  let tx = list_tx(datum, 11_000_000) |> map_continuation(with_script)
+  expect [input] = tx.inputs
+  let tx = Transaction {
+    ..tx,
+    inputs: [mock_input(0, with_script(input.output))],
+  }
+  run_list(datum, 11_000_000, tx)
+}
+
+/// The spent output had a reference script and the continuation drops it.
+test continuation_drops_the_reference_script() fail {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+  expect [input] = tx.inputs
+  let tx = Transaction {
+    ..tx,
+    inputs: [
+      mock_input(0, Output { ..input.output, reference_script: Some(stranger) }),
+    ],
+  }
+  run_list(datum, 11_000_000, tx)
+}
+
+test continuation_unlist_lowers_the_lovelace() fail {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> map_continuation(
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", -1) } },
+      )
+  run_unlist(datum, tx)
+}
+
+test continuation_unlist_takes_a_voucher_out() {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            value: assets.add(
+              o.value,
+              event_policy,
+              cip68.voucher_token_name,
+              -1,
+            ),
+          }
+        },
+      )
+  !run_unlist(datum, tx)
+}
+
+test continuation_unlist_at_a_wallet() fail {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> map_continuation(
+        fn(o) { Output { ..o, address: address.from_verification_key(buyer) } },
+      )
+  run_unlist(datum, tx)
+}
+
+test continuation_unlist_garbage_input() fail {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> with_inputs_value(assets.from_lovelace(9_000_000))
+  run_unlist(datum, tx)
+}
+
+// --- List ----------------------------------------------------------------------
+
+test list_happy() {
+  run_list(
+    sample_ticket(None),
+    11_000_000,
+    list_tx(sample_ticket(None), 11_000_000),
+  )
+}
+
+test list_relist_at_another_price() {
+  run_list(listed_ticket(), 9_000_000, list_tx(listed_ticket(), 9_000_000))
+}
+
+test list_price_equal_to_max_price() {
+  run_list(
+    sample_ticket(None),
+    12_000_000,
+    list_tx(sample_ticket(None), 12_000_000),
+  )
+}
+
+test list_price_above_max_price() {
+  !run_list(
+    sample_ticket(None),
+    12_000_001,
+    list_tx(sample_ticket(None), 12_000_001),
+  )
+}
+
+/// Price 0: a free transfer offer.
+test list_price_zero() {
+  run_list(sample_ticket(None), 0, list_tx(sample_ticket(None), 0))
+}
+
+test list_price_negative() {
+  !run_list(sample_ticket(None), -1, list_tx(sample_ticket(None), -1))
+}
+
+/// The upper bound is exclusive: `[_, resale_close)` lies before it.
+test list_upper_bound_at_resale_close() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_validity(Some(event_date - 10), Some(event_date))
+  run_list(datum, 11_000_000, tx)
+}
+
+test list_after_resale_close() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_validity(Some(event_date), Some(event_date + 1))
+  !run_list(datum, 11_000_000, tx)
+}
+
+test list_validity_crosses_resale_close() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_validity(Some(event_date - 10), Some(event_date + 1))
+  !run_list(datum, 11_000_000, tx)
+}
+
+test list_without_upper_bound() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> with_validity(Some(event_date - 10), None)
+  !run_list(datum, 11_000_000, tx)
+}
+
+/// EC-L2-06: the platform is paused.
+test list_paused() {
+  let datum = sample_ticket(None)
+  !run_list(datum, 11_000_000, list_tx(datum, 11_000_000) |> paused_settings)
+}
+
+test list_without_settings() fail {
+  let datum = sample_ticket(None)
+  run_list(datum, 11_000_000, list_tx(datum, 11_000_000) |> without_settings)
+}
+
+test list_without_the_owner_signature() {
+  let datum = sample_ticket(None)
+  !run_list(datum, 11_000_000, list_tx(datum, 11_000_000) |> without_signers)
+}
+
+test list_signed_by_someone_else() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> without_signers
+    |> with_signer(stranger)
+  !run_list(datum, 11_000_000, tx)
+}
+
+/// Neither the platform nor the organizer can list someone else's ticket
+/// (invariant 5).
+test list_signed_by_organizer_and_platform() {
+  let datum = sample_ticket(None)
+  let tx = list_tx(datum, 11_000_000)
+    |> without_signers
+    |> with_signer(organizer)
+    |> with_signer(sample_config().platform_pkh)
+  !run_list(datum, 11_000_000, tx)
+}
+
+/// The continuation datum differs from `{..d, listed: Some(price)}` in `next`.
+fn list_with_datum(next: TicketDatum) -> Bool {
+  let datum = sample_ticket(None)
+  run_list(datum, 11_000_000, ticket_tx(datum, next))
+}
+
+test list_datum_changes_owner() {
+  !list_with_datum(
+    TicketDatum { ..sample_ticket(Some(11_000_000)), owner: stranger },
+  )
+}
+
+test list_datum_changes_max_price() {
+  !list_with_datum(
+    TicketDatum { ..sample_ticket(Some(11_000_000)), max_price: 50_000_000 },
+  )
+}
+
+test list_datum_changes_number() {
+  !list_with_datum(
+    TicketDatum { ..sample_ticket(Some(11_000_000)), number: 25 },
+  )
+}
+
+test list_datum_changes_organizer() {
+  !list_with_datum(
+    TicketDatum { ..sample_ticket(Some(11_000_000)), organizer: stranger },
+  )
+}
+
+test list_datum_changes_resale_close() {
+  !list_with_datum(
+    TicketDatum {
+      ..sample_ticket(Some(11_000_000)),
+      resale_close: distribution_date,
+    },
+  )
+}
+
+test list_datum_changes_resale_fee() {
+  !list_with_datum(
+    TicketDatum { ..sample_ticket(Some(11_000_000)), resale_fee: 0 },
+  )
+}
+
+test list_datum_with_another_price() {
+  !list_with_datum(sample_ticket(Some(12_000_000)))
+}
+
+test list_datum_not_listed() {
+  !list_with_datum(sample_ticket(None))
+}
+
+// --- Unlist --------------------------------------------------------------------
+
+test unlist_happy() {
+  run_unlist(listed_ticket(), unlist_tx(listed_ticket()))
+}
+
+test unlist_free_listing() {
+  run_unlist(sample_ticket(Some(0)), unlist_tx(sample_ticket(Some(0))))
+}
+
+test unlist_not_listed() {
+  !run_unlist(sample_ticket(None), unlist_tx(sample_ticket(None)))
+}
+
+/// EC-L2-07, invariant 6: passes with the platform paused.
+test unlist_paused() {
+  run_unlist(listed_ticket(), unlist_tx(listed_ticket()) |> paused_settings)
+}
+
+/// EC-L2-07, invariant 6: passes without the Settings reference input.
+test unlist_without_settings() {
+  run_unlist(listed_ticket(), unlist_tx(listed_ticket()) |> without_settings)
+}
+
+test unlist_after_resale_close() {
+  let tx = unlist_tx(listed_ticket())
+    |> with_validity(Some(distribution_date + 1), None)
+  run_unlist(listed_ticket(), tx)
+}
+
+test unlist_without_the_owner_signature() {
+  !run_unlist(listed_ticket(), unlist_tx(listed_ticket()) |> without_signers)
+}
+
+test unlist_signed_by_someone_else() {
+  let tx = unlist_tx(listed_ticket())
+    |> without_signers
+    |> with_signer(stranger)
+  !run_unlist(listed_ticket(), tx)
+}
+
+test unlist_keeps_the_listing() {
+  !run_unlist(listed_ticket(), ticket_tx(listed_ticket(), listed_ticket()))
+}
+
+test unlist_datum_changes_owner() {
+  let next = TicketDatum { ..sample_ticket(None), owner: stranger }
+  !run_unlist(listed_ticket(), ticket_tx(listed_ticket(), next))
+}
+
+test unlist_datum_changes_withdraw_from() {
+  let next = TicketDatum { ..sample_ticket(None), withdraw_from: event_date }
+  !run_unlist(listed_ticket(), ticket_tx(listed_ticket(), next))
+}
+
+// --- Dispatch ------------------------------------------------------------------
+
+test dispatch_list() {
+  validate_tickets(
+    settings_policy,
+    settings_name,
+    sample_ticket(None),
+    types.List { price: 11_000_000 },
+    mock_ref(0),
+    list_tx(sample_ticket(None), 11_000_000),
+  )
+}
+
+test dispatch_unlist() {
+  validate_tickets(
+    settings_policy,
+    settings_name,
+    listed_ticket(),
+    Unlist,
+    mock_ref(0),
+    unlist_tx(listed_ticket()) |> without_settings,
+  )
+}
+
+/// A `List` redeemer does not unlist (the redeemer's price is what is
+/// stored).
+test dispatch_list_cannot_unlist() {
+  !validate_tickets(
+    settings_policy,
+    settings_name,
+    listed_ticket(),
+    types.List { price: 11_000_000 },
+    mock_ref(0),
+    unlist_tx(listed_ticket()),
+  )
+}
+
+// ------------------------------------------------------------ properties
+
+/// `max_price` from 0 to 1 000 000 ADA; half of the cases near `ticket_price`.
+fn max_prices() -> Fuzzer<Int> {
+  fuzz.either(
+    fuzz.int_between(0, 30_000_000),
+    fuzz.int_between(0, 1_000_000_000_000),
+  )
+}
+
+fn ticket_with_cap(max_price: Int) -> TicketDatum {
+  TicketDatum { ..sample_ticket(None), max_price }
+}
+
+/// `(max_price, price)` with `0 ≤ price ≤ max_price`.
+fn capped_prices() -> Fuzzer<(Int, Int)> {
+  fuzz.and_then(
+    max_prices(),
+    fn(max) { fuzz.map(fuzz.int_between(0, max), fn(price) { (max, price) }) },
+  )
+}
+
+/// Any price in `[0, max_price]` can be listed.
+test prop_list_price_within_the_cap(input via capped_prices()) {
+  let (max, price) = input
+  fuzz.label_when(price == max, @"price = max_price", @"price < max_price")
+  let datum = ticket_with_cap(max)
+  run_list(datum, price, list_tx(datum, price))
+}
+
+/// Any price above `max_price`, even by 1, is rejected.
+test prop_list_price_above_the_cap(
+  input via fuzz.tuple(max_prices(), fuzz.int_between(1, 1_000_000_000)),
+) {
+  let (max, excess) = input
+  let datum = ticket_with_cap(max)
+  !run_list(datum, max + excess, list_tx(datum, max + excess))
+}
+
+/// Any negative price is rejected.
+test prop_list_negative_price(excess via fuzz.int_between(1, 1_000_000_000)) {
+  let datum = sample_ticket(None)
+  !run_list(datum, -excess, list_tx(datum, -excess))
+}
+
+/// The continuation keeps the lovelace or raises it: any amount added passes.
+test prop_continuation_lovelace_not_lower(
+  extra via fuzz.int_between(0, 1_000_000_000),
+) {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> map_continuation(
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", extra) } },
+      )
+  run_unlist(datum, tx)
+}
+
+/// The vouchers kept by the continuation must be exactly those of the input.
+test prop_continuation_voucher_count(delta via fuzz.int_between(-2, 1_000)) {
+  let datum = listed_ticket()
+  let tx = unlist_tx(datum)
+    |> map_continuation(
+        fn(o) {
+          Output {
+            ..o,
+            value: assets.add(
+              o.value,
+              event_policy,
+              cip68.voucher_token_name,
+              delta,
+            ),
+          }
+        },
+      )
+  fuzz.label_when(delta == 0, @"same vouchers", @"other vouchers")
+  run_unlist(datum, tx) == ( delta == 0 )
+}
+
+// ------------------------------------------------------------------ vectors
+// Asserted against spec/vectors/tickets.json.
+
+test vector_ticket_datum_unlisted() {
+  cbor.serialise(sample_ticket(None)) == #"d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d87a80ff"
+}
+
+test vector_ticket_datum_listed() {
+  cbor.serialise(sample_ticket(Some(11_000_000))) == #"d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d8799f1a00a7d8c0ffff"
+}
+
+test vector_ticket_datum_listed_free() {
+  cbor.serialise(sample_ticket(Some(0))) == #"d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e01818581c04040404040404040404040404040404040404040404040404040404581c01010101010101010101010101010101010101010101010101010101d8799f4040ff1a009896801a00b71b001901f41b000001a2ce8bd4001b000001a2d3b23000d8799f00ffff"
+}
+
+test vector_ticket_action_list() {
+  cbor.serialise(types.List { price: 11_000_000 }) == #"d8799f1a00a7d8c0ff"
+}
+
+test vector_ticket_action_list_zero() {
+  cbor.serialise(types.List { price: 0 }) == #"d8799f00ff"
+}
+
+test vector_ticket_action_unlist() {
+  cbor.serialise(Unlist) == #"d87a80"
+}
+
+test vector_ticket_action_buy_resale() {
+  cbor.serialise(BuyResale { buyer }) == #"d87b9f581c04040404040404040404040404040404040404040404040404040404ff"
+}
+
+test vector_ticket_action_redeem() {
+  cbor.serialise(Redeem { amount: 2 }) == #"d87c9f02ff"
+}
+
+test vector_ticket_action_withdraw() {
+  cbor.serialise(Withdraw) == #"d87d80"
+}

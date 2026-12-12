@@ -1,0 +1,81 @@
+# Render Blueprint: hosted Carrot demo (API + web) on Render's free plan.
+# Render → New → Blueprint → pick this repo. See README, "Hosted demo (Render)".
+#
+# Free web services sleep after 15 min without traffic (~50 s to wake up).
+# The API stores its data in Render Postgres (carrot-db). While it runs on the
+# SDK's in-memory mock chain (CARROT_CHAIN=mock), the chain resets on restart
+# and the demo event is seeded again; users persist.
+
+# Builds use `npm ci --include=dev`: NODE_ENV=production would otherwise skip
+# the devDependencies (TypeScript, @types/*) that the builds need.
+services:
+  - type: web
+    name: carrot-api
+    runtime: node
+    plan: free
+    # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
+    autoDeployTrigger: checksPass
+    buildCommand: >-
+      cd shared && npm ci --include=dev && npm run build &&
+      cd ../off-chain && npm ci --include=dev && npm run build &&
+      cd ../backend && npm ci --include=dev && npm run build
+    startCommand: node backend/dist/main.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: CARDANO_NETWORK
+        value: preprod
+      - key: CARROT_CHAIN
+        value: mock
+      # Opt-in: allows the mock chain and demo identities in production.
+      - key: CARROT_PUBLIC_DEMO
+        value: "1"
+      - key: CARROT_SEED_DEMO
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      # The web's host, e.g. carrot-web.onrender.com (shown in the sign-in message).
+      - key: APP_DOMAIN
+        sync: false
+      # Render Postgres. Without it the API embeds PGlite, which needs more
+      # memory than the free instance has (512 MB).
+      - key: DATABASE_URL
+        fromDatabase:
+          name: carrot-db
+          property: connectionString
+
+  - type: web
+    name: carrot-web
+    runtime: node
+    plan: free
+    # Deploys the Blueprint's branch (main) once GitHub checks (CI) pass.
+    autoDeployTrigger: checksPass
+    buildCommand: >-
+      cd shared && npm ci --include=dev && npm run build &&
+      cd ../web && npm ci --include=dev && npm run build
+    startCommand: cd web && npx next start -p $PORT
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      # The API's public URL, e.g. https://carrot-api.onrender.com. Read when the
+      # web is built: redeploy the web after changing it.
+      - key: BACKEND_URL
+        sync: false
+      - key: NEXT_PUBLIC_CARDANO_NETWORK
+        value: preprod
+      - key: NEXT_PUBLIC_CARROT_CHAIN
+        value: mock
+      # Optional: Google/email sign-in (UTXOS project id, with the web's URL whitelisted).
+      - key: NEXT_PUBLIC_UTXOS_PROJECT_ID
+        sync: false
+
+databases:
+  - name: carrot-db
+    plan: free # Render's free Postgres expires 30 days after it is created
+    databaseName: carrot
+    user: carrot

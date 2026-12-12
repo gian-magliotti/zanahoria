@@ -70,6 +70,32 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 just test-integration
 ```
 
+## App: API + web (`backend/`, `web/`)
+
+Carrot's portals (participants, organizers, staff, platform) run with one command:
+
+```bash
+just frontend        # builds backend + web, then serves http://localhost:3000 (API on :4000), on preprod
+```
+
+- Config: copy `web/.env.example` to `web/.env.local`. It holds the network, the chain provider key (Koios or Blockfrost) and the optional UTXOS project id for Google/email sign-in.
+- Until the off-chain SDK talks to preprod, the app runs on the SDK's in-memory mock chain (`NEXT_PUBLIC_CARROT_CHAIN=mock`) and offers demo identities on the sign-in page.
+- Database: embedded Postgres (PGlite) by default; `docker compose up -d` plus `DATABASE_URL` uses a real Postgres.
+- End-to-end tests of the portals: `just -f web/Justfile e2e` (Playwright).
+
+### Hosted demo (Render, free)
+
+[`render.yaml`](render.yaml) deploys the API and the web as two free Render services.
+
+1. Render → **New → Blueprint** → pick this repository. Render reads `render.yaml`.
+2. When asked, fill in:
+   - `BACKEND_URL` (web): the API's URL, e.g. `https://carrot-api.onrender.com`.
+   - `APP_DOMAIN` (API): the web's host, e.g. `carrot-web.onrender.com`.
+   - `NEXT_PUBLIC_UTXOS_PROJECT_ID` (web, optional): enables Google/email sign-in. Whitelist the web's URL in the UTXOS dashboard.
+3. Once both are live, open the web's URL. Free services sleep after 15 minutes without traffic, and the first visit takes about 50 s.
+
+The hosted demo runs on the mock chain (`CARROT_PUBLIC_DEMO=1` allows it in production) and stores users and event details in Render Postgres (`carrot-db`, free for 30 days). The mock chain lives in memory: on restart it starts over with the demo event.
+
 ## Network
 
 The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:

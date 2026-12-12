@@ -1,0 +1,27 @@
+# Backend component (Nest + Postgres) — Carrot API. Part of zanahoria.
+# Reads ../.env: DATABASE_URL (blank → embedded PGlite), CARROT_CHAIN (mock until
+# L3 ships the real client), CARDANO_NETWORK, JWT_SECRET, WEB_ORIGIN.
+
+set dotenv-load := true
+set dotenv-path := "../.env"
+
+# Installs exactly what package-lock.json pins (npm ci: never rewrites the lockfile,
+# fails if it disagrees with package.json). Add a library with `npm install <pkg>`
+# on purpose and commit both files.
+_install:
+    @if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then npm ci --no-fund --no-audit --loglevel=error; fi
+    @just -f ../shared/Justfile build
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npx tsc -p tsconfig.test.json
+    @npm run --silent test
+
+# API on :4000 with the demo event seeded and data kept in .data/pglite.
+dev: build
+    PGLITE_DIR="${PGLITE_DIR:-.data/pglite}" CARROT_SEED_DEMO="${CARROT_SEED_DEMO:-1}" node dist/main.js
+
+clean:
+    @rm -rf node_modules dist .data

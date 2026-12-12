@@ -1,8 +1,8 @@
 //// Composition tests: one full transaction, every script it would run.
 ////
 //// Validator modules cannot be imported, so these run the library functions
-//// the validators delegate to (`carrot/ticket_mint`, `carrot/ticket_reference`)
-//// against the same `Transaction`. A tx is valid only if every script passes;
+//// the validators delegate to (`carrot/ticket_mint`, `carrot/ticket_reference`,
+//// `carrot/tickets`) against the same `Transaction`. A tx is valid only if every script passes;
 //// an attack is stopped if at least one fails.
 
 use aiken/collection/list
@@ -14,10 +14,17 @@ use cardano/transaction.{
 use carrot/cip68.{
   lot_token_name, reference_token_name, user_token_name, voucher_token_name,
 }
+use carrot/fixtures/base.{
+  buyer, distribution_date, event_date, sample_config, settings_name,
+  settings_policy, stranger, tickets_script, with_settings, with_signer,
+  with_validity,
+}
 use carrot/ticket_mint.{
   validate_burn_ticket, validate_mint_ticket, validate_redeem_voucher,
 }
 use carrot/ticket_reference.{validate_burn_reference}
+use carrot/tickets.{validate_list, validate_unlist}
+use carrot/types.{Currency, PlatformConfig, TicketDatum}
 
 const policy_e: PolicyId =
   #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
@@ -248,4 +255,220 @@ test redeem_cannot_release_a_reference() fail {
     [(policy_e, voucher_token_name, -2)],
   )
   all_pass(validate_redeem_voucher, [out_ref(1)], t)
+}
+
+// --- Resale listings: List / Unlist (tickets) ---------------------------------
+// A List/Unlist tx runs one `tickets` spend per ticket input and nothing else
+// (Settings is a reference input; nothing is minted).
+
+fn ticket_datum(n: Int, listed: Option<Int>) -> TicketDatum {
+  TicketDatum {
+    event_policy: policy_e,
+    number: n,
+    owner: buyer,
+    organizer: holder,
+    currency: Currency { policy: "", name: "" },
+    original_price: 10_000_000,
+    max_price: 12_000_000,
+    resale_fee: 500,
+    resale_close: event_date,
+    withdraw_from: distribution_date,
+    listed,
+  }
+}
+
+fn ticket_value(n: Int, v: Int) -> Assets {
+  ada(2_000_000)
+    |> assets.add(policy_e, user_token_name(n), 1)
+    |> assets.add(policy_e, voucher_token_name, v)
+}
+
+fn ticket_output(value: Assets, datum: TicketDatum) -> Output {
+  Output {
+    address: from_script(tickets_script),
+    value,
+    datum: InlineDatum(datum),
+    reference_script: None,
+  }
+}
+
+/// Ticket `n` at the tickets script, with 2 vouchers.
+fn ticket_utxo(index: Int, n: Int, listed: Option<Int>) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: ticket_output(ticket_value(n, 2), ticket_datum(n, listed)),
+  }
+}
+
+/// Continuation of ticket `n` with 2 vouchers.
+fn ticket_next(n: Int, listed: Option<Int>) -> Output {
+  ticket_output(ticket_value(n, 2), ticket_datum(n, listed))
+}
+
+/// A tx signed by the owner, valid before `resale_close`.
+fn listing_tx(inputs: List<Input>, outputs: List<Output>) -> Transaction {
+  Transaction { ..placeholder, inputs, outputs }
+    |> with_signer(buyer)
+    |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
+}
+
+fn list_ok(index: Int, n: Int, price: Int, t: Transaction) -> Bool {
+  validate_list(
+    settings_policy,
+    settings_name,
+    ticket_datum(n, None),
+    price,
+    out_ref(index),
+    t,
+  )
+}
+
+fn unlist_ok(index: Int, n: Int, price: Int, t: Transaction) -> Bool {
+  validate_unlist(ticket_datum(n, Some(price)), out_ref(index), t)
+}
+
+test list_with_settings_reference() {
+  let t = listing_tx(
+    [ticket_utxo(0, 24, None)],
+    [ticket_next(24, Some(11_000_000))],
+  )
+    |> with_settings(sample_config())
+  list_ok(0, 24, 11_000_000, t)
+}
+
+test list_two_tickets_in_one_tx() {
+  let t = listing_tx(
+    [ticket_utxo(0, 1, None), ticket_utxo(1, 2, None)],
+    [ticket_next(1, Some(5_000_000)), ticket_next(2, Some(6_000_000))],
+  )
+    |> with_settings(sample_config())
+  and {
+    list_ok(0, 1, 5_000_000, t),
+    list_ok(1, 2, 6_000_000, t),
+  }
+}
+
+/// Invariant 6: unlisting needs no Settings, even with several tickets.
+test unlist_two_tickets_without_settings() {
+  let t = listing_tx(
+    [ticket_utxo(0, 1, Some(5_000_000)), ticket_utxo(1, 2, Some(6_000_000))],
+    [ticket_next(1, None), ticket_next(2, None)],
+  )
+  and {
+    unlist_ok(0, 1, 5_000_000, t),
+    unlist_ok(1, 2, 6_000_000, t),
+  }
+}
+
+/// Invariant 6: unlisting passes with the platform paused, while a List in
+/// the same tx is stopped.
+test paused_platform_stops_list_not_unlist() {
+  let t = listing_tx(
+    [ticket_utxo(0, 1, None), ticket_utxo(1, 2, Some(6_000_000))],
+    [ticket_next(1, Some(5_000_000)), ticket_next(2, None)],
+  )
+    |> with_settings(PlatformConfig { ..sample_config(), paused: True })
+  and {
+    unlist_ok(1, 2, 6_000_000, t),
+    !list_ok(0, 1, 5_000_000, t),
+  }
+}
+
+/// Double satisfaction: one output holding both 222s (and both vouchers)
+/// cannot be the continuation of the two tickets.
+test two_tickets_one_merged_continuation_is_rejected() {
+  let merged = ticket_output(
+    ticket_value(1, 2) |> assets.merge(ticket_value(2, 2)),
+    ticket_datum(1, Some(5_000_000)),
+  )
+  let t = listing_tx(
+    [ticket_utxo(0, 1, None), ticket_utxo(1, 2, None)],
+    [merged],
+  )
+    |> with_settings(sample_config())
+  and {
+    !list_ok(0, 1, 5_000_000, t),
+    !list_ok(1, 2, 5_000_000, t),
+  }
+}
+
+/// The continuations swap their datums: each 222 would end up with the other
+/// ticket's number.
+test two_tickets_with_swapped_datums_are_rejected() {
+  let t = listing_tx(
+    [ticket_utxo(0, 1, None), ticket_utxo(1, 2, None)],
+    [
+      ticket_output(ticket_value(1, 2), ticket_datum(2, Some(5_000_000))),
+      ticket_output(ticket_value(2, 2), ticket_datum(1, Some(5_000_000))),
+    ],
+  )
+    |> with_settings(sample_config())
+  and {
+    !list_ok(0, 1, 5_000_000, t),
+    !list_ok(1, 2, 5_000_000, t),
+  }
+}
+
+/// A List tx cannot burn a voucher: `RedeemVoucher` accepts the mint, but the
+/// continuation must keep the input's vouchers.
+test list_cannot_burn_a_voucher() {
+  let t = Transaction {
+    ..listing_tx(
+      [ticket_utxo(0, 24, None)],
+      [ticket_output(ticket_value(24, 1), ticket_datum(24, Some(5_000_000)))],
+    ),
+    mint: mint_of([(policy_e, voucher_token_name, -1)]),
+  }
+    |> with_settings(sample_config())
+  and {
+    validate_redeem_voucher(policy_e, t),
+    !list_ok(0, 24, 5_000_000, t),
+  }
+}
+
+/// The burn side of `unlist_cannot_burn_the_ticket` is accepted on its own:
+/// only the tickets script stops it.
+test unlist_and_burn_mint_is_otherwise_valid() {
+  let t = Transaction {
+    ..listing_tx(
+      [ticket_utxo(0, 24, Some(5_000_000)), reference_utxo(1, policy_e, 24)],
+      [],
+    ),
+    mint: mint_of(
+      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    ),
+  }
+  all_pass(validate_burn_ticket, [out_ref(1)], t)
+}
+
+/// `Unlist` cannot take the 222 out of the contract (to burn it): it needs a
+/// continuation holding it. Only `Withdraw` releases it (invariant 7).
+test unlist_cannot_burn_the_ticket() fail {
+  let t = Transaction {
+    ..listing_tx(
+      [ticket_utxo(0, 24, Some(5_000_000)), reference_utxo(1, policy_e, 24)],
+      [],
+    ),
+    mint: mint_of(
+      list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    ),
+  }
+  unlist_ok(0, 24, 5_000_000, t)
+}
+
+/// `List` cannot move the 222 to a wallet.
+test list_cannot_move_the_ticket_to_a_wallet() fail {
+  let t = listing_tx(
+    [ticket_utxo(0, 24, None)],
+    [
+      Output {
+        address: from_verification_key(stranger),
+        value: ticket_value(24, 2),
+        datum: InlineDatum(ticket_datum(24, Some(5_000_000))),
+        reference_script: None,
+      },
+    ],
+  )
+    |> with_settings(sample_config())
+  list_ok(0, 24, 5_000_000, t)
 }
