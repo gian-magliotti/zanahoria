@@ -330,7 +330,7 @@ después del rebase sobre L2.9 (#30), con el mismo resultado.
   lovelace aleatorio; los pagos exactos pasan y 1 lovelace menos al
   organizador falla (si le toca algo).
 
-## L2.10 · Endurecimiento
+## L2.10 (#31) · Endurecimiento
 
 Cobertura reducida (ver #25): sin property tests ni mutation testing. Los
 tests nuevos se confirmaron en rojo comentando la condición que cubren.
