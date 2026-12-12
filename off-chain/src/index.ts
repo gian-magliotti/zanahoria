@@ -17,5 +17,6 @@ export * from "./carrot/provider.js";
 export * from "./carrot/queries.js";
 export * from "./carrot/quote.js";
 export * from "./carrot/scripts.js";
+export * from "./carrot/tx/buyTicket.js";
 export * from "./carrot/tx/createEvent.js";
 export * from "./settings.js";
