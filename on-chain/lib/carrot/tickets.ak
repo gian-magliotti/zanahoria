@@ -12,10 +12,11 @@
 ////   - `same_tokens`: the continuation keeps the non-ADA value unchanged;
 ////   - `single_ticket_input`: the spent ticket is the only input at the
 ////     tickets script (X-9).
-//// `List`/`Unlist` (L2.4) and `BuyResale` (L2.5) are built from them;
-//// `Redeem` and `Withdraw` are added by L2.6–L2.7.
+//// `List`/`Unlist` (L2.4), `BuyResale` (L2.5) and `Redeem` (L2.6, with
+//// `redeem_staff`) are built from them; `Withdraw` is added by L2.7.
 
 use aiken/cbor
+use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
 use aiken/fuzz
@@ -28,12 +29,14 @@ use carrot/cip68
 use carrot/fixtures/base.{
   buyer, distribution_date, event_date, event_policy, mock_input, mock_ref,
   mock_tx, organizer, other_policy, sample_config, script_output, settings_name,
-  settings_policy, stranger, tickets_script, with_input, with_output,
-  with_settings, with_signer, with_validity,
+  settings_policy, staff_a, staff_b, stranger, tickets_script, with_event_ref,
+  with_input, with_mint, with_output, with_settings, with_signer, with_validity,
 }
+use carrot/fixtures/event.{new_event}
 use carrot/platform
 use carrot/types.{
-  BuyResale, Currency, PlatformConfig, Redeem, TicketAction, TicketDatum, Unlist,
+  BuyResale, Cancelled, Currency, Distributing, EventDatum, OnSale, Percentage,
+  PlatformConfig, Redeem, StaffMember, TicketAction, TicketDatum, Unlist,
   Withdraw,
 }
 use carrot/utils
@@ -61,7 +64,7 @@ pub fn validate_tickets(
         own_ref,
         tx,
       )
-    Redeem { .. } -> fail @"Redeem: not implemented (L2.6)"
+    Redeem { amount } -> validate_redeem(datum, amount, own_ref, tx)
     Withdraw -> fail @"Withdraw: not implemented (L2.7)"
   }
 }
@@ -226,6 +229,57 @@ pub fn validate_buy_resale(
         },
       }
     }
+  }
+}
+
+/// `redeem_staff(ev, owner)` [D-7, EC-L2-11]: some active member of
+/// `ev.staff` other than the ticket's owner signed the tx.
+pub fn redeem_staff(
+  tx: Transaction,
+  event: EventDatum,
+  owner: VerificationKeyHash,
+) -> Bool {
+  list.any(
+    event.staff,
+    fn(member) {
+      member.active && member.pkh != owner && utils.signed_by(tx, member.pkh)
+    },
+  )
+}
+
+/// `Redeem{amount}` (§7.4, D-7, EC-L2-10/11/12/14): `amount > 0`, the ticket
+/// is not listed, the owner and an active staff member other than the owner
+/// sign, the event (`event_ref`, authenticated by `E."EVENT"`, never the
+/// ticket datum) is `OnSale` and the tx is before its `distribution_date`,
+/// the ticket is the only input at the tickets script (the burn is
+/// aggregated), `E`'s mint is exactly `{VOUCHER: -amount}`, and the
+/// continuation keeps the datum and the non-ADA value minus `amount`
+/// vouchers. Never reads Settings (invariant 6).
+pub fn validate_redeem(
+  datum: TicketDatum,
+  amount: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let own = own_ticket(datum, own_ref, tx)
+  let (continuation, new_datum) = ticket_continuation(datum, own, tx)
+  let event = utils.event_ref(tx, datum.event_policy)
+  and {
+    amount > 0,
+    datum.listed == None,
+    utils.signed_by(tx, datum.owner),
+    event.status == OnSale,
+    utils.before(tx.validity_range, event.distribution_date),
+    redeem_staff(tx, event, datum.owner),
+    single_ticket_input(own, tx),
+    dict.to_pairs(assets.tokens(tx.mint, datum.event_policy)) == [
+      Pair(cip68.voucher_token_name, -amount),
+    ],
+    assets.without_lovelace(continuation.value) == (
+      assets.without_lovelace(own.value)
+        |> assets.add(datum.event_policy, cip68.voucher_token_name, -amount)
+    ),
+    new_datum == datum,
   }
 }
 
@@ -1287,6 +1341,564 @@ test buy_resale_continuation_lowers_the_lovelace() fail {
   run_buy(datum, tx)
 }
 
+// --- Redeem ----------------------------------------------------------------------
+// The owner (`buyer`) and an active staff member (`staff_a`) sign; `staff_b`
+// is a member marked absent. The event is `OnSale` and the tx is valid in the
+// hour before `distribution_date` (the event's, read through `event_ref`).
+
+fn member(pkh: VerificationKeyHash, active: Bool) -> StaffMember {
+  StaffMember { pkh, payment: Percentage { bp: 1_000 }, active }
+}
+
+fn redeem_event() -> EventDatum {
+  new_event(100, 1, [member(staff_a, True), member(staff_b, False)])
+}
+
+/// The ticket holding `held` vouchers (no voucher entry when 0).
+fn vouchers_value(held: Int) -> Assets {
+  assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(number), 1)
+    |> assets.add(event_policy, cip68.voucher_token_name, held)
+}
+
+/// A tx spending `datum` (input 0) with `held` vouchers, burning `burn`
+/// vouchers and leaving a continuation with `datum` and `kept` vouchers;
+/// `event` as the event reference; signed by the owner and `staff_a`; valid
+/// in the hour before the event's `distribution_date`. No Settings.
+fn redeem_tx_full(
+  datum: TicketDatum,
+  event: EventDatum,
+  held: Int,
+  burn: Int,
+  kept: Int,
+) -> Transaction {
+  mock_tx()
+    |> with_input(
+        mock_input(
+          0,
+          script_output(tickets_script, vouchers_value(held), datum),
+        ),
+      )
+    |> with_output(script_output(tickets_script, vouchers_value(kept), datum))
+    |> with_mint(
+        assets.from_asset(event_policy, cip68.voucher_token_name, -burn),
+      )
+    |> with_event_ref(event)
+    |> with_signer(staff_a)
+    |> with_signer(datum.owner)
+    |> with_validity(
+        Some(event.distribution_date - 3_600_000),
+        Some(event.distribution_date - 1),
+      )
+}
+
+/// The exact tx redeeming `amount` of `held` vouchers.
+fn redeem_tx(datum: TicketDatum, held: Int, amount: Int) -> Transaction {
+  redeem_tx_full(datum, redeem_event(), held, amount, held - amount)
+}
+
+fn run_redeem(datum: TicketDatum, amount: Int, tx: Transaction) -> Bool {
+  validate_redeem(datum, amount, mock_ref(0), tx)
+}
+
+/// Redeems 2 of 3 vouchers of the unlisted `sample_ticket` in `f(tx)`.
+fn redeem_2_of_3(f: fn(Transaction) -> Transaction) -> Bool {
+  let datum = sample_ticket(None)
+  run_redeem(datum, 2, f(redeem_tx(datum, 3, 2)))
+}
+
+/// Replaces the event reference (and every other reference input).
+fn with_event(tx: Transaction, event: EventDatum) -> Transaction {
+  Transaction { ..tx, reference_inputs: [] } |> with_event_ref(event)
+}
+
+fn signed_by_only(
+  tx: Transaction,
+  keys: List<VerificationKeyHash>,
+) -> Transaction {
+  Transaction { ..tx, extra_signatories: keys }
+}
+
+/// Plan L2.6 happy path: 2 of 3 vouchers burnt, the continuation keeps 1.
+test redeem_happy() {
+  redeem_2_of_3(fn(tx) { tx })
+}
+
+test redeem_one_voucher() {
+  let datum = sample_ticket(None)
+  run_redeem(datum, 1, redeem_tx(datum, 3, 1))
+}
+
+/// Every voucher: the continuation keeps only the 222 (no voucher entry).
+test redeem_every_voucher() {
+  let datum = sample_ticket(None)
+  run_redeem(datum, 3, redeem_tx(datum, 3, 3))
+}
+
+/// More vouchers than the ticket holds: the continuation would need a
+/// negative quantity, so no output can match.
+test redeem_more_than_held() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 4, redeem_tx_full(datum, redeem_event(), 3, 4, 0))
+}
+
+// Staff (D-7)
+
+/// `staff_b` is a member marked absent (`active = False`).
+test redeem_staff_absent() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [buyer, staff_b]) })
+}
+
+/// `staff_a` signs but has been marked absent.
+test redeem_staff_marked_absent() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_event(
+        tx,
+        new_event(100, 1, [member(staff_a, False), member(staff_b, False)]),
+      )
+    },
+  )
+}
+
+test redeem_signer_not_staff() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [buyer, stranger]) })
+}
+
+/// The organizer is not staff unless listed as a member.
+test redeem_signed_by_organizer() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [buyer, organizer]) })
+}
+
+test redeem_without_staff_signature() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [buyer]) })
+}
+
+/// An event without staff: nobody can redeem.
+test redeem_event_without_staff() {
+  !redeem_2_of_3(fn(tx) { with_event(tx, new_event(100, 1, [])) })
+}
+
+/// The active member is not the first of the list.
+test redeem_signed_by_the_second_member() {
+  redeem_2_of_3(
+    fn(tx) {
+      with_event(
+        tx,
+        new_event(100, 1, [member(staff_b, False), member(staff_a, True)]),
+      )
+    },
+  )
+}
+
+/// EC-L2-11: the owner is the only active member who signs (self-redeem).
+test redeem_staff_is_the_owner() {
+  let datum = TicketDatum { ..sample_ticket(None), owner: staff_a }
+  !run_redeem(datum, 2, redeem_tx(datum, 3, 2) |> signed_by_only([staff_a]))
+}
+
+/// EC-L2-11: a member who owns a ticket can redeem it with another member.
+test redeem_staff_owner_with_another_member() {
+  let datum = TicketDatum { ..sample_ticket(None), owner: staff_a }
+  let event = new_event(100, 1, [member(staff_a, True), member(staff_b, True)])
+  run_redeem(
+    datum,
+    2,
+    redeem_tx_full(datum, event, 3, 2, 1) |> signed_by_only([staff_a, staff_b]),
+  )
+}
+
+/// The other member who signs is marked absent: only the owner-member is
+/// left, and it cannot redeem its own ticket.
+test redeem_staff_owner_with_an_absent_member() {
+  let datum = TicketDatum { ..sample_ticket(None), owner: staff_a }
+  !run_redeem(
+    datum,
+    2,
+    redeem_tx(datum, 3, 2) |> signed_by_only([staff_a, staff_b]),
+  )
+}
+
+// Owner
+
+test redeem_without_owner_signature() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [staff_a]) })
+}
+
+/// Invariant 5: the platform cannot redeem someone else's ticket.
+test redeem_signed_by_platform_and_staff() {
+  !redeem_2_of_3(fn(tx) { signed_by_only(tx, [base.platform_pkh, staff_a]) })
+}
+
+// Amount
+
+/// `amount = 0` with a consistent tx (no burn, same vouchers).
+test redeem_amount_zero() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 0, redeem_tx(datum, 3, 0))
+}
+
+/// `amount < 0` with a consistent tx: the "burn" mints a voucher and the
+/// continuation holds one more. Only `amount > 0` stops it here (the policy's
+/// `RedeemVoucher` also refuses positive quantities).
+test redeem_amount_negative() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, -1, redeem_tx(datum, 3, -1))
+}
+
+// Burn
+
+test redeem_burns_less_than_amount() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 2, redeem_tx_full(datum, redeem_event(), 3, 1, 1))
+}
+
+test redeem_burns_more_than_amount() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 2, redeem_tx_full(datum, redeem_event(), 3, 3, 1))
+}
+
+test redeem_without_burn() {
+  !redeem_2_of_3(fn(tx) { with_mint(tx, assets.zero) })
+}
+
+/// The mint of `E` holds something besides the voucher burn.
+test redeem_mint_with_another_e_token() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_mint(
+        tx,
+        tx.mint |> assets.add(event_policy, cip68.user_token_name(99), 1),
+      )
+    },
+  )
+}
+
+/// Tokens of other policies in the mint are not `E`'s business.
+test redeem_mint_with_another_policy() {
+  redeem_2_of_3(
+    fn(tx) { with_mint(tx, tx.mint |> assets.add(other_policy, "x", -1)) },
+  )
+}
+
+/// The vouchers are burnt under another policy: `E`'s mint is empty.
+test redeem_burns_vouchers_of_another_policy() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_mint(
+        tx,
+        assets.from_asset(other_policy, cip68.voucher_token_name, -2),
+      )
+    },
+  )
+}
+
+// Continuation
+
+/// The continuation keeps more vouchers than `held - amount`.
+test redeem_continuation_keeps_more() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 2, redeem_tx_full(datum, redeem_event(), 3, 2, 2))
+}
+
+/// The continuation keeps fewer: a voucher leaves to a wallet.
+test redeem_continuation_keeps_fewer() {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, 1, redeem_tx_full(datum, redeem_event(), 3, 1, 1))
+}
+
+test redeem_continuation_adds_a_token() {
+  !redeem_2_of_3(
+    fn(tx) {
+      map_continuation(
+        tx,
+        fn(o) {
+          Output { ..o, value: assets.add(o.value, other_policy, "x", 1) }
+        },
+      )
+    },
+  )
+}
+
+test redeem_continuation_raises_the_lovelace() {
+  redeem_2_of_3(
+    fn(tx) {
+      map_continuation(
+        tx,
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", 1) } },
+      )
+    },
+  )
+}
+
+test redeem_continuation_lowers_the_lovelace() fail {
+  redeem_2_of_3(
+    fn(tx) {
+      map_continuation(
+        tx,
+        fn(o) { Output { ..o, value: assets.add(o.value, "", "", -1) } },
+      )
+    },
+  )
+}
+
+/// The 222 leaves the contract with the redemption.
+test redeem_ticket_to_a_wallet() fail {
+  redeem_2_of_3(
+    fn(tx) {
+      map_continuation(
+        tx,
+        fn(o) { Output { ..o, address: address.from_verification_key(buyer) } },
+      )
+    },
+  )
+}
+
+fn redeem_with_datum(next: TicketDatum) -> Bool {
+  redeem_2_of_3(
+    fn(tx) {
+      map_continuation(tx, fn(o) { Output { ..o, datum: InlineDatum(next) } })
+    },
+  )
+}
+
+test redeem_datum_changes_owner() {
+  !redeem_with_datum(TicketDatum { ..sample_ticket(None), owner: staff_a })
+}
+
+test redeem_datum_lists_the_ticket() {
+  !redeem_with_datum(sample_ticket(Some(5_000_000)))
+}
+
+test redeem_datum_changes_withdraw_from() {
+  !redeem_with_datum(TicketDatum { ..sample_ticket(None), withdraw_from: 0 })
+}
+
+// Listing (D-7, EC-L2-10)
+
+/// EC-L2-10: a listed ticket cannot be redeemed (front-running a buyer).
+test redeem_listed() {
+  let datum = listed_ticket()
+  !run_redeem(datum, 2, redeem_tx(datum, 3, 2))
+}
+
+test redeem_listed_free() {
+  let datum = sample_ticket(Some(0))
+  !run_redeem(datum, 2, redeem_tx(datum, 3, 2))
+}
+
+// Event status and date
+
+test redeem_event_cancelled() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_event(tx, EventDatum { ..redeem_event(), status: Cancelled })
+    },
+  )
+}
+
+test redeem_event_distributing() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_event(tx, EventDatum { ..redeem_event(), status: Distributing })
+    },
+  )
+}
+
+/// The upper bound is exclusive: `[_, distribution_date)` lies before it.
+test redeem_upper_bound_at_distribution_date() {
+  redeem_2_of_3(
+    fn(tx) {
+      with_validity(
+        tx,
+        Some(distribution_date - 3_600_000),
+        Some(distribution_date),
+      )
+    },
+  )
+}
+
+test redeem_after_distribution_date() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_validity(
+        tx,
+        Some(distribution_date),
+        Some(distribution_date + 3_600_000),
+      )
+    },
+  )
+}
+
+test redeem_validity_crosses_distribution_date() {
+  !redeem_2_of_3(
+    fn(tx) {
+      with_validity(
+        tx,
+        Some(distribution_date - 1),
+        Some(distribution_date + 1),
+      )
+    },
+  )
+}
+
+test redeem_without_upper_bound() {
+  !redeem_2_of_3(
+    fn(tx) { with_validity(tx, Some(distribution_date - 3_600_000), None) },
+  )
+}
+
+/// Redeeming stays open after `resale_close` (the event date): at the doors.
+test redeem_after_resale_close() {
+  redeem_2_of_3(
+    fn(tx) { with_validity(tx, Some(event_date), Some(event_date + 3_600_000)) },
+  )
+}
+
+/// EC-L2-14: the deadline is the event's `distribution_date`, not the
+/// datum's `withdraw_from` (a re-deposited ticket can carry any datum).
+test redeem_deadline_from_the_event_not_the_datum() {
+  let datum = TicketDatum {
+    ..sample_ticket(None),
+    withdraw_from: 9_999_999_999_999,
+  }
+  let event = EventDatum { ..redeem_event(), distribution_date: event_date }
+  let tx = redeem_tx_full(datum, event, 3, 2, 1)
+    |> with_validity(Some(event_date), Some(event_date + 3_600_000))
+  !run_redeem(datum, 2, tx)
+}
+
+/// EC-L2-14: datum dates already past do not stop a redemption the event
+/// allows.
+test redeem_ignores_the_datum_dates() {
+  let datum = TicketDatum {
+    ..sample_ticket(None),
+    withdraw_from: 0,
+    resale_close: 0,
+  }
+  run_redeem(datum, 2, redeem_tx(datum, 3, 2))
+}
+
+// Event reference
+
+test redeem_without_event_ref() fail {
+  redeem_2_of_3(fn(tx) { Transaction { ..tx, reference_inputs: [] } })
+}
+
+/// A UTxO with an `OnSale` event datum but without `E.EVENT`.
+test redeem_event_ref_without_the_nft() fail {
+  redeem_2_of_3(
+    fn(tx) {
+      Transaction {
+        ..tx,
+        reference_inputs: [
+          mock_input(
+            901,
+            script_output(
+              base.event_script,
+              assets.from_lovelace(2_000_000),
+              redeem_event(),
+            ),
+          ),
+        ],
+      }
+    },
+  )
+}
+
+/// The `OnSale` event UTxO of another policy (another event).
+test redeem_event_ref_of_another_policy() fail {
+  redeem_2_of_3(
+    fn(tx) {
+      with_event(
+        tx,
+        EventDatum { ..redeem_event(), event_policy: other_policy },
+      )
+    },
+  )
+}
+
+/// A fake `OnSale` event (another policy's `EVENT`) next to the real,
+/// cancelled one: `event_ref` reads the UTxO holding `E.EVENT`.
+test redeem_fake_event_next_to_the_cancelled_one() {
+  !redeem_2_of_3(
+    fn(tx) {
+      Transaction {
+        ..tx,
+        reference_inputs: [
+          mock_input(
+            902,
+            script_output(
+              base.event_script,
+              assets.from_lovelace(2_000_000)
+                |> assets.add(other_policy, cip68.event_token_name, 1),
+              redeem_event(),
+            ),
+          ),
+        ],
+      }
+        |> with_event_ref(EventDatum { ..redeem_event(), status: Cancelled })
+    },
+  )
+}
+
+// One ticket per tx (D-7, EC-L2-12)
+
+/// EC-L2-12: two tickets in one tx and a single burn of 2; each spend alone
+/// would see `{VOUCHER: -2}` and its continuation without vouchers.
+test redeem_two_tickets_one_burn() {
+  let datum = sample_ticket(None)
+  let second = TicketDatum { ..datum, number: 25 }
+  let second_222 = assets.from_lovelace(2_000_000)
+    |> assets.add(event_policy, cip68.user_token_name(25), 1)
+  let tx = redeem_tx_full(datum, redeem_event(), 2, 2, 0)
+    |> with_input(
+        mock_input(
+          1,
+          script_output(
+            tickets_script,
+            second_222 |> assets.add(event_policy, cip68.voucher_token_name, 2),
+            second,
+          ),
+        ),
+      )
+    |> with_output(script_output(tickets_script, second_222, second))
+  and {
+    !run_redeem(datum, 2, tx),
+    !validate_redeem(second, 2, mock_ref(1), tx),
+  }
+}
+
+/// Another input at the tickets script, whatever its stake credential.
+test redeem_other_tickets_input_with_a_stake_credential() {
+  let staked = Output {
+    ..base.key_output(stranger, 2_000_000),
+    address: Address {
+      payment_credential: Script(tickets_script),
+      stake_credential: Some(Inline(VerificationKey(stranger))),
+    },
+  }
+  !redeem_2_of_3(fn(tx) { with_input(tx, mock_input(1, staked)) })
+}
+
+/// Wallet inputs (fees) do not count.
+test redeem_with_a_wallet_input() {
+  redeem_2_of_3(
+    fn(tx) { with_input(tx, mock_input(1, base.key_output(buyer, 5_000_000))) },
+  )
+}
+
+// Settings (invariant 6)
+
+/// Invariant 6: never reads Settings, so a pause does not stop it.
+test redeem_paused() {
+  redeem_2_of_3(
+    fn(tx) {
+      with_settings(tx, PlatformConfig { ..sample_config(), paused: True })
+    },
+  )
+}
+
 // --- Dispatch ------------------------------------------------------------------
 
 test dispatch_list() {
@@ -1359,6 +1971,45 @@ test dispatch_unlist_cannot_buy() {
     Unlist,
     mock_ref(0),
     resale_tx(datum) |> with_signer(seller),
+  )
+}
+
+test dispatch_redeem() {
+  let datum = sample_ticket(None)
+  validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    Redeem { amount: 2 },
+    mock_ref(0),
+    redeem_tx(datum, 3, 2),
+  )
+}
+
+/// The redeemer's amount is the one checked against the burn.
+test dispatch_redeem_with_another_amount() {
+  let datum = sample_ticket(None)
+  !validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    Redeem { amount: 1 },
+    mock_ref(0),
+    redeem_tx(datum, 3, 2),
+  )
+}
+
+/// An `Unlist` redeemer cannot burn vouchers (the ticket is not listed, and
+/// a listed one would have to keep its vouchers).
+test dispatch_unlist_cannot_redeem() {
+  let datum = sample_ticket(None)
+  !validate_tickets(
+    settings_policy,
+    settings_name,
+    datum,
+    Unlist,
+    mock_ref(0),
+    redeem_tx(datum, 3, 2),
   )
 }
 
@@ -1522,6 +2173,55 @@ test prop_buy_resale_aggregated_parties(terms via resale_terms(1)) {
     run_buy(datum, resale_tx_paying(datum, config, 0, total, 0)),
     !run_buy(datum, resale_tx_paying(datum, config, 0, total - 1, 0)),
   }
+}
+
+/// `(held, amount)` with `0 < amount ≤ held ≤ 1 000`.
+fn redeemable() -> Fuzzer<(Int, Int)> {
+  fuzz.and_then(
+    fuzz.int_between(1, 1_000),
+    fn(held) {
+      fuzz.map(fuzz.int_between(1, held), fn(amount) { (held, amount) })
+    },
+  )
+}
+
+/// For every `0 < amount ≤ held`, the exact continuation (`held - amount`
+/// vouchers) passes and one voucher more or less fails.
+test prop_redeem_exact_continuation(input via redeemable()) {
+  let (held, amount) = input
+  fuzz.label_when(amount == held, @"every voucher", @"some vouchers")
+  let datum = sample_ticket(None)
+  let with_kept = fn(kept) {
+    run_redeem(
+      datum,
+      amount,
+      redeem_tx_full(datum, redeem_event(), held, amount, kept),
+    )
+  }
+  and {
+    with_kept(held - amount),
+    !with_kept(held - amount + 1),
+    held - amount == 0 || !with_kept(held - amount - 1),
+  }
+}
+
+/// The burn must be exactly `amount`: any other burn fails, even with the
+/// continuation matching the burn.
+test prop_redeem_burn_is_the_amount(
+  input via fuzz.tuple(redeemable(), fuzz.int_between(-1_000, 1_000)),
+) {
+  let ((held, amount), delta) = input
+  let datum = sample_ticket(None)
+  let burn = amount + delta
+  let tx = redeem_tx_full(datum, redeem_event(), held, burn, held - amount)
+  fuzz.label_when(delta == 0, @"burn = amount", @"burn ≠ amount")
+  run_redeem(datum, amount, tx) == ( delta == 0 )
+}
+
+/// `amount ≤ 0` always fails, with a tx consistent with that amount.
+test prop_redeem_non_positive_amount(amount via fuzz.int_between(-1_000, 0)) {
+  let datum = sample_ticket(None)
+  !run_redeem(datum, amount, redeem_tx(datum, 3, amount))
 }
 
 // ------------------------------------------------------------------ vectors
