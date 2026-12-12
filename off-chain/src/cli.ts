@@ -3,6 +3,9 @@ import type { PlatformConfig } from "zanahoria-shared/domain";
 
 import { bundledBlueprint, hasBundledBlueprint } from "./carrot/blueprint.js";
 import { deployCarrot } from "./carrot/deploy.js";
+import { createCarrotProvider, resolveProviderConfig } from "./carrot/provider.js";
+import { listEvents } from "./carrot/queries.js";
+import { resolveScripts } from "./carrot/scripts.js";
 import {
   CARROT_DEPLOYMENT_FILE,
   type CarrotEnv,
@@ -261,6 +264,33 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`  tx: ${apply.txHash}`);
 }
 
+async function printEvents(): Promise<void> {
+  const deployment = loadCarrotDeployment();
+  if (deployment === null) {
+    throw new Error(
+      `No Carrot deployment (${CARROT_DEPLOYMENT_FILE} missing). Deploy first: ` +
+        "just -f off-chain/Justfile deploy",
+    );
+  }
+  loadEnv();
+  const provider = createCarrotProvider(resolveProviderConfig(process.env));
+  const scripts = resolveScripts(bundledBlueprint, deployment);
+  const events = await listEvents(provider, {
+    eventAddress: scripts.event.address,
+    lotAddress: scripts.lot.address,
+    ticketsAddress: scripts.tickets.address,
+  });
+  if (events.length === 0) {
+    console.log("No on-chain events found.");
+    return;
+  }
+  for (const ev of events) {
+    console.log(
+      `${ev.eventPolicy}  status=${ev.status}  sold=${ev.soldCount}/${ev.maxTickets}  price=${ev.ticketPrice} lovelace`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -286,6 +316,9 @@ async function main(): Promise<void> {
     case "platform-apply":
       await applyPlatform();
       break;
+    case "events":
+      await printEvents();
+      break;
     case "pause":
       await setPaused(true);
       break;
@@ -295,7 +328,7 @@ async function main(): Promise<void> {
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | deploy | platform | platform-propose | platform-apply | pause | unpause",
+          "Use: status | deploy | platform | platform-propose | platform-apply | events | pause | unpause",
       );
   }
 }
