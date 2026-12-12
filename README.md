@@ -94,7 +94,7 @@ just frontend        # builds backend + web, then serves http://localhost:3000 (
    - `NEXT_PUBLIC_UTXOS_PROJECT_ID` (web, optional): enables Google/email sign-in. Whitelist the web's URL in the UTXOS dashboard.
 3. Once both are live, open the web's URL. Free services sleep after 15 minutes without traffic, and the first visit takes about 50 s.
 
-The hosted demo runs on the mock chain (`CARROT_PUBLIC_DEMO=1` allows it in production) and keeps its data in memory, so it resets on restart.
+The hosted demo runs on the mock chain (`CARROT_PUBLIC_DEMO=1` allows it in production) and stores users and event details in Render Postgres (`carrot-db`, free for 30 days). The mock chain lives in memory: on restart it starts over with the demo event.
 
 ## Network
 
