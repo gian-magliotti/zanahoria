@@ -1,10 +1,11 @@
-// Provides the CarrotClient (DI, L4.4): L3's in-memory mock until L3 ships the
-// real client (L4.12: swap here, by configuration).
+// Provides the CarrotClient (DI, L4.4): L3's in-memory mock (CARROT_CHAIN=mock)
+// or L3's real client (CARROT_CHAIN=real, see real-client.ts).
 import { Global, Module, type Provider } from "@nestjs/common";
 import { createMockCarrotClient, type MockCarrotClient } from "zanahoria-off-chain";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
 import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE } from "../tokens.js";
+import { createRealClient, realClientOptions } from "./real-client.js";
 import { MockChainLog, type TicketEventSource } from "./ticket-events.js";
 
 export const MOCK_ADMIN = Symbol("MOCK_ADMIN");
@@ -29,19 +30,18 @@ export function chainProviders(over: ChainOverrides = {}): Provider[] {
       inject: [CONFIG, CLOCK],
       useFactory: (cfg: AppConfig, now: Clock): MockCarrotClient | null => {
         if (over.client) return over.mockAdmin ?? null;
-        if (cfg.chain === "real") {
-          throw new Error(
-            "CARROT_CHAIN=real needs L3's createCarrotClient (L4.12), which is not merged yet. Use CARROT_CHAIN=mock.",
-          );
-        }
-        return createMockCarrotClient({ now });
+        return cfg.chain === "real" ? null : createMockCarrotClient({ now });
       },
     },
     {
       provide: CARROT_CLIENT,
-      inject: [MOCK_ADMIN, MOCK_LOG],
-      useFactory: (mock: MockCarrotClient | null, log: MockChainLog | null): CarrotClient =>
-        over.client ?? (log && mock ? log.wrap(mock) : mock!),
+      inject: [CONFIG, MOCK_ADMIN, MOCK_LOG],
+      useFactory: async (cfg: AppConfig, mock: MockCarrotClient | null, log: MockChainLog | null): Promise<CarrotClient> => {
+        if (over.client) return over.client;
+        // Real chain (L4.12): L3's client, built in real-client.ts.
+        if (cfg.chain === "real") return createRealClient(realClientOptions(process.env, cfg.network));
+        return log && mock ? log.wrap(mock) : mock!;
+      },
     },
     {
       provide: TICKET_EVENT_SOURCE,

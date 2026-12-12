@@ -57,7 +57,9 @@ export class DemoSeed implements OnApplicationBootstrap {
     await this.db.insert(staffProfiles).values([
       { eventPolicy: plan.eventPolicy, staffPkh: DEMO.door, displayName: "Juana", role: "door" },
       { eventPolicy: plan.eventPolicy, staffPkh: DEMO.bar, displayName: "Tomás", role: "bar" },
-    ]);
+    ])
+      // The DB may outlive the in-memory mock chain (PGLITE_DIR): reseeding the same event is a no-op.
+      .onConflictDoNothing();
     this.log.log(`demo event ${plan.eventPolicy.slice(0, 8)}… created`);
   }
 }

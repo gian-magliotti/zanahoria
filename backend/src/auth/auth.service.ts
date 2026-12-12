@@ -93,7 +93,7 @@ export class AuthService {
   }
 
   async devLogin(req: api.DevLoginRequest): Promise<{ user: UserRow; session: SessionUser }> {
-    if (this.cfg.chain !== "mock" || this.cfg.production) throw new NotFoundException();
+    if (!this.cfg.demo) throw new NotFoundException();
     const user = await this.upsertUser({
       walletAddress: `dev_${req.pkh}`,
       walletPkh: req.pkh,

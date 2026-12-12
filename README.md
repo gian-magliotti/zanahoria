@@ -83,6 +83,19 @@ just frontend        # builds backend + web, then serves http://localhost:3000 (
 - Database: embedded Postgres (PGlite) by default; `docker compose up -d` plus `DATABASE_URL` uses a real Postgres.
 - End-to-end tests of the portals: `just -f web/Justfile e2e` (Playwright).
 
+### Hosted demo (Render, free)
+
+[`render.yaml`](render.yaml) deploys the API and the web as two free Render services.
+
+1. Render → **New → Blueprint** → pick this repository. Render reads `render.yaml`.
+2. When asked, fill in:
+   - `BACKEND_URL` (web): the API's URL, e.g. `https://carrot-api.onrender.com`.
+   - `APP_DOMAIN` (API): the web's host, e.g. `carrot-web.onrender.com`.
+   - `NEXT_PUBLIC_UTXOS_PROJECT_ID` (web, optional): enables Google/email sign-in. Whitelist the web's URL in the UTXOS dashboard.
+3. Once both are live, open the web's URL. Free services sleep after 15 minutes without traffic, and the first visit takes about 50 s.
+
+The hosted demo runs on the mock chain (`CARROT_PUBLIC_DEMO=1` allows it in production) and keeps its data in memory, so it resets on restart.
+
 ## Network
 
 The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:

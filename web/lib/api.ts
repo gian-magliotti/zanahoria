@@ -11,16 +11,35 @@ export class ApiError extends Error {
   }
 }
 
+/** Shown when the answer isn't the API's JSON (proxy error page, API down or restarting). */
+export const API_DOWN = "Can't reach the Carrot API right now. Check that it is running and try again.";
+
+/** Parses a response body; null when it isn't JSON. */
+export function parseJson(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, API_DOWN);
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const data = text ? (JSON.parse(text) as unknown) : null;
+  const data = parseJson(text);
+  if (data === undefined) throw new ApiError(res.status, API_DOWN);
   if (!res.ok) {
     const e = (data ?? {}) as Partial<api.ApiError>;
     const detail = e.issues?.map((i) => `${i.path}: ${i.message}`).join("; ");

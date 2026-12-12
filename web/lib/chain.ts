@@ -3,18 +3,26 @@
 // the history all see the same state. In real mode L3's createCarrotClient
 // plugs in here (L4.12), with the provider and key from .env.
 import { api, type CarrotClient, CarrotError, type PlatformConfig } from "zanahoria-shared";
+import { API_DOWN, parseJson } from "./api";
 import { CHAIN_MODE } from "./config";
 
 async function post(path: string, body: string): Promise<string> {
-  const res = await fetch(`/api/dev/${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "include",
-    body,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api/dev/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body,
+    });
+  } catch {
+    throw new CarrotError("NETWORK", API_DOWN);
+  }
   const text = await res.text();
   if (!res.ok) {
-    const e = JSON.parse(text || "{}") as { error?: string; message?: string | string[] };
+    const parsed = parseJson(text);
+    if (parsed === undefined) throw new CarrotError("NETWORK", API_DOWN);
+    const e = (parsed ?? {}) as { error?: string; message?: string | string[] };
     const msg = Array.isArray(e.message) ? e.message.join(", ") : e.message;
     throw new CarrotError(e.error ?? "INVALID_EVENT_STATE", msg ?? res.statusText);
   }

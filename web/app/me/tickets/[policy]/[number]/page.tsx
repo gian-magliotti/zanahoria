@@ -31,7 +31,8 @@ function TicketDetail() {
   const eventStatus = e?.status ?? "OnSale";
   const inContract = !t.withdrawn;
   const refundable = eventStatus === "Cancelled" && inContract;
-  const resaleOpen = inContract && now < t.resaleClose && eventStatus === "OnSale";
+  // A ticket whose datum disagrees with its event (EC-L4-19) never goes to resale.
+  const resaleOpen = inContract && !t.suspicious && now < t.resaleClose && eventStatus === "OnSale";
   const lovelace = parseAda(price);
   const priceError =
     price === "" ? null : lovelace === null ? "Enter an amount in ADA" : lovelace > t.maxPrice ? `The cap is ${ada(t.maxPrice)}` : null;
@@ -76,6 +77,11 @@ function TicketDetail() {
         {inContract && (
           <div className="card stack">
             <h3 style={{ margin: 0 }}>Resale</h3>
+            {t.suspicious && (
+              <Notice kind="warn">
+                This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
+              </Notice>
+            )}
             {t.listed !== null ? (
               <>
                 <p>

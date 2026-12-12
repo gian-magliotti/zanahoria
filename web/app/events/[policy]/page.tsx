@@ -20,7 +20,12 @@ export default function EventPage() {
   const ev = useLoad(() => http.event(policy), [policy], { pollMs: 10_000 });
   const quote = useLoad<BuyQuote>(() => chain.quoteBuy(policy), [policy], { pollMs: 10_000 });
   const platform = useLoad(() => chain.getPlatformConfig(), [], { pollMs: 30_000 });
-  const market = useLoad<TicketView[]>(() => chain.getListedTickets(policy), [policy], { pollMs: 10_000 });
+  // Suspicious tickets (datum ≠ event, EC-L4-19) are kept out of the market.
+  const market = useLoad<TicketView[]>(
+    async () => (await chain.getListedTickets(policy)).filter((t) => !t.suspicious),
+    [policy],
+    { pollMs: 10_000 },
+  );
   const buy = useAction();
   const [attempt, setAttempt] = useState(0);
   const [bought, setBought] = useState<number | null>(null);

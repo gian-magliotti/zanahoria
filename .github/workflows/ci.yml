@@ -13,6 +13,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          # Reuse the npm download cache while no package-lock.json changes.
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
       - uses: extractions/setup-just@v2
       - uses: aiken-lang/setup-aiken@v1
         with:

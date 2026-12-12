@@ -25,6 +25,11 @@ export interface AppConfig {
   /** Seed a demo event into the mock chain and the DB at startup. */
   seedDemo: boolean;
   production: boolean;
+  /**
+   * Mock chain with demo identities and the /dev bridge. Always on for local
+   * dev on the mock; in production only with CARROT_PUBLIC_DEMO=1 (hosted demo).
+   */
+  demo: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -34,8 +39,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error("JWT_SECRET (32+ chars) is required in production");
   }
   const chain: ChainMode = env.CARROT_CHAIN === "real" ? "real" : "mock";
-  if (production && chain === "mock") {
-    throw new Error("CARROT_CHAIN=mock is not allowed in production");
+  const publicDemo = env.CARROT_PUBLIC_DEMO === "1";
+  if (production && chain === "mock" && !publicDemo) {
+    throw new Error("CARROT_CHAIN=mock is not allowed in production (set CARROT_PUBLIC_DEMO=1 for a hosted demo)");
   }
   const network = (env.CARDANO_NETWORK ?? "preprod") as AppConfig["network"];
   return {
@@ -55,5 +61,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     redemptionTtlMs: 5 * 60_000,
     seedDemo: env.CARROT_SEED_DEMO === "1",
     production,
+    demo: chain === "mock",
   };
 }

@@ -1,6 +1,6 @@
 // Dev bridge (mock chain only): lets the web drive the SAME in-memory chain as
 // the backend, so metadata checks, check-ins and history see what the UI did.
-// Disappears (404) when CARROT_CHAIN=real or in production.
+// Disappears (404) on the real chain (and in production unless CARROT_PUBLIC_DEMO=1).
 import { Controller, ForbiddenException, Header, HttpCode, Inject, NotFoundException, Post, UseGuards } from "@nestjs/common";
 import type { MockCarrotClient } from "zanahoria-off-chain";
 import { api, type CarrotClient } from "zanahoria-shared";
@@ -21,7 +21,7 @@ export class DevChainController {
   ) {}
 
   private guard() {
-    if (this.cfg.chain !== "mock" || this.cfg.production) throw new NotFoundException();
+    if (!this.cfg.demo) throw new NotFoundException();
   }
 
   @Post("chain")
