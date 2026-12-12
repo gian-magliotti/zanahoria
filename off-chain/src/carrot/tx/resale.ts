@@ -159,8 +159,9 @@ export function buildUnlistTicketParts(input: {
 
 /**
  * Build parts for `tickets.BuyResale` (spec §7.4, D-4, D-5):
- *   - The event UTxO is a reference input and must be `OnSale` (L2.10): once
- *     cancelled, a listed ticket cannot be bought (it carries a refund, D-2).
+ *   - The event UTxO is a reference input and must be `OnSale`, and the tx
+ *     must end before its `eventDate` (L2.10): once cancelled, a listed ticket
+ *     cannot be bought (it carries a refund, D-2).
  *   - Aggregated payments to seller (`price`), organizer (`originalPrice * resaleFee / BP`),
  *     and platform (`originalPrice * config.resaleFeeBp / BP`).
  *   - Supports price = 0n (transfer).
@@ -195,7 +196,7 @@ export function buildBuyResaleParts(input: {
       `Event ${event.eventPolicy} is ${event.status}, not OnSale.`,
     );
   }
-  if (now >= ticket.resaleClose) {
+  if (now >= ticket.resaleClose || now >= event.eventDate) {
     throw new InvalidEventStateError("Resale window has closed.");
   }
   if (buyer.address !== undefined) {
@@ -216,7 +217,11 @@ export function buildBuyResaleParts(input: {
     owner: buyer.pkh,
     listed: null,
   };
-  const validUntil = Math.min(ticket.resaleClose - 1_000, now + DEFAULT_TTL_MS);
+  const validUntil = Math.min(
+    ticket.resaleClose - 1_000,
+    event.eventDate - 1_000,
+    now + DEFAULT_TTL_MS,
+  );
 
   // Aggregate payouts by address so same-party payouts (e.g. seller == organizer)
   // combine cleanly into a single output (§7.0).

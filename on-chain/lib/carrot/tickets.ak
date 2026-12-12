@@ -197,6 +197,10 @@ pub fn resale_fees(datum: TicketDatum, config: PlatformConfig) -> (Int, Int) {
 /// paused [D-5]. The event (`event_ref`, authenticated by `E."EVENT"`) is
 /// `OnSale`: once it is cancelled, a listed ticket cannot be bought for less
 /// than the refund it now carries (D-2) and refunded in the same tx (L2.10).
+/// The tx is also before the event's own `event_date`, not only the datum's
+/// `resale_close`: a 222 re-deposited with a forged datum after `Withdraw`
+/// (EC-L2-14: only after `withdraw_from ≥ event_date` or with the event
+/// cancelled) can never be resold.
 /// `buyer` does not sign: whoever pays chooses the new owner.
 pub fn validate_buy_resale(
   settings_policy: PolicyId,
@@ -211,9 +215,11 @@ pub fn validate_buy_resale(
     Some(price) -> {
       let own = own_ticket(datum, own_ref, tx)
       let (continuation, new_datum) = ticket_continuation(datum, own, tx)
+      let event = utils.event_ref(tx, datum.event_policy)
       and {
         utils.before(tx.validity_range, datum.resale_close),
-        utils.event_ref(tx, datum.event_policy).status == OnSale,
+        event.status == OnSale,
+        utils.before(tx.validity_range, event.event_date),
         single_ticket_input(own, tx),
         same_tokens(own, continuation),
         new_datum == TicketDatum { ..datum, owner: new_owner, listed: None },
@@ -1253,6 +1259,50 @@ test buy_resale_event_ref_without_the_nft() fail {
       ),
     ],
   )
+}
+
+/// EC-L2-14: after `Withdraw` (past `distribution_date`, nobody ran
+/// `Distribute` yet, so the event is still `OnSale`) the owner re-deposits the
+/// 222 with a forged datum: later `resale_close`, no fees. The deadline comes
+/// from the event, so it cannot be resold.
+test buy_resale_redeposited_datum_after_the_event() {
+  let datum = TicketDatum {
+    ..resale_ticket(11_000_000),
+    original_price: 0,
+    resale_fee: 0,
+    resale_close: distribution_date + 86_400_000,
+  }
+  let config = PlatformConfig { ..sample_config(), resale_fee_bp: 0 }
+  let tx = resale_tx_with(datum, config)
+    |> with_validity(
+        Some(distribution_date + 3_600_000),
+        Some(distribution_date + 7_200_000),
+      )
+  and {
+    // The same forged datum would pass before the event's date.
+    run_buy(datum, resale_tx_with(datum, config)),
+    !run_buy(datum, tx),
+  }
+}
+
+/// The event's `event_date` bounds the resale even when the datum's
+/// `resale_close` is later: upper bound at `event_date` passes, one past fails.
+test buy_resale_upper_bound_at_the_event_date() {
+  let datum = TicketDatum {
+    ..resale_ticket(11_000_000),
+    resale_close: distribution_date,
+  }
+  and {
+    run_buy(
+      datum,
+      resale_tx(datum) |> with_validity(Some(event_date - 10), Some(event_date)),
+    ),
+    !run_buy(
+      datum,
+      resale_tx(datum)
+        |> with_validity(Some(event_date - 10), Some(event_date + 1)),
+    ),
+  }
 }
 
 /// A fake `OnSale` event of another policy next to the real, cancelled one.

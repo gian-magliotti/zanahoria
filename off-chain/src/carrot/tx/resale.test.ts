@@ -304,5 +304,9 @@ describe("resale tx builders (L3.10)", () => {
     expect(() => build({ ...ON_SALE_EVENT, eventPolicy: "bb".repeat(28) })).toThrow(
       ValidationError,
     );
+    // The event's own date bounds the resale (re-deposited datums, EC-L2-14).
+    expect(() => build({ ...ON_SALE_EVENT, eventDate: RESALE_CLOSE - 60_000 })).toThrow(
+      InvalidEventStateError,
+    );
   });
 });
