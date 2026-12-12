@@ -12,7 +12,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? (process.env.RENDER_EXTERNA
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Carrot — on-chain event ticketing",
+  title: "Carrot · Events that pay the whole crew",
   description: "Share the carrot or get the stick. Event tickets on Cardano with escrowed revenue and an automatic staff split.",
   icons: {
     icon: [
