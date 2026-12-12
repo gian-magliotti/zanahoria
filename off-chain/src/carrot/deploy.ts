@@ -24,6 +24,10 @@ import type {
 } from "./deployment.js";
 import { launchPlatform } from "./platform.js";
 import { type ResolvedScripts, resolveScripts } from "./scripts.js";
+import {
+  alwaysFailReferenceAddress,
+  protectReferenceScriptsWallet,
+} from "./tx/payer.js";
 
 /** All 5 global Carrot validators deployed as reference scripts (§6). */
 export const GLOBAL_SCRIPT_KEYS: readonly GlobalScriptKey[] = [
@@ -112,6 +116,10 @@ export async function fetchMaxTxSize(
  * each requested global validator (default: all 5). Returns `null` if `keys`
  * is empty. The caller keeps the keys within one tx's size: see
  * `planReferenceScriptBatches`.
+ *
+ * Defaults `recipientAddress` to the unspendable always-fail script address
+ * (`alwaysFailReferenceAddress`) so no wallet can accidentally spend the
+ * published reference scripts via coin selection.
  */
 export async function buildDeployReferenceScripts(input: {
   provider: ChainProvider;
@@ -120,6 +128,7 @@ export async function buildDeployReferenceScripts(input: {
   scripts: ResolvedScripts;
   keys?: GlobalScriptKey[];
   recipientAddress?: string;
+  protectedRefs?: readonly OutRef[];
 }): Promise<{ built: BuiltTx; keys: GlobalScriptKey[] } | null> {
   const keys = input.keys ?? [...GLOBAL_SCRIPT_KEYS];
   if (keys.length === 0) return null;
@@ -128,8 +137,13 @@ export async function buildDeployReferenceScripts(input: {
     network: input.network,
     provider: input.provider,
   });
-  const { changeAddress } = await builder.readPayer(input.wallet);
-  const recipient = input.recipientAddress ?? changeAddress;
+  const recipient =
+    input.recipientAddress ??
+    alwaysFailReferenceAddress(input.scripts.networkId);
+  const safeWallet = protectReferenceScriptsWallet(
+    input.wallet,
+    input.protectedRefs,
+  );
 
   const parts = keys.map((key) =>
     output({
@@ -143,7 +157,7 @@ export async function buildDeployReferenceScripts(input: {
     }),
   );
 
-  const built = await builder.build(parts, { payer: input.wallet });
+  const built = await builder.build(parts, { payer: safeWallet });
   return { built, keys };
 }
 
@@ -169,6 +183,7 @@ export async function buildRegisterEscrowStake(input: {
   wallet: TxWallet;
   network: NetworkInput;
   scripts: ResolvedScripts;
+  protectedRefs?: readonly OutRef[];
 }): Promise<BuiltTx> {
   const builder = new TxBuilder({
     network: input.network,
@@ -178,7 +193,9 @@ export async function buildRegisterEscrowStake(input: {
     code: input.scripts.escrow.code,
     version: LANGUAGE_VERSION,
   });
-  return builder.build([part], { payer: input.wallet });
+  return builder.build([part], {
+    payer: protectReferenceScriptsWallet(input.wallet, input.protectedRefs),
+  });
 }
 
 export type DeployHooks = {
@@ -298,6 +315,11 @@ export async function deployCarrot(
 
   const scripts = resolveScripts(input.blueprint, deployment);
 
+  const currentProtectedRefs = (): OutRef[] =>
+    Object.values(deployment.referenceScripts).filter(
+      (r): r is OutRef => r !== undefined,
+    );
+
   if (missing.length > 0) {
     const maxTxSize = input.maxTxSize ?? (await fetchMaxTxSize(input.provider));
     const batches = planReferenceScriptBatches(scripts, missing, maxTxSize);
@@ -313,6 +335,7 @@ export async function deployCarrot(
           scripts,
           keys,
           recipientAddress: input.recipientAddress,
+          protectedRefs: currentProtectedRefs(),
         });
         if (!deployed) continue;
         await deployed.built.sign();
@@ -337,6 +360,7 @@ export async function deployCarrot(
         wallet: input.wallet,
         network: input.network,
         scripts,
+        protectedRefs: currentProtectedRefs(),
       });
       await built.sign();
       await built.submit();

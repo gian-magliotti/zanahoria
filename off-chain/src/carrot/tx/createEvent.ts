@@ -28,6 +28,7 @@ import {
 
 import { chainTime } from "../../settings.js";
 import { type ChainProvider, LANGUAGE_VERSION } from "../blueprint.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 import {
   eventDatumToData,
   lotDatumToData,
@@ -47,6 +48,7 @@ export type SeedCandidate = {
   readonly txHash: string;
   readonly outputIndex: number;
   readonly value: Readonly<Record<string, bigint>>;
+  readonly script?: unknown;
 };
 
 /**
@@ -61,6 +63,7 @@ export function selectEventSeed<T extends SeedCandidate>(
     collateralRefs.map((c) => `${c.txHash}#${c.outputIndex}`),
   );
   const eligible = utxos.filter((u) => {
+    if (u.script !== undefined) return false;
     if (collateralSet.has(`${u.txHash}#${u.outputIndex}`)) return false;
     return Object.keys(u.value).every((unit) => unit === "lovelace");
   });
@@ -225,8 +228,9 @@ export async function buildCreateEventTx(input: {
     network: input.network,
     provider: input.provider,
   });
-  const { utxos } = await builder.readPayer(input.wallet);
-  const walletWithCollateral = input.wallet as TxWallet & {
+  const safeWallet = protectReferenceScriptsWallet(input.wallet);
+  const { utxos } = await builder.readPayer(safeWallet);
+  const walletWithCollateral = safeWallet as TxWallet & {
     getCollateral?: () => Promise<readonly UtxoInput[] | undefined>;
   };
   const rawCollateral = walletWithCollateral.getCollateral
@@ -257,7 +261,7 @@ export async function buildCreateEventTx(input: {
     overrideLotRanges: input.overrideLotRanges,
   });
 
-  const built = await builder.build(parts, { payer: input.wallet });
+  const built = await builder.build(parts, { payer: safeWallet });
   const txBytes = built.tx.length / 2;
   if (txBytes > MAX_SAFE_TX_BYTES) {
     throw new ValidationError(

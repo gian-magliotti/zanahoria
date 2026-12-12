@@ -29,6 +29,7 @@ import {
 
 import { chainTime } from "../../settings.js";
 import { type ChainProvider, LANGUAGE_VERSION } from "../blueprint.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 import {
   decodeEventDatum,
   decodeLotDatum,
@@ -441,7 +442,7 @@ export async function buildMarkAbsentTx(
   });
   return new TxBuilder({ network: ctx.network, provider: ctx.provider }).build(
     parts,
-    { payer: ctx.wallet },
+    { payer: protectReferenceScriptsWallet(ctx.wallet) },
   );
 }
 
@@ -464,7 +465,7 @@ export async function buildUpdateVouchersTx(
   });
   return new TxBuilder({ network: ctx.network, provider: ctx.provider }).build(
     parts,
-    { payer: ctx.wallet },
+    { payer: protectReferenceScriptsWallet(ctx.wallet) },
   );
 }
 
@@ -487,7 +488,7 @@ export async function buildCancelEventTx(
   });
   return new TxBuilder({ network: ctx.network, provider: ctx.provider }).build(
     parts,
-    { payer: ctx.wallet },
+    { payer: protectReferenceScriptsWallet(ctx.wallet) },
   );
 }
 
@@ -510,7 +511,7 @@ export async function buildDistributeTx(
   });
   return new TxBuilder({ network: ctx.network, provider: ctx.provider }).build(
     parts,
-    { payer: ctx.wallet },
+    { payer: protectReferenceScriptsWallet(ctx.wallet) },
   );
 }
 
@@ -547,6 +548,6 @@ export async function buildCloseLotsTx(
   const built = await new TxBuilder({
     network: ctx.network,
     provider: ctx.provider,
-  }).build(parts, { payer: ctx.wallet });
+  }).build(parts, { payer: protectReferenceScriptsWallet(ctx.wallet) });
   return { built, closedCount };
 }

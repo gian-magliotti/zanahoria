@@ -34,6 +34,7 @@ import {
   findSettingsUtxo,
   type SettingsRef,
 } from "./blueprint.js";
+import { protectReferenceScriptsWallet } from "./tx/payer.js";
 import {
   CodecError,
   decodePlatformSettingsJson,
@@ -145,7 +146,8 @@ export async function launchPlatform(
     network: input.network,
     provider: input.provider,
   });
-  const { utxos, changeAddress } = await builder.readPayer(input.wallet);
+  const safeWallet = protectReferenceScriptsWallet(input.wallet);
+  const { utxos, changeAddress } = await builder.readPayer(safeWallet);
   const seed = utxos[0];
   if (seed === undefined) {
     throw new ValidationError("No UTxOs found in wallet");
@@ -172,7 +174,7 @@ export async function launchPlatform(
     // during proposeConfig requires ~1.60 ADA min-UTxO (exceeds the 1.5 ADA default).
     minUtxoLovelace: 2_500_000n,
   });
-  const built = await builder.build(parts, { payer: input.wallet });
+  const built = await builder.build(parts, { payer: safeWallet });
   return { built, deployment };
 }
 
@@ -188,7 +190,12 @@ export class CarrotPlatform {
   private readonly builder: TxBuilder;
 
   constructor(input: PlatformInput & { deployment: SettingsDeployment }) {
-    this.input = input;
+    this.input = {
+      ...input,
+      wallet: input.wallet
+        ? protectReferenceScriptsWallet(input.wallet)
+        : undefined,
+    };
     this.deployment = input.deployment;
     this.ref = settingsRefFor(
       input.deployment,

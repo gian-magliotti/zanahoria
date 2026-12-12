@@ -58,6 +58,7 @@ import {
   userTokenName,
 } from "../formulas.js";
 import { decodePlatformSettingsDatum } from "../platform.js";
+import { protectReferenceScriptsWallet } from "./payer.js";
 import { calculateBuyQuote, type MinUtxoParams } from "../quote.js";
 import type { ResolvedScripts } from "../scripts.js";
 import { MAX_SAFE_TX_BYTES } from "./createEvent.js";
@@ -457,7 +458,9 @@ export async function buildBuyTicketTx(input: {
         cip68Metadata: input.cip68Metadata,
       });
 
-      const built = await builder.build(parts, { payer: wallet });
+      const built = await builder.build(parts, {
+        payer: protectReferenceScriptsWallet(wallet),
+      });
       const txBytes = built.tx.length / 2;
       if (txBytes > MAX_SAFE_TX_BYTES) {
         throw new ValidationError(

@@ -40,7 +40,7 @@ import {
   decodeEventDatum,
   decodeTicketDatum,
 } from "./codec.js";
-import type { CarrotDeployment } from "./deployment.js";
+import type { CarrotDeployment, OutRef } from "./deployment.js";
 import { referenceTokenName, userTokenName } from "./formulas.js";
 import { CarrotPlatform } from "./platform.js";
 import { createTicketQr, verifyTicketQr } from "./qr.js";
@@ -76,6 +76,7 @@ import {
   buildRedeemParts,
   buildWithdrawTicketParts,
 } from "./tx/tickets.js";
+import { protectReferenceScriptsWallet } from "./tx/payer.js";
 
 export type CreateCarrotClientOptions = {
   provider: ChainProvider;
@@ -109,7 +110,13 @@ function toTxPlan(
 export function createCarrotClient(
   options: CreateCarrotClientOptions,
 ): CarrotClient {
-  const { provider, wallet, network, deployment } = options;
+  const { provider, network, deployment } = options;
+  const protectedRefs: OutRef[] = Object.values(
+    deployment.referenceScripts,
+  ).filter((r): r is OutRef => r !== undefined);
+  const wallet = options.wallet
+    ? protectReferenceScriptsWallet(options.wallet, protectedRefs)
+    : undefined;
   const blueprint =
     options.blueprint !== undefined ? options.blueprint : bundledBlueprint;
   const scripts = resolveScripts(blueprint, deployment);
