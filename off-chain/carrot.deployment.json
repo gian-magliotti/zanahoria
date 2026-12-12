@@ -1,0 +1,35 @@
+{
+  "network": "preprod",
+  "networkId": 0,
+  "settings": {
+    "seedUtxo": {
+      "txHash": "c51dbfed1fe038ec08b6bb79430764e9cc422c7cc4d81d2e38139619dc5a1a62",
+      "outputIndex": 0
+    },
+    "authKeyHash": "a15ba584c068aa9e39062bf6e3c2d1cdea50eb51b685a3f4e7b6a9f7",
+    "applyDelay": 0
+  },
+  "referenceScripts": {
+    "ticketReference": {
+      "txHash": "233ab6d99fef81426f55ba58a08a5f21f4d02695dc51e9ddc0b9760ae8318186",
+      "outputIndex": 0
+    },
+    "escrow": {
+      "txHash": "233ab6d99fef81426f55ba58a08a5f21f4d02695dc51e9ddc0b9760ae8318186",
+      "outputIndex": 1
+    },
+    "tickets": {
+      "txHash": "273c9d42ee05df126a0b772aea0635d46815b60e246d0f841cf34f5dbadb0145",
+      "outputIndex": 0
+    },
+    "event": {
+      "txHash": "273c9d42ee05df126a0b772aea0635d46815b60e246d0f841cf34f5dbadb0145",
+      "outputIndex": 2
+    },
+    "lot": {
+      "txHash": "cceec5fef43fc06a4f15667b1c38ada2c3ea5d6db7a2d888039c27161b969f30",
+      "outputIndex": 0
+    }
+  },
+  "escrowStakeRegistered": true
+}
