@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  type KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
@@ -16,6 +17,11 @@ import {
   serializeCarrotDeployment,
 } from "./carrot/deployment.js";
 import { CarrotPlatform } from "./carrot/platform.js";
+import {
+  type CarrotProviderConfig,
+  createCarrotProvider,
+  resolveProviderConfig,
+} from "./carrot/provider.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -27,10 +33,6 @@ import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
 // seam — this code never names the tool that wrote it:
@@ -38,12 +40,18 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
 //     YaciProvider against its Blockfrost-compatible API; no API key is
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+//   • INDEXER_URL blank → the public Koios API for CARDANO_NETWORK. A
+//     KOIOS_API_KEY is optional: without one Koios still works, rate-limited.
+//
+// The selection itself lives in ./carrot/provider.ts (resolveProviderConfig /
+// createCarrotProvider), shared with the rest of the SDK.
+//
+// `kind: "blockfrost"` is never chosen by loadEnv: it lets a library consumer
+// (the backend's CHAIN_PROVIDER_URL) point at any Blockfrost-compatible URL.
+export type ChainProvider = YaciProvider | KoiosProvider | BlockfrostProvider;
 
 export type ProviderConfig =
-  | { kind: "yaci"; url: string; adminUrl?: string }
+  | CarrotProviderConfig
   | { kind: "blockfrost"; url: string };
 
 export type CarrotEnv = {
@@ -63,10 +71,10 @@ export type EnvResult =
  * and the gitignored `.env.local` for secrets) without overriding anything
  * already set in `process.env`.
  *
- * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preview).
+ * Requires MNEMONIC in both modes. INDEXER_URL set → local devnet (Yaci,
+ * with YACI_ADMIN_URL for the faucet); blank → Koios for CARDANO_NETWORK, with
+ * KOIOS_API_KEY optional (rate-limited without it). CARDANO_NETWORK is
+ * optional (preview | preprod | mainnet; default preview).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
@@ -75,27 +83,16 @@ export function loadEnv(
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
 
-  const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
+  const network = (process.env.CARDANO_NETWORK ?? "preview").trim().toLowerCase() as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
-  const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
   const missing: string[] = [];
-  if (!(network in NETWORK_IDS))
+  if (!Object.hasOwn(NETWORK_IDS, network))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
-  let provider: ProviderConfig;
-  if (indexerUrl) {
-    const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
-    provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
-  } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
-    };
-  }
+  // The connection seam: a local devnet (INDEXER_URL) wins over public Koios
+  // (KOIOS_API_KEY optional, so nothing is missing here).
+  const provider = resolveProviderConfig(process.env);
 
   // A signing wallet is needed in both modes.
   if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
@@ -114,14 +111,12 @@ export function loadEnv(
 
 /** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
-  if (config.kind === "yaci") {
-    // Two-arg form wires up the faucet/topup admin API when available.
-    return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
+  if (config.kind === "blockfrost") {
+    // A URL (not a project id) selects Mesh's custom-endpoint mode.
+    return new BlockfrostProvider(config.url);
   }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  // Yaci (with the faucet admin API when adminUrl is set) or Koios.
+  return createCarrotProvider(config) as YaciProvider | KoiosProvider;
 }
 
 /**
@@ -135,7 +130,7 @@ export async function resolveNetwork(
   env: CarrotEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
-  if (env.provider.kind !== "yaci") return env.network;
+  if (env.provider.kind !== "yaci" || !(provider instanceof YaciProvider)) return env.network;
 
   let slotLengthMs = 1000;
   let epochLength = 432000;
@@ -201,7 +196,7 @@ export function saveCarrotDeployment(
 }
 
 /**
- * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
+ * Wire up a provider (Yaci devnet or Koios, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
 export async function createWalletFromEnv(env: CarrotEnv): Promise<{
@@ -320,7 +315,7 @@ export async function waitUntil(
 
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
+ * wallet has something to spend. No-op on Koios (use a pre-funded wallet
  * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
  * devnet's `just dev`.
  *
