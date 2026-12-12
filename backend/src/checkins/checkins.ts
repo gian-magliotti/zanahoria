@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { api, type CarrotClient } from "zanahoria-shared";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
 import { ZBody, ZParams } from "../common/zod.js";
@@ -45,6 +45,17 @@ export class CheckInsService {
     const ev = await this.chain.getEvent(policy);
     const member = ev?.staff.find((s) => s.pkh === pkh);
     if (!ev || !member || !member.active) throw new ForbiddenException("only active staff of this event can scan tickets");
+  }
+
+  /** The owner of a ticket can see whether it already got in (nobody else). */
+  async statusForOwner(policy: string, number: number, pkh: string): Promise<api.CheckInStatusDto> {
+    const ticket = await this.chain.getTicket(policy, number);
+    if (!ticket || ticket.owner !== pkh) throw new ForbiddenException("only the ticket owner can see this");
+    const [row] = await this.db
+      .select()
+      .from(checkIns)
+      .where(and(eq(checkIns.eventPolicy, policy), eq(checkIns.ticketNumber, number)));
+    return { checkedIn: !!row, checkedInAt: row ? row.checkedInAt.toISOString() : null };
   }
 
   async assertStaffOrOrganizer(policy: string, pkh: string) {
@@ -122,6 +133,11 @@ export class CheckInsController {
     @ZBody(api.checkInBatchRequest) body: api.CheckInBatchRequest,
   ) {
     return this.svc.batch(p.policy, user.pkh, body);
+  }
+
+  @Get(":number")
+  status(@CurrentUser() user: SessionUser, @ZParams(api.ticketParams) p: z.infer<typeof api.ticketParams>) {
+    return this.svc.statusForOwner(p.policy, p.number, user.pkh);
   }
 
   @Get()

@@ -71,6 +71,8 @@ export const http = {
   checkInBatch: (policy: string, body: api.CheckInBatchRequest) =>
     call<api.CheckInBatchResult>("POST", `/events/${policy}/check-ins/batch`, body),
   checkIns: (policy: string) => call<api.CheckInDto[]>("GET", `/events/${policy}/check-ins`),
+  myCheckIn: (policy: string, number: number) =>
+    call<api.CheckInStatusDto>("GET", `/events/${policy}/check-ins/${number}`),
 
   scanRedemption: (policy: string, body: api.ScanRedemptionRequest) =>
     call<api.RedemptionDto>("POST", `/events/${policy}/redemptions/scan`, body),

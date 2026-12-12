@@ -13,6 +13,7 @@ const event: api.EventDto = {
   description: null,
   location: "Mar del Plata",
   imageUrl: null,
+  ticketImageUrl: null,
   organizerPkh: "0a".repeat(28),
   onChain: true,
   status: "OnSale",

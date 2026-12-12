@@ -88,7 +88,7 @@ function LoginInner() {
       {canUseDemo && (
         <section className="card auth-card stack">
           <div>
-            <h3 style={{ margin: 0 }}>Try a demo account</h3>
+            <h2 className="h3" style={{ margin: 0 }}>Try a demo account</h2>
             <p className="small muted" style={{ margin: "4px 0 0" }}>
               Sample accounts. No real money.
             </p>

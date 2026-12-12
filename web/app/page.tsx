@@ -1,30 +1,34 @@
 "use client";
+import Link from "next/link";
 import { EventCard } from "@/components/event-card";
 import { Hero } from "@/components/hero";
-import { Loading, Notice } from "@/components/ui";
 import { http } from "@/lib/api";
+import { filterEvents, NO_FILTER } from "@/lib/event-filter";
 import { useLoad } from "@/lib/hooks";
 
+/** The home tells what Carrot is; the full list lives in /events. */
 export default function Home() {
-  const { data, error, loading } = useLoad(() => http.events(), [], { pollMs: 15_000 });
+  const { data } = useLoad(() => http.events(), []);
+  const next = filterEvents(data ?? [], NO_FILTER, Date.now()).upcoming.slice(0, 3);
   return (
     <>
       <Hero />
-      <div className="row between" id="events" style={{ scrollMarginTop: 90 }}>
-        <h2>Upcoming events</h2>
-        {data && data.length > 0 && <span className="small muted">{data.length} on sale or coming up</span>}
-      </div>
-      <Notice kind="error">{error}</Notice>
-      {loading && !data ? (
-        <Loading what="Loading events" />
-      ) : data && data.length > 0 ? (
-        <div className="grid">
-          {data.map((e) => (
-            <EventCard key={e.eventPolicy} event={e} />
-          ))}
-        </div>
-      ) : (
-        !error && <p className="muted">No events yet. Organizers can create one from “Organize”.</p>
+      {next.length > 0 && (
+        <section aria-labelledby="next">
+          <div className="row between" style={{ marginBottom: 20 }}>
+            <h2 id="next" style={{ margin: 0 }}>
+              Next events
+            </h2>
+            <Link className="btn small" href="/events">
+              See all events
+            </Link>
+          </div>
+          <div className="grid">
+            {next.map((e) => (
+              <EventCard key={e.eventPolicy} event={e} />
+            ))}
+          </div>
+        </section>
       )}
     </>
   );

@@ -65,6 +65,22 @@ describe("check-ins", () => {
     expect(res.body.message).toBe("not_owner");
   });
 
+  it("the ticket owner sees whether their ticket already got in", async () => {
+    const alice = await t.as(ALICE);
+    const before = await alice.get(`/events/${policy}/check-ins/${number}`).expect(200);
+    expect(before.body).toEqual({ checkedIn: false, checkedInAt: null });
+    const door = await t.as(DOOR);
+    await door.post(`/events/${policy}/check-ins`).send({ qr: await qr() }).expect(201);
+    const after = await alice.get(`/events/${policy}/check-ins/${number}`).expect(200);
+    expect(after.body.checkedIn).toBe(true);
+    expect(typeof after.body.checkedInAt).toBe("string");
+  });
+
+  it("someone else can't ask about a ticket that isn't theirs → 403", async () => {
+    const bob = await t.as(BOB);
+    await bob.get(`/events/${policy}/check-ins/${number}`).expect(403);
+  });
+
   it("offline batch reports conflicts", async () => {
     const door = await t.as(DOOR);
     const code = await qr();

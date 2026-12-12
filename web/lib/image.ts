@@ -3,6 +3,13 @@
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const MAX_SIDE = 1600;
 
+/** A picture ready to upload, plus a data URL to preview it. */
+export interface Photo {
+  contentType: "image/jpeg";
+  data: string;
+  preview: string;
+}
+
 /** Problem with the chosen file, or null if it can be used. */
 export function photoProblem(file: { type: string; size: number }): string | null {
   if (!PHOTO_TYPES.includes(file.type)) return "Choose a JPEG, PNG or WebP photo.";
@@ -17,7 +24,7 @@ export function fitSize(w: number, h: number, max = MAX_SIDE): { w: number; h: n
 }
 
 /** Re-encodes the photo as JPEG (≤ 1 MB) and returns its base64. */
-export async function shrinkPhoto(file: File): Promise<{ contentType: "image/jpeg"; data: string; preview: string }> {
+export async function shrinkPhoto(file: File): Promise<Photo> {
   const bitmap = await createImageBitmap(file);
   const { w, h } = fitSize(bitmap.width, bitmap.height);
   const canvas = document.createElement("canvas");

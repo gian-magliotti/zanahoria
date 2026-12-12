@@ -1,18 +1,20 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { http } from "@/lib/api";
+import { Icon } from "./icons";
 import { chain } from "@/lib/chain";
 import { useLoad } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 
 type Role = "everyone" | "signedIn" | "staff" | "platform";
 const LINKS: { href: string; label: string; role: Role }[] = [
-  { href: "/", label: "Events", role: "everyone" },
+  { href: "/events", label: "Events", role: "everyone" },
   { href: "/me/tickets", label: "My tickets", role: "signedIn" },
   { href: "/organizer", label: "Organize", role: "signedIn" },
   { href: "/staff", label: "Scan tickets", role: "staff" },
+  { href: "/how-it-works", label: "How it works", role: "everyone" },
   { href: "/admin", label: "Platform", role: "platform" },
 ];
 
@@ -28,12 +30,32 @@ function useRoles(pkh: string | null) {
         (role === "platform" && config.data?.platformPkh === pkh)));
 }
 
+/** Closes an open menu on Escape or on a press outside of it. */
+function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const onEvent = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) close();
+    };
+    document.addEventListener("mousedown", onEvent);
+    document.addEventListener("keydown", onEvent);
+    return () => {
+      document.removeEventListener("mousedown", onEvent);
+      document.removeEventListener("keydown", onEvent);
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function Header() {
   const path = usePathname();
   const { user, walletName, logout } = useWallet();
   const can = useRoles(user?.walletPkh ?? null);
+  // Phones only: the sections live behind a menu button, so the header is one thin row.
+  const [menu, setMenu] = useState(false);
+  const bar = useRef<HTMLElement>(null);
+  useDismiss(menu, bar, () => setMenu(false));
   return (
-    <header className="header">
+    <header className="header" ref={bar}>
       <div className="container">
         <Link href="/" className="brand" aria-label="Carrot home">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -41,12 +63,12 @@ export function Header() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="logo-dark" src="/brand/carrot-horizontal-oscuro.svg" alt="Carrot, built on Cardano" height={44} />
         </Link>
-        <nav className="nav">
+        <nav id="main-nav" className={`nav${menu ? " open" : ""}`} aria-label="Main" onClick={() => setMenu(false)}>
           {LINKS.filter((l) => can(l.role)).map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              aria-current={(l.href === "/" ? path === "/" : path.startsWith(l.href)) ? "page" : undefined}
+              aria-current={path.startsWith(l.href) ? "page" : undefined}
             >
               {l.label}
             </Link>
@@ -63,6 +85,16 @@ export function Header() {
             Sign in
           </Link>
         )}
+        <button
+          type="button"
+          className="menu-btn"
+          aria-label="Menu"
+          aria-expanded={menu}
+          aria-controls="main-nav"
+          onClick={() => setMenu((m) => !m)}
+        >
+          <Icon name={menu ? "close" : "menu"} size={22} />
+        </button>
       </div>
     </header>
   );
@@ -74,18 +106,7 @@ function AccountMenu({ name, address, onSignOut }: { name: string; address: stri
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
+  useDismiss(open, ref, () => setOpen(false));
 
   async function copy() {
     await navigator.clipboard.writeText(address);
@@ -101,7 +122,7 @@ function AccountMenu({ name, address, onSignOut }: { name: string; address: stri
           {short.trim().charAt(0).toUpperCase() || "?"}
         </span>
         <span className="account-name">{short}</span>
-        <span aria-hidden="true">▾</span>
+        <Icon name="down" size={14} />
       </button>
       {open && (
         <div className="account-menu" role="menu">

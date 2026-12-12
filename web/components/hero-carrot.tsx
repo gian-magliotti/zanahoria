@@ -1,5 +1,6 @@
 // The brand's geometric carrot (from the CARROT asset pack, layer by layer) with
-// a quiet animation: the guides draw in once, the carrot floats, the leaves sway.
+// a quiet animation: the carrot floats, the leaves sway, and the guides grow almost
+// to the frame, bounce back and undo themselves, over and over.
 // Guides use currentColor so they read on light and dark themes.
 export function HeroCarrot() {
   return (
@@ -15,14 +16,18 @@ export function HeroCarrot() {
           d="M41.6 348.4 105.8 229.5 148.6 262.7 113.2 217.9 164 130.1 209.8 169.8 171.5 117.8 C195.8 103.1 220.3 103.2 239.2 111.8 C264.7 124 277.6 146.2 277.2 173.6 C276.8 191.8 268 208 254.2 218.5 C244 226.2 228.4 234.4 217.5 240.4 Z"
         />
       </g>
-      <g className="hc-guides" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeOpacity=".84">
+      {/* Straight guides start at the centre, so they grow outwards towards the frame. */}
+      <g className="hc-guides" fill="none" stroke="currentColor" strokeWidth="2.2">
         <circle pathLength={1} cx="178" cy="207.2" r="90.9" />
         <circle pathLength={1} cx="121.6" cy="133.7" r="43.3" />
         <circle pathLength={1} cx="240.5" cy="272.8" r="49.4" />
-        <path pathLength={1} d="M24.2 207.3H332" />
-        <path pathLength={1} d="M178.1 42.2V345.7" />
-        <path pathLength={1} d="M41.6 348.4 357 23.1" />
-        <path pathLength={1} d="M178.1 207.3 294.7 320.7" />
+        <path pathLength={1} d="M178 207.3H-28" />
+        <path pathLength={1} d="M178 207.3H394" />
+        <path pathLength={1} d="M178.1 207.3V-44" />
+        <path pathLength={1} d="M178.1 207.3V458" />
+        <path pathLength={1} d="M178.1 207.3 -16 407.5" />
+        <path pathLength={1} d="M178.1 207.3 390 -11.2" />
+        <path pathLength={1} d="M178.1 207.3 376 400.5" />
       </g>
     </svg>
   );

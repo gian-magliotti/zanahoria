@@ -23,9 +23,9 @@ export function Hero() {
             are paid automatically. No one can hold the money back.
           </p>
           <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
-            <a className="btn primary" href="#events">
+            <Link className="btn primary" href="/events">
               Browse events
-            </a>
+            </Link>
             <Link className="btn mustard" href="/organizer/new">
               Create an event
             </Link>
@@ -47,7 +47,7 @@ export function Hero() {
         {STEPS.map((s) => (
           <div key={s.n} className="card step">
             <span className="step-n">{s.n}</span>
-            <h3 style={{ margin: 0 }}>{s.title}</h3>
+            <h2 className="h3" style={{ margin: 0 }}>{s.title}</h2>
             <p className="small muted" style={{ margin: 0 }}>
               {s.text}
             </p>

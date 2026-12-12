@@ -13,11 +13,6 @@ const STATUS_LABEL: Record<string, string> = {
   OnSale: "On sale",
   Cancelled: "Cancelled",
   Distributing: "Distributed",
-  locked: "In contract",
-  listed: "Listed",
-  resold: "Resold",
-  retired: "In wallet",
-  burned: "Burned",
 };
 
 export function StatusBadge({ status }: { status: string | null | undefined }) {
@@ -34,10 +29,10 @@ export function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export function Progress({ value, max }: { value: number; max: number }) {
+export function Progress({ label, value, max }: { label: string; value: number; max: number }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   return (
-    <div className="progress" role="progressbar" aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
+    <div className="progress" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
       <div style={{ width: `${pct}%` }} />
     </div>
   );

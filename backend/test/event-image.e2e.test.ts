@@ -39,6 +39,16 @@ describe("event photo", () => {
     expect((await t.http.get(`/events/${policy}/image`).expect(200)).headers["content-type"]).toBe("image/jpeg");
   });
 
+  it("cover and ticket picture are stored apart", async () => {
+    const org = await t.as(ORG);
+    await upload(org, "image/png", PNG).expect(200);
+    const r = await org.put(`/events/${policy}/image`).send({ kind: "ticket", contentType: "image/jpeg", data: JPEG.toString("base64") }).expect(200);
+    expect(r.body.imageUrl).toContain(`/events/${policy}/image?v=`);
+    expect(r.body.ticketImageUrl).toContain(`/events/${policy}/ticket-image?v=`);
+    expect((await t.http.get(`/events/${policy}/image`).expect(200)).headers["content-type"]).toBe("image/png");
+    expect((await t.http.get(`/events/${policy}/ticket-image`).expect(200)).headers["content-type"]).toBe("image/jpeg");
+  });
+
   it("only the organizer can upload", async () => {
     await upload(await t.as(ALICE), "image/png", PNG).expect(403);
     await t.http.put(`/events/${policy}/image`).send({ contentType: "image/png", data: PNG.toString("base64") }).expect(401);

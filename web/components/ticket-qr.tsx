@@ -71,7 +71,7 @@ export function TicketQr({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {img ? <img src={img} alt={`QR for ticket ${number}`} width={280} height={280} /> : <span>Signing…</span>}
       </div>
-      <div className="progress" aria-label="QR refresh">
+      <div className="progress" aria-hidden="true">
         <div className="countdown" style={{ width: `${(left / QR_REFRESH_S) * 100}%` }} />
       </div>
       <span className="small muted">

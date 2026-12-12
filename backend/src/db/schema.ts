@@ -28,6 +28,7 @@ export const events = pgTable("events", {
   description: text("description"),
   location: text("location"),
   imageUrl: text("image_url"),
+  ticketImageUrl: text("ticket_image_url"),
   organizerPkh: text("organizer_pkh").notNull(),
   createdTxHash: text("created_tx_hash"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -120,10 +121,15 @@ export const staffInvites = pgTable("staff_invites", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const eventImages = pgTable("event_images", {
-  eventPolicy: text("event_policy").primaryKey(),
-  contentType: text("content_type").notNull(),
-  /** Base64 of the image bytes. */
-  data: text("data").notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const eventImages = pgTable(
+  "event_images",
+  {
+    eventPolicy: text("event_policy").notNull(),
+    kind: text("kind", { enum: ["cover", "ticket"] }).notNull().default("cover"),
+    contentType: text("content_type").notNull(),
+    /** Base64 of the image bytes. */
+    data: text("data").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.eventPolicy, t.kind] })],
+);

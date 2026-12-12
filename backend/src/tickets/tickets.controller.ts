@@ -1,8 +1,9 @@
 // "My tickets": current tickets from the chain + history from the index.
 import { Controller, Get, Inject, Injectable, UseGuards } from "@nestjs/common";
 import type { api, CarrotClient, EventStatus, TicketView } from "zanahoria-shared";
-import { desc, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
+import type { TicketEventStatus } from "../chain/ticket-events.js";
 import { NoInput } from "../common/zod.js";
 import type { Db } from "../db/db.js";
 import { events, tickets } from "../db/schema.js";
@@ -17,13 +18,21 @@ export class TicketsService {
     @Inject(IndexerService) private readonly indexer: IndexerService,
   ) {}
 
-  private names = async () => new Map((await this.db.select().from(events)).map((e) => [e.eventPolicy, e.name]));
+  private metadata = async () =>
+    new Map(
+      (
+        await this.db
+          .select({ policy: events.eventPolicy, name: events.name, ticketImageUrl: events.ticketImageUrl })
+          .from(events)
+      ).map((e) => [e.policy, e]),
+    );
 
   /** L3's TicketView + the event status → what the portal needs to decide actions. */
-  static toDto(t: TicketView, eventName: string | null, eventStatus: EventStatus): api.TicketDto {
+  static toDto(t: TicketView, event: { name: string; ticketImageUrl: string | null } | undefined, eventStatus: EventStatus): api.TicketDto {
     return {
       eventPolicy: t.eventPolicy,
-      eventName,
+      eventName: event?.name ?? null,
+      ticketImageUrl: event?.ticketImageUrl ?? null,
       number: t.number,
       owner: t.owner,
       location: t.withdrawn ? "wallet" : "contract",
@@ -42,31 +51,32 @@ export class TicketsService {
 
   async mine(pkh: string): Promise<api.MyTicketsDto> {
     await this.indexer.tick(); // cheap catch-up so the history reflects the last action
-    const [current, rows, names, evs] = await Promise.all([
+    const [current, rows, meta, evs] = await Promise.all([
       this.chain.getTicketsByOwner(pkh),
-      this.db.select().from(tickets).where(eq(tickets.ownerPkh, pkh)).orderBy(desc(tickets.slot)),
-      this.names(),
+      this.db.select().from(tickets).where(eq(tickets.ownerPkh, pkh)).orderBy(asc(tickets.slot)),
+      this.metadata(),
       this.chain.listEvents(),
     ]);
     const statusOf = new Map(evs.map((e) => [e.eventPolicy, e.status]));
-    // Latest status per ticket for this owner.
-    const seen = new Set<string>();
+    // Every move, newest first. "locked" is a purchase unless the owner had just listed it.
+    const last = new Map<string, TicketEventStatus>();
     const history: api.HistoryEntryDto[] = [];
     for (const r of rows) {
       const k = `${r.eventPolicy}#${r.ticketNumber}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      history.push({
+      const event = meta.get(r.eventPolicy);
+      history.unshift({
         eventPolicy: r.eventPolicy,
-        eventName: names.get(r.eventPolicy) ?? null,
+        eventName: event?.name ?? null,
+        ticketImageUrl: event?.ticketImageUrl ?? null,
         number: r.ticketNumber,
-        status: r.status,
+        action: r.status === "locked" ? (last.get(k) === "listed" ? "unlisted" : "bought") : r.status === "retired" ? "withdrawn" : r.status,
         txHash: r.txHash,
         updatedAt: r.updatedAt.toISOString(),
       });
+      last.set(k, r.status);
     }
     return {
-      current: current.map((t) => TicketsService.toDto(t, names.get(t.eventPolicy) ?? null, statusOf.get(t.eventPolicy) ?? "OnSale")),
+      current: current.map((t) => TicketsService.toDto(t, meta.get(t.eventPolicy), statusOf.get(t.eventPolicy) ?? "OnSale")),
       history,
     };
   }

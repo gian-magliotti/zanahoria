@@ -154,4 +154,21 @@ CREATE TABLE event_images (
 DROP TABLE IF EXISTS event_images;
 `,
   },
+  {
+    // Two pictures per event: the cover and the one printed on the tickets.
+    id: "0005_ticket_images",
+    up: `
+ALTER TABLE events ADD COLUMN ticket_image_url text;
+ALTER TABLE event_images ADD COLUMN kind text NOT NULL DEFAULT 'cover' CHECK (kind IN ('cover', 'ticket'));
+ALTER TABLE event_images DROP CONSTRAINT event_images_pkey;
+ALTER TABLE event_images ADD PRIMARY KEY (event_policy, kind);
+`,
+    down: `
+DELETE FROM event_images WHERE kind <> 'cover';
+ALTER TABLE event_images DROP CONSTRAINT event_images_pkey;
+ALTER TABLE event_images DROP COLUMN kind;
+ALTER TABLE event_images ADD PRIMARY KEY (event_policy);
+ALTER TABLE events DROP COLUMN ticket_image_url;
+`,
+  },
 ];

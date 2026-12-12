@@ -2,12 +2,14 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { FlowIcon } from "@/components/art";
+import { AutoTextarea } from "@/components/auto-textarea";
 import { RequireLogin } from "@/components/require-login";
 import { Notice } from "@/components/ui";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
 import { ada } from "@/lib/format";
-import { photoProblem, shrinkPhoto } from "@/lib/image";
+import type { Photo } from "@/lib/image";
+import { PhotoPicker } from "@/components/photo-picker";
 import { clearDraft, emptyForm, type EventForm, loadDraft, saveDraft, toInput } from "@/lib/event-form";
 import { StaffEditor } from "@/components/staff-editor";
 import { useAction } from "@/lib/hooks";
@@ -40,20 +42,8 @@ function NewEvent() {
   const err = (k: keyof typeof errors) => (touched || f[k as keyof EventForm] !== emptyForm()[k as keyof EventForm] ? errors[k] : undefined);
   const staffTotal = f.staff.reduce((a, s) => a + (Number(s.percent.replace(",", ".")) || 0), 0);
 
-  const [photo, setPhoto] = useState<{ contentType: "image/jpeg"; data: string; preview: string } | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-
-  async function pickPhoto(file: File | undefined) {
-    if (!file) return;
-    const problem = photoProblem(file);
-    setPhotoError(problem);
-    if (problem) return;
-    try {
-      setPhoto(await shrinkPhoto(file));
-    } catch (e) {
-      setPhotoError(e instanceof Error ? e.message : "Couldn't read that photo.");
-    }
-  }
+  const [cover, setCover] = useState<Photo | null>(null);
+  const [ticketImage, setTicketImage] = useState<Photo | null>(null);
 
   async function submit() {
     setTouched(true);
@@ -68,7 +58,9 @@ function NewEvent() {
         location: f.location.trim() || undefined,
         createdTxHash: /^[0-9a-f]{64}$/.test(txHash) ? txHash : undefined,
       });
-      if (photo) await http.uploadEventImage(plan.eventPolicy, { contentType: photo.contentType, data: photo.data });
+      for (const [kind, p] of [["cover", cover], ["ticket", ticketImage]] as const) {
+        if (p) await http.uploadEventImage(plan.eventPolicy, { kind, contentType: p.contentType, data: p.data });
+      }
       for (const s of f.staff) {
         if (s.name.trim()) {
           await http.putStaff(plan.eventPolicy, s.pkh.trim().toLowerCase(), { displayName: s.name.trim(), role: s.role.trim() || "staff" });
@@ -85,13 +77,12 @@ function NewEvent() {
   const field = (
     k: keyof EventForm,
     label: string,
-    hint?: string,
     props: React.InputHTMLAttributes<HTMLInputElement> = {},
   ) => (
     <label className="field">
       {label}
       <input value={f[k] as string} onChange={(e) => set(k, e.target.value as never)} {...props} />
-      {err(k) ? <span className="field-error">{err(k)}</span> : hint && <span className="field-hint">{hint}</span>}
+      {err(k) && <span className="field-error">{err(k)}</span>}
     </label>
   );
 
@@ -120,37 +111,29 @@ function NewEvent() {
 
       <section className="card stack">
         <div>
-          <h3 style={{ margin: 0 }}>About the event</h3>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>What buyers see on the event page. You can edit it later.</p>
+          <TitleWithInfo
+            title="About the event"
+            items={[
+              { term: "Name", text: "How the event is called on Carrot." },
+              { term: "Location", text: "Where it happens, e.g. the club and the city." },
+              { term: "Event cover", text: "Optional. The wide picture of the event page and the event list. Without one, the event gets a generated cover." },
+              { term: "Ticket image", text: "Optional. The square picture printed on each ticket. Without one, tickets use Carrot's design." },
+              { term: "Description", text: "What buyers should know: line-up, dress code, what the vouchers are for." },
+            ]}
+          />
+          <p className="small muted" style={{ margin: "6px 0 0" }}>What buyers see on the event page and on their tickets.</p>
         </div>
         <div className="form-grid">
-          {field("name", "Name", undefined, { placeholder: "Carrot Night" })}
-          {field("location", "Location", undefined, { placeholder: "Club, city" })}
+          {field("name", "Name", { placeholder: "Carrot Night" })}
+          {field("location", "Location", { placeholder: "Club, city" })}
         </div>
-        <div className="stack" style={{ gap: 8 }}>
-          <span className="label">Photo (optional)</span>
-          {photo && <img src={photo.preview} alt="Event photo preview" className="photo-preview" />}
-          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
-            <label className="btn small" style={{ cursor: "pointer" }}>
-              {photo ? "Change photo" : "Upload photo"}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                hidden
-                onChange={(e) => void pickPhoto(e.target.files?.[0])}
-              />
-            </label>
-            {photo && (
-              <button type="button" className="btn small" onClick={() => setPhoto(null)}>
-                Remove
-              </button>
-            )}
-          </div>
-          {photoError && <span className="field-error">{photoError}</span>}
+        <div className="photo-pair">
+          <PhotoPicker label="Event cover" hint="Wide, 16:9" shape="wide" photo={cover} onChange={setCover} />
+          <PhotoPicker label="Ticket image" hint="Square, 1:1" shape="square" photo={ticketImage} onChange={setTicketImage} />
         </div>
         <label>
           Description
-          <textarea rows={3} value={f.description} onChange={(e) => set("description", e.target.value)} />
+          <AutoTextarea value={f.description} onChange={(e) => set("description", e.target.value)} />
           {err("description") && <span className="field-error">{err("description")}</span>}
         </label>
       </section>
@@ -158,7 +141,19 @@ function NewEvent() {
       <section className="card stack">
         <div className="row between" style={{ alignItems: "flex-start", gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Event rules</h3>
+            <TitleWithInfo
+              title="Event rules"
+              items={[
+                { term: "Ticket price", text: "What each buyer pays, in ADA (at least 2). The platform fee is added on top of it." },
+                { term: "Tickets for sale", text: "The total number of tickets. Nobody can ever sell more, not even you." },
+                { term: "Vouchers per ticket", text: "Extras included with each ticket: a drink, food, merch… The guest shows them to the staff to use them. 0 for none." },
+                { term: "Your cut of resales", text: "Each time a ticket is resold, you get this share of the price." },
+                { term: "Max resale markup", text: "How much above the original price a ticket can be resold. 20% on a 10 ADA ticket means 12 ADA at most." },
+                { term: "Event date", text: "The day of the event. Resale closes at 00:00 that day." },
+                { term: "Payout date", text: "From 00:00 that day anyone can start the payout, so the money can't be held back. It can't be before the event." },
+                { term: "Simultaneous purchases", text: "How many buyers can pay at the exact same moment. Leave it blank and Carrot picks (up to 10)." },
+              ]}
+            />
             <p className="small muted" style={{ margin: "4px 0 0" }}>
               Saved on the blockchain and enforced for everyone, you included.
             </p>
@@ -167,34 +162,34 @@ function NewEvent() {
         </div>
 
         <div className="rule-group">
-          <h4>Tickets</h4>
+          <h3>Tickets</h3>
           <div className="form-grid">
-            {field("price", "Ticket price (ADA)", "What each buyer pays, at least 2 ADA. The platform fee is added on top.", { inputMode: "decimal", placeholder: "10" })}
-            {field("maxTickets", "Tickets for sale", "The total. Nobody can sell more.", { inputMode: "numeric", placeholder: "120" })}
-            {field("vouchersPerTicket", "Vouchers per ticket", "Extras included: a drink, food, merch… 0 for none.", { inputMode: "numeric", placeholder: "0" })}
+            {field("price", "Ticket price (ADA)", { inputMode: "decimal", placeholder: "10" })}
+            {field("maxTickets", "Tickets for sale", { inputMode: "numeric", placeholder: "120" })}
+            {field("vouchersPerTicket", "Vouchers per ticket", { inputMode: "numeric", placeholder: "0" })}
           </div>
         </div>
 
         <div className="rule-group">
-          <h4>Resale</h4>
+          <h3>Resale</h3>
           <div className="form-grid">
-            {field("resaleFeePercent", "Your cut of resales (%)", "Each time a ticket is resold, you get this share of the price.", { inputMode: "decimal", placeholder: "5" })}
-            {field("resaleCapPercent", "Max resale markup (%)", "How much above the original price it can be resold. 20% on 10 ADA = 12 ADA max.", { inputMode: "decimal", placeholder: "20" })}
+            {field("resaleFeePercent", "Your cut of resales (%)", { inputMode: "decimal", placeholder: "5" })}
+            {field("resaleCapPercent", "Max resale markup (%)", { inputMode: "decimal", placeholder: "20" })}
           </div>
         </div>
 
         <div className="rule-group">
-          <h4>Dates</h4>
+          <h3>Dates</h3>
           <div className="form-grid">
-            {field("eventDate", "Event date", "Resale closes at 00:00 that day.", { type: "date" })}
-            {field("distributionDate", "Payout date", "From this day anyone can trigger the payout, so the money can't be held back.", { type: "date" })}
+            {field("eventDate", "Event date", { type: "date" })}
+            {field("distributionDate", "Payout date", { type: "date" })}
           </div>
         </div>
 
         <details className="rule-group">
           <summary>Advanced</summary>
           <div className="form-grid" style={{ marginTop: 12 }}>
-            {field("lotCount", "Simultaneous purchases", "How many buyers can pay at the exact same moment. Leave it blank (up to 10).", { inputMode: "numeric", placeholder: "auto" })}
+            {field("lotCount", "Simultaneous purchases", { inputMode: "numeric", placeholder: "auto" })}
           </div>
         </details>
       </section>
