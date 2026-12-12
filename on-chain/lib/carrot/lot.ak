@@ -2,9 +2,11 @@
 //// `E."LOT"` and a range of ticket numbers with its own counter, so up to K
 //// purchases fit in one block.
 
+use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/fuzz
+use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
@@ -1280,6 +1282,54 @@ test vector_max_price_rounds_down() {
 
 test vector_max_price_double() {
   max_price_of(5_000_000, 10_000) == 10000000
+}
+
+// Asserted against the ticket_vouchers vectors of spec/vectors/formulas.json
+// (L2.12): `[code, quantity]` per type, in ascending order of the code.
+
+fn ticket_vouchers_of(
+  codes: List<ByteArray>,
+  per_ticket: Int,
+  n: Int,
+) -> Pairs<ByteArray, Int> {
+  utils.ticket_vouchers(event_policy, codes, per_ticket, n)
+    |> assets.tokens(event_policy)
+    |> dict.to_pairs
+    |> list.map(fn(Pair(name, q)) { Pair(bytearray.drop(name, 8), q) })
+}
+
+test vector_ticket_vouchers_empty() {
+  ticket_vouchers_of([], 0, 7) == []
+}
+
+test vector_ticket_vouchers_cycle_ticket_3() {
+  ticket_vouchers_of([#"4452494e4b", #"4452494e4b", #"4d45524348"], 1, 3) == [
+    Pair(#"4d45524348", 1),
+  ]
+}
+
+test vector_ticket_vouchers_cycle_ticket_4() {
+  ticket_vouchers_of([#"4452494e4b", #"4452494e4b", #"4d45524348"], 1, 4) == [
+    Pair(#"4452494e4b", 1),
+  ]
+}
+
+test vector_ticket_vouchers_window_wraps() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348", #"464f4f44"], 2, 2) == [
+    Pair(#"4452494e4b", 1), Pair(#"464f4f44", 1),
+  ]
+}
+
+test vector_ticket_vouchers_repeats_add_up() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348", #"4452494e4b"], 3, 1) == [
+    Pair(#"4452494e4b", 2), Pair(#"4d45524348", 1),
+  ]
+}
+
+test vector_ticket_vouchers_more_than_codes() {
+  ticket_vouchers_of([#"4452494e4b", #"4d45524348"], 5, 2) == [
+    Pair(#"4452494e4b", 2), Pair(#"4d45524348", 3),
+  ]
 }
 
 // ------------------------------------------------------------ invariants
