@@ -153,10 +153,10 @@ and sales not paused. Any of these can be looked up on
 
 | Line | Scope | Member |
 |---|---|---|
-| L1 | On-chain: platform, events, lots and primary sale | [@FrancoMorales1](https://github.com/FrancoMorales1) |
+| L1 | On-chain: platform, events, lots and primary sale | Franco Emanuel Morales ([@FrancoMorales1](https://github.com/FrancoMorales1)) |
 | L2 | On-chain: CIP-68 tickets, vouchers, resale and escrow | Iván Adolfo Ahumada ([@i-ahumada](https://github.com/i-ahumada)) |
 | L3 | Off-chain SDK (MeshJS) | Ezequiel Arce ([@EzequielArce](https://github.com/EzequielArce)) |
-| L4 | App: API (NestJS) and web (Next.js) | Gian Franco ([@gian-magliotti](https://github.com/gian-magliotti)) |
+| L4 | App: API (NestJS) and web (Next.js) | Gian Franco Magliotti ([@gian-magliotti](https://github.com/gian-magliotti)) |
 
 ## For developers
 
@@ -316,20 +316,6 @@ The `off-chain/` directory contains the transaction building and submission logi
 just build-off-chain
 just test-off-chain
 ```
-
-#### contracts-library (beta)
-
-The gift card is gated by a **Settings** instance from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library): while its `pause_protocol` flag is `true`, no gift card can be redeemed. The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component, launching Settings before creating any gift card:
-
-```bash
-just -f off-chain/Justfile settings-init          # launch Settings (unpaused); saves settings.json
-just -f off-chain/Justfile create <name> <lovelace>
-just -f off-chain/Justfile pause                  # redeeming now fails
-just -f off-chain/Justfile unpause
-just -f off-chain/Justfile redeem <create-tx-hash>
-```
-
-The library is pre-release and not audited: its behavior and script hashes may change between v0.x versions.
 
 #### Devnet: Yaci DevKit
 
