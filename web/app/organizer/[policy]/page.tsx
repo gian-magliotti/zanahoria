@@ -147,7 +147,7 @@ function Manage() {
             { term: "Escrow", text: "Ticket payments wait in the Carrot contract, not in your wallet, until the payout date." },
             { term: "Start the split", text: "From the payout date anyone can start it, so the money can't be held back. It fixes who gets what: active staff get their share, you get the rest." },
             { term: "Release", text: "Pays everyone in batches after the split starts. Anyone can do it, too." },
-            { term: "Close finished lots", text: "Gives you back the small ADA deposits of lots that are sold out or no longer needed." },
+            { term: "Close finished lots", text: "Recovers the ADA deposits of eligible lots in batches. Repeat until all finished lots are closed." },
             { term: "Cancel event", text: "Only before the event starts. Buyers can then claim back their ticket price." },
           ]}
         />
@@ -171,7 +171,7 @@ function Manage() {
           </>
         )}
         <div className="row">
-          <button className="btn" disabled={act.busy} onClick={() => void tx(chain.closeLots(policy), "Lots closed, deposits recovered.")}>
+          <button className="btn" disabled={act.busy} onClick={() => void tx(chain.closeLots(policy), "Lot batch closed, deposits recovered.")}>
             Close finished lots
           </button>
           <button className="btn primary" disabled={act.busy || !onSale || !beforeEvent} onClick={() => void cancel()} title="Only before the event starts">

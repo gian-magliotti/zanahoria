@@ -359,6 +359,10 @@ export function createCarrotClient(
     },
 
     async releaseNextBatch(eventPolicy: PolicyId): Promise<TxPlan | null> {
+      const escrowRef = deployment.referenceScripts.escrow;
+      const [escrowReferenceUtxo] = escrowRef
+        ? await provider.fetchUTxOs(escrowRef.txHash, escrowRef.outputIndex)
+        : [];
       const res = await buildReleaseNextBatchTx({
         provider,
         wallet: requireWallet(),
@@ -366,6 +370,8 @@ export function createCarrotClient(
         scripts,
         eventPolicy,
         escrowStakeRegistered: deployment.escrowStakeRegistered,
+        escrowReferenceUtxo,
+        resolveAddress: addressFor,
       });
       if (!res) return null;
       return toTxPlan(
@@ -378,7 +384,7 @@ export function createCarrotClient(
     async closeLots(eventPolicy: PolicyId): Promise<TxPlan> {
       const ev = await getEvent(provider, addresses, eventPolicy);
       if (!ev) throw new EventNotFoundError(eventPolicy);
-      const { built, closedCount } = await buildCloseLotsTx({
+      const { built, closedCount, remainingCount } = await buildCloseLotsTx({
         provider,
         wallet: requireWallet(),
         network,
@@ -386,7 +392,7 @@ export function createCarrotClient(
         eventPolicy,
         lotReferenceScript: deployment.referenceScripts.lot,
       });
-      return toTxPlan(built, `CloseLots (${closedCount}) (${eventPolicy})`, [
+      return toTxPlan(built, `CloseLots (${closedCount} closed, ${remainingCount} remaining) (${eventPolicy})`, [
         ev.organizer,
       ]);
     },

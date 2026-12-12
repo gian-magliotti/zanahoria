@@ -226,6 +226,7 @@ export async function buildReleaseNextBatchTx(input: {
   eventPolicy: PolicyId;
   escrowStakeRegistered: boolean;
   addressByPkh?: ReadonlyMap<VerificationKeyHash, string>;
+  resolveAddress?: (pkh: VerificationKeyHash) => Promise<string> | string;
   escrowReferenceUtxo?: UTxO;
   minUtxo?: Lovelace;
   maxInputs?: number;
@@ -266,12 +267,18 @@ export async function buildReleaseNextBatchTx(input: {
     if (batches.length === 0) return null;
 
     const batch = batches[0]!;
+    const resolveAddress = input.resolveAddress;
+    const addressByPkh = resolveAddress
+      ? new Map(await Promise.all(
+          [...batch.aggregatedByPkh.keys()].map(async (pkh) => [pkh, await resolveAddress(pkh)] as const),
+        ))
+      : input.addressByPkh;
     const { parts } = buildReleaseBatchParts({
       event,
       eventUtxo,
       batch,
       scripts: input.scripts,
-      addressByPkh: input.addressByPkh,
+      addressByPkh,
       escrowReferenceUtxo: input.escrowReferenceUtxo,
     });
 

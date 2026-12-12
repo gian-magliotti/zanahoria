@@ -46,6 +46,7 @@ export interface CarrotClient {
   cancelEvent(eventPolicy: PolicyId): Promise<TxPlan>;
   distribute(eventPolicy: PolicyId): Promise<TxPlan>;
   releaseNextBatch(eventPolicy: PolicyId): Promise<TxPlan | null>;
+  /** Build one batch of eligible lots. Requery after confirming it. */
   closeLots(eventPolicy: PolicyId): Promise<TxPlan>;
   listTicket(eventPolicy: PolicyId, number: number, price: Lovelace): Promise<TxPlan>;
   unlistTicket(eventPolicy: PolicyId, number: number): Promise<TxPlan>;
