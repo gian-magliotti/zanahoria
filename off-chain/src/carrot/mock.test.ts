@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ADA_CURRENCY,
   type CarrotClient,
+  InvalidEventStateError,
   PlatformPausedError,
   RefundPendingError,
   ResalePriceExceedsCapError,
@@ -162,6 +163,34 @@ describe("createMockCarrotClient (L3.1 contract)", () => {
     const ticket = await client.getTicket(created.eventPolicy, bought.number);
     expect(ticket?.vouchersRemaining).toBe(0);
     expect(ticket?.listed).toBeNull();
+  });
+
+  it("rejects a listed resale after the organizer cancels the event", async () => {
+    const now = 1_800_000_000_000;
+    const client = createMockCarrotClient({ now: () => now });
+    const event = await client.createEvent({
+      organizer: PKH_ORG,
+      ticketPrice: 2_000_000n,
+      maxResaleSurcharge: 1_000,
+      resaleFee: 500,
+      maxTickets: 1,
+      lotCount: 1,
+      vouchersPerTicket: 0,
+      staff: [],
+      eventDate: now + 86_400_000,
+      distributionDate: now + 172_800_000,
+    });
+    await client.submit(event.unsignedTxHex);
+    const ticket = await client.buyTicket(event.eventPolicy, { pkh: PKH_BUYER_1 });
+    await client.submit(ticket.unsignedTxHex);
+    const listed = await client.listTicket(event.eventPolicy, ticket.number, 2_000_000n);
+    await client.submit(listed.unsignedTxHex);
+    const cancelled = await client.cancelEvent(event.eventPolicy);
+    await client.submit(cancelled.unsignedTxHex);
+
+    await expect(client.buyResale(event.eventPolicy, ticket.number, { pkh: PKH_BUYER_2 }))
+      .rejects.toThrow(InvalidEventStateError);
+    expect((await client.getTicket(event.eventPolicy, ticket.number))?.owner).toBe(PKH_BUYER_1);
   });
 
   it("guards against burning a ticket with an unclaimed refund on a cancelled event", async () => {

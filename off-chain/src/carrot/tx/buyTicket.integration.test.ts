@@ -18,10 +18,11 @@ import {
 import { chainTime } from "../../settings.js";
 import { bundledBlueprint, hasBundledBlueprint } from "../blueprint.js";
 import { CarrotPlatform, launchPlatform } from "../platform.js";
-import { getEvent, getTicketsByOwner } from "../queries.js";
+import { getEvent, getTicket, getTicketsByOwner } from "../queries.js";
 import { resolveScripts } from "../scripts.js";
 import { buildBuyTicketTx } from "./buyTicket.js";
 import { buildCreateEventTx } from "./createEvent.js";
+import { buildBuyResaleTx, buildListTicketTx } from "./resale.js";
 
 const INDEXER_URL = (process.env.INDEXER_URL ?? "").trim();
 const YACI_ADMIN_URL = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
@@ -172,6 +173,54 @@ describe.runIf(canRun)("buyTicket devnet integration (L3.8 / M1)", () => {
           platformAddress: address,
         }),
       ).rejects.toThrow(SoldOutError);
+
+      // Resale of #3 spends its listed ticket and reads the live event reference.
+      const resaleWallet = new MeshWallet({
+        networkId: 0,
+        fetcher: provider,
+        submitter: provider,
+        key: { type: "mnemonic", words: mnemonic },
+        accountIndex: 1,
+      });
+      await resaleWallet.init();
+      const resaleAddress = await resaleWallet.getChangeAddress();
+      const resalePkh = deserializeAddress(resaleAddress).pubKeyHash;
+      await topupOnDevnet(provider, resaleAddress, "50");
+      await topupOnDevnet(provider, resaleAddress, "10");
+
+      const listed = await buildListTicketTx({
+        provider,
+        wallet,
+        network,
+        scripts,
+        eventPolicy: created.eventPolicy,
+        number: 3,
+        price: 5_000_000n,
+      });
+      await listed.sign();
+      await listed.submit();
+      await waitForTx(provider, listed.txHash, address);
+
+      const { built: resale } = await buildBuyResaleTx({
+        provider,
+        wallet: resaleWallet,
+        network,
+        scripts,
+        eventPolicy: created.eventPolicy,
+        number: 3,
+        buyer: { pkh: resalePkh },
+        sellerAddress: address,
+        organizerAddress: address,
+        platformAddress: address,
+      });
+      await resale.sign();
+      await resale.submit();
+      await waitForTx(provider, resale.txHash, resaleAddress);
+      expect(await getTicket(provider, queryAddrs, created.eventPolicy, 3)).toMatchObject({
+        owner: resalePkh,
+        listed: null,
+        vouchers: [{ code: MERCH, amount: 1 }],
+      });
 
       // 5. Pause platform -> PlatformPausedError
       const platform = new CarrotPlatform({
