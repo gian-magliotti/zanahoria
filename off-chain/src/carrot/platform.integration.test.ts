@@ -79,7 +79,7 @@ describe.runIf(hasDevnet)("CarrotPlatform devnet integration (L3.4)", () => {
         feeBp: 400,
         paused: true,
       };
-      const proposal = await platform.proposeConfig(nextConfig);
+      const proposal = await platform.proposeConfig(nextConfig, undefined, 15_000);
       await proposal.built.sign();
       await proposal.built.submit();
       await waitForTx(provider, proposal.built.txHash, address);

@@ -246,10 +246,7 @@ export function buildBuyTicketParts(
 
   const policyScriptSource = input.eventUtxo.output.scriptRef
     ? {
-        reference: {
-          txHash: input.eventUtxo.input.txHash,
-          outputIndex: input.eventUtxo.input.outputIndex,
-        },
+        reference: input.eventUtxo,
         version: LANGUAGE_VERSION,
       }
     : input.eventPolicyCode
@@ -273,6 +270,7 @@ export function buildBuyTicketParts(
     referenceInput({ utxo: input.settingsUtxo, label: "settings" }),
     mint.plutus({
       script: policyScriptSource,
+      policyId: E,
       redeemer: { data: mintActionToData({ kind: "MintTicket" }) },
       assets: mintAssets,
     }),
@@ -419,6 +417,15 @@ export async function buildBuyTicketTx(input: {
 
       const event = decodeEventDatum(eventUtxo.output.plutusData!);
       const { state } = decodePlatformSettingsDatum(settingsUtxo.output.plutusData!);
+
+      if (state.current.paused) {
+        throw new PlatformPausedError();
+      }
+      if (event.status !== "OnSale") {
+        throw new InvalidEventStateError(
+          `Event ${eventPolicy} is ${event.status}, not OnSale.`,
+        );
+      }
 
       const candidates: LotCandidate[] = [];
       for (const u of lotUtxos) {

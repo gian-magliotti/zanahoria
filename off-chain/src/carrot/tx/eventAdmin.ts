@@ -308,10 +308,7 @@ export function buildCloseLotsParts(input: {
 
   const policyScriptSource = eventUtxo.output.scriptRef
     ? {
-        reference: {
-          txHash: eventUtxo.input.txHash,
-          outputIndex: eventUtxo.input.outputIndex,
-        },
+        reference: eventUtxo,
         version: LANGUAGE_VERSION,
       }
     : input.eventPolicyCode
@@ -336,6 +333,7 @@ export function buildCloseLotsParts(input: {
     referenceInput({ utxo: eventUtxo, label: "event" }),
     mint.plutus({
       script: policyScriptSource,
+      policyId: event.eventPolicy,
       redeemer: { data: mintActionToData({ kind: "BurnLot" }) },
       assets: { [LOT_TOKEN_NAME]: -BigInt(closable.length) },
     }),

@@ -540,5 +540,79 @@ describe("Carrot Plutus Data codecs (L3.2)", () => {
         }
       },
     );
+
+    const ticketRefVectors = loadVectors("ticket-reference.json");
+    it.runIf(ticketRefVectors.length > 0)(
+      "matches every CBOR vector in spec/vectors/ticket-reference.json",
+      () => {
+        for (const vec of ticketRefVectors) {
+          if (vec.type === "ReferenceAction") {
+            const val: ReferenceAction = { kind: "BurnReference" };
+            expect(encodeReferenceAction(val).cbor, vec.name).toBe(vec.cbor);
+            expect(decodeReferenceAction(vec.cbor), vec.name).toEqual(val);
+          } else if (vec.type === "Cip68Datum") {
+            const entries = vec.value.metadata as [{ bytes: string }, { bytes: string }][];
+            const metadata = new Map(entries.map(([k, v]) => [k.bytes, v.bytes]));
+            const datum: Cip68Datum = {
+              metadata,
+              version: Number(vec.value.version),
+              extra: mConStr0([]),
+            };
+            expect(encodeCip68Datum(datum).cbor, vec.name).toBe(vec.cbor);
+            const decoded = decodeCip68Datum(vec.cbor);
+            expect(decoded.version, vec.name).toBe(datum.version);
+            for (const [k, v] of metadata.entries()) {
+              expect(decoded.metadata.get(k), vec.name).toEqual({ bytes: v });
+            }
+          } else {
+            throw new Error(`Unhandled vector type ${vec.type} in ticket-reference.json`);
+          }
+        }
+      },
+    );
+
+    const ticketVectors = loadVectors("tickets.json");
+    it.runIf(ticketVectors.length > 0)(
+      "matches every CBOR vector in spec/vectors/tickets.json",
+      () => {
+        for (const vec of ticketVectors) {
+          if (vec.type === "TicketDatum") {
+            const c = vec.value.currency as Record<string, unknown>;
+            const val: TicketDatum = {
+              eventPolicy: String(vec.value.event_policy),
+              number: Number(vec.value.number),
+              owner: String(vec.value.owner),
+              organizer: String(vec.value.organizer),
+              currency: { policy: String(c.policy), name: String(c.name) },
+              originalPrice: BigInt(vec.value.original_price as number),
+              maxPrice: BigInt(vec.value.max_price as number),
+              resaleFee: Number(vec.value.resale_fee),
+              resaleClose: Number(vec.value.resale_close),
+              withdrawFrom: Number(vec.value.withdraw_from),
+              listed:
+                vec.value.listed === null ? null : BigInt(vec.value.listed as number),
+            };
+            expect(encodeTicketDatum(val).cbor, vec.name).toBe(vec.cbor);
+            expect(decodeTicketDatum(vec.cbor), vec.name).toEqual(val);
+          } else if (vec.type === "TicketAction") {
+            const ctor = String(vec.value.constructor);
+            const val: TicketAction =
+              ctor === "List"
+                ? { kind: "List", price: BigInt(vec.value.price as number) }
+                : ctor === "Unlist"
+                  ? { kind: "Unlist" }
+                  : ctor === "BuyResale"
+                    ? { kind: "BuyResale", buyer: String(vec.value.buyer) }
+                    : ctor === "Redeem"
+                      ? { kind: "Redeem", amount: Number(vec.value.amount) }
+                      : { kind: "Withdraw" };
+            expect(encodeTicketAction(val).cbor, vec.name).toBe(vec.cbor);
+            expect(decodeTicketAction(vec.cbor), vec.name).toEqual(val);
+          } else {
+            throw new Error(`Unhandled vector type ${vec.type} in tickets.json`);
+          }
+        }
+      },
+    );
   });
 });

@@ -163,6 +163,9 @@ export async function launchPlatform(
     },
     applyAuth: { kind: "key", hash: authKeyHash },
     networkId: networkConfig(input.network).networkId === 1 ? 1 : 0,
+    // SettingsDatum<PlatformSettings> with both current + next populated
+    // during proposeConfig requires ~1.60 ADA min-UTxO (exceeds the 1.5 ADA default).
+    minUtxoLovelace: 2_500_000n,
   });
   const built = await builder.build(parts, { payer: input.wallet });
   return { built, deployment };
@@ -223,6 +226,7 @@ export class CarrotPlatform {
   async proposeConfig(
     nextConfig: PlatformConfig,
     now?: number,
+    ttlMs = PROPOSE_TTL_MS,
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     const validated = validatePlatformConfig(nextConfig);
     const validFrom = now ?? (await chainTime(this.input.provider));
@@ -230,7 +234,7 @@ export class CarrotPlatform {
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
-      ttlMs: PROPOSE_TTL_MS,
+      ttlMs,
     };
     const parts = proposeParts({
       ...timing,

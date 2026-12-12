@@ -330,10 +330,24 @@ export async function topupOnDevnet(
   provider: ChainProvider,
   address: string,
   ada: string,
+  maxAttempts = 6,
 ): Promise<boolean> {
   if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
-    return true;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await provider.addressTopup(address, ada);
+        return true;
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxAttempts) {
+          // Parallel tests hitting Yaci's single-UTxO faucet can get HTTP 500
+          // until the previous faucet tx confirms in the next 1s block.
+          await wait(2_000 + Math.floor(Math.random() * 1_500));
+        }
+      }
+    }
+    throw lastError;
   }
   return false;
 }

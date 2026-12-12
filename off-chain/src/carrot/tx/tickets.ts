@@ -59,10 +59,7 @@ function scriptSource(code: string, ref?: OutRef) {
 function policySource(eventUtxo?: UTxO, inlineCode?: string) {
   if (eventUtxo?.output.scriptRef) {
     return {
-      reference: {
-        txHash: eventUtxo.input.txHash,
-        outputIndex: eventUtxo.input.outputIndex,
-      },
+      reference: eventUtxo,
       version: LANGUAGE_VERSION,
     };
   }
@@ -181,6 +178,7 @@ export function buildRedeemParts(input: {
     referenceInput({ utxo: input.eventUtxo, label: "event" }),
     mint.plutus({
       script: policySource(input.eventUtxo, input.eventPolicyCode),
+      policyId: E,
       redeemer: { data: mintActionToData({ kind: "RedeemVoucher" }) },
       assets: { [VOUCHER_TOKEN_NAME]: -BigInt(amount) },
     }),
@@ -305,6 +303,7 @@ export function buildBurnTicketParts(input: {
     spend.pubKey({ utxo: input.walletTicketUtxo, label: "walletTicket" }),
     mint.plutus({
       script: policySource(input.eventUtxo, input.eventPolicyCode),
+      policyId: E,
       redeemer: { data: mintActionToData({ kind: "BurnTicket" }) },
       assets: burnAssets,
     }),
