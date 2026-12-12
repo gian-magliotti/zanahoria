@@ -1,0 +1,32 @@
+{
+  "description": "Datum and redeemer of the escrow validator (spec/carrot.md §5: EscrowDatum, EscrowAction with constructor indices 0-1; §7.6). Asserted in on-chain/lib/carrot/escrow.ak. value uses the field names of spec/carrot.md §5 (snake_case). Records are JSON objects; sum types are objects with a \"constructor\" key plus their fields; ByteArray/PolicyId/VerificationKeyHash are lowercase hex (\"\" for empty); Int is a JSON number. type names the §5 type; cbor is the Plutus Data CBOR hex.",
+  "vectors": [
+    {
+      "name": "escrow_datum",
+      "type": "EscrowDatum",
+      "value": {
+        "event_policy": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+        "buyer": "04040404040404040404040404040404040404040404040404040404",
+        "number": 24,
+        "amount": 10000000
+      },
+      "cbor": "d8799f581ce0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0581c0404040404040404040404040404040404040404040404040404040418181a00989680ff"
+    },
+    {
+      "name": "escrow_action_release",
+      "type": "EscrowAction",
+      "value": {
+        "constructor": "Release"
+      },
+      "cbor": "d87980"
+    },
+    {
+      "name": "escrow_action_refund",
+      "type": "EscrowAction",
+      "value": {
+        "constructor": "Refund"
+      },
+      "cbor": "d87a80"
+    }
+  ]
+}

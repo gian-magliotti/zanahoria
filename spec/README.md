@@ -28,8 +28,8 @@ against: if the code and the spec disagree, one of them is wrong.
   both the Aiken tests and the off-chain encoders. One file per topic:
   - `event.json`, `lot.json`, `platform-settings.json`, `mint-actions.json`
     (L1, asserted in `on-chain/lib/carrot/types.ak`);
-  - `token-names.json`, `ticket-reference.json`, `tickets.json` and the escrow
-    file (L2);
+  - `token-names.json`, `ticket-reference.json`, `tickets.json` and
+    `escrow.json` (L2);
   - `formulas.json`: the §8 formulas (`platform_fee`, `lot_ranges` and
     `max_price`, from L1, asserted next to each formula).
 
