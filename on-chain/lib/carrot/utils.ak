@@ -4,13 +4,21 @@
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/interval.{Finite, Interval, IntervalBound}
+use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
-use cardano/assets
-use cardano/transaction.{Input, NoDatum, Output, Transaction, ValidityRange}
-use carrot/fixtures/base.{
-  buyer, event_date, key_output, lot_script, mock_input, mock_tx, organizer,
-  platform_pkh, staff_a, stranger, with_signer, with_validity,
+use cardano/assets.{PolicyId}
+use cardano/transaction.{
+  InlineDatum, Input, NoDatum, Output, Transaction, ValidityRange,
 }
+use carrot/cip68.{event_token_name, lot_token_name}
+use carrot/fixtures/base.{
+  buyer, event_date, event_policy, event_script, key_output, long_pkh,
+  lot_script, mock_input, mock_tx, organizer, other_policy, platform_pkh,
+  script_output, short_pkh, staff_a, stranger, with_event_ref,
+  with_reference_input, with_signer, with_validity,
+}
+use carrot/fixtures/event.{new_event}
+use carrot/types.{EventDatum, LotDatum}
 use contracts_library/authorization
 
 /// Basis points denominator: 10_000 = 100%.
@@ -25,6 +33,16 @@ pub const max_lots: Int = 20
 /// Minimum ticket price in lovelace, so every payment covers the escrow
 /// UTxO's min-ADA.
 pub const min_ticket_price: Int = 2_000_000
+
+/// Length in bytes of a verification key hash (blake2b-224).
+pub const pkh_length: Int = 28
+
+/// `is_pkh(key)`: `key` has the length of a verification key hash. Datums
+/// store keys as plain bytes, and a key of another length can never sign, so
+/// every key a validator stores is checked with this.
+pub fn is_pkh(key: ByteArray) -> Bool {
+  bytearray.length(key) == pkh_length
+}
 
 /// `signed_by(pkh)`: the key signed the transaction. Goes through
 /// contracts-library authorization, so a future script credential (multisig,
@@ -131,6 +149,44 @@ pub fn count_inputs_at(inputs: List<Input>, script: ScriptHash) -> Int {
     inputs,
     fn(input) { input.output.address.payment_credential == Script(script) },
   )
+}
+
+/// `event_ref(E)`: the `EventDatum` of the reference input that holds
+/// `E."EVENT"`. Authentic by construction: the NFT is unique and never leaves
+/// the event script. Fails when there is no such reference input or its
+/// inline datum is not an `EventDatum`.
+pub fn event_ref(tx: Transaction, event_policy: PolicyId) -> EventDatum {
+  expect Some(event_input) = list.find(
+    tx.reference_inputs,
+    fn(input) {
+      assets.quantity_of(
+        input.output.value,
+        event_policy,
+        cip68.event_token_name,
+      ) == 1
+    },
+  )
+  expect InlineDatum(raw_datum) = event_input.output.datum
+  expect datum: EventDatum = raw_datum
+  datum
+}
+
+// --- is_pkh ------------------------------------------------------------------
+
+test is_pkh_with_28_bytes() {
+  is_pkh(organizer)
+}
+
+test is_pkh_with_27_bytes() {
+  !is_pkh(short_pkh)
+}
+
+test is_pkh_with_29_bytes() {
+  !is_pkh(long_pkh)
+}
+
+test is_pkh_empty() {
+  !is_pkh("")
 }
 
 // --- signed_by ---------------------------------------------------------------
@@ -327,4 +383,47 @@ test count_inputs_at_counts_the_script_whatever_the_stake_part() {
 
 test count_inputs_at_without_inputs() {
   count_inputs_at([], lot_script) == 0
+}
+
+// --- event_ref ---------------------------------------------------------------
+
+fn sample_event() -> EventDatum {
+  new_event(25, 10, [])
+}
+
+test event_ref_finds_the_event_datum() {
+  let tx = mock_tx() |> with_event_ref(sample_event())
+  event_ref(tx, event_policy) == sample_event()
+}
+
+test event_ref_without_the_reference_input_fails() fail {
+  event_ref(mock_tx(), event_policy).max_tickets > 0
+}
+
+test event_ref_of_another_event_fails() fail {
+  let other = EventDatum { ..sample_event(), event_policy: other_policy }
+  let tx = mock_tx() |> with_event_ref(other)
+  event_ref(tx, event_policy).max_tickets > 0
+}
+
+test event_ref_with_an_undecodable_datum_fails() fail {
+  let fake = script_output(
+    event_script,
+    assets.from_asset(event_policy, event_token_name, 1),
+    LotDatum { event_policy, first: 1, last: 3, sold: 0 },
+  )
+  let tx = mock_tx() |> with_reference_input(mock_input(7, fake))
+  event_ref(tx, event_policy).max_tickets > 0
+}
+
+test event_ref_ignores_a_utxo_without_the_event_nft() fail {
+  // Another token of the same policy (here a LOT) with an event-shaped datum
+  // is not the event.
+  let fake = script_output(
+    event_script,
+    assets.from_asset(event_policy, lot_token_name, 1),
+    sample_event(),
+  )
+  let tx = mock_tx() |> with_reference_input(mock_input(7, fake))
+  event_ref(tx, event_policy).max_tickets > 0
 }

@@ -12,7 +12,8 @@ use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
-use carrot/types.{PlatformConfig, PlatformSettings}
+use carrot/cip68.{event_token_name}
+use carrot/types.{EventDatum, PlatformConfig, PlatformSettings}
 use contracts_library/settings/types.{SettingsDatum} as settings_types
 
 // --- Keys ----------------------------------------------------------------
@@ -35,6 +36,15 @@ pub const platform_pkh: VerificationKeyHash =
 /// A key with no role in the protocol.
 pub const stranger: VerificationKeyHash =
   #"06060606060606060606060606060606060606060606060606060606"
+
+/// One byte short of a verification key hash (27 bytes): nobody can sign
+/// for it.
+pub const short_pkh: VerificationKeyHash =
+  #"070707070707070707070707070707070707070707070707070707"
+
+/// One byte longer than a verification key hash (29 bytes).
+pub const long_pkh: VerificationKeyHash =
+  #"0808080808080808080808080808080808080808080808080808080808"
 
 // --- Policies and scripts --------------------------------------------------
 
@@ -194,4 +204,25 @@ pub fn settings_input(config: PlatformConfig) -> Input {
 /// Adds the Settings UTxO as a reference input.
 pub fn with_settings(tx: Transaction, config: PlatformConfig) -> Transaction {
   with_reference_input(tx, settings_input(config))
+}
+
+// --- Event reference ---------------------------------------------------------
+
+/// The event UTxO as a reference input: `datum.event_policy."EVENT"` at the
+/// canonical event address, with `datum` inline.
+pub fn event_ref_input(datum: EventDatum) -> Input {
+  mock_input(
+    901,
+    script_output(
+      event_script,
+      assets.from_lovelace(2_000_000)
+        |> assets.add(datum.event_policy, event_token_name, 1),
+      datum,
+    ),
+  )
+}
+
+/// Adds the event UTxO for `datum` as a reference input.
+pub fn with_event_ref(tx: Transaction, datum: EventDatum) -> Transaction {
+  with_reference_input(tx, event_ref_input(datum))
 }
