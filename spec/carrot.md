@@ -296,12 +296,13 @@ Any UTxO at this address without such a token can never be spent.
     refund follows the ticket: from the wallet, or the ticket UTxO spent with
     `Withdraw`). The tx builder (the ticket holder) chooses the outputs.
 - **withdraw** (`Release`): let `ins` = inputs whose payment credential is the
-  escrow script. `ins ≠ []`, all hold only ADA and an `EscrowDatum` with the
-  same `event_policy E`; `ev = event_ref(E)` with `ev.status = Distributing`;
+  escrow script (any stake credential). `ins ≠ []`, all hold only ADA and an
+  inline `EscrowDatum` with the same `event_policy E`; `ev = event_ref(E)` with `ev.status = Distributing`;
   `total = Σ lovelace(ins)`; for each active member `s`:
   `share(s) = total × s.bp / BP`; `organizer_share = total − Σ share(s)`
   (absent members and rounding go to the organizer **[D-3]**); aggregated per
-  PKH, `paid_to(p) ≥ Σ share(p)`.
+  PKH, `paid_to(p) ≥ Σ share(p)`. `withdraw` with `Refund` always fails.
+- An escrow UTxO without datum can never be spent.
 - **publish**: `contracts_library/withdraw_zero.accept_registration`.
 
 ## 8. Shared formulas (identical on- and off-chain, covered by vectors)

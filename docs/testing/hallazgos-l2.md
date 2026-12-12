@@ -167,3 +167,42 @@ Corridos con `aiken check -m carrot/tickets -m carrot/tests/tickets`
   `validators/tickets.ak` (lo único que agrega es `expect Some(datum)`) queda
   pendiente.
 - **Pendiente:** Refund del escrow + `Withdraw` en la misma tx (L2.9).
+
+## L2.8 (#28) · escrow `Release` (withdraw-zero)
+
+Cobertura reducida (#25): sin property tests ni mutation testing.
+
+- **Doble satisfacción entre `Release` y `BuyResale` de otro evento (pendiente
+  de decisión de diseño).** `Release` y `BuyResale` pueden ir en la misma tx
+  si el `BuyResale` es de un evento E (todavía antes de `resale_close`) y el
+  `Release` de otro evento Q ya en `Distributing`. Cada script agrega solo sus
+  propios requisitos por PKH, así que una misma salida puede cubrir la parte
+  de un miembro (u organizador) en Q y el precio o la regalía que le
+  corresponde en la reventa de E. Ejemplo: el vendedor es el único staff de Q
+  al 100 %; con 2 escrows de 10 ADA, una salida de 20 ADA paga su parte y el
+  precio de 11 ADA, y el vendedor cobra 20 en lugar de 31. Lo mismo pasa con
+  la regalía si el organizador de E y de Q es el mismo. Dentro del mismo
+  evento no se puede: `BuyResale` exige `before(event_date)` y `Distributing`
+  solo existe después de `distribution_date ≥ event_date`. El test
+  `release_and_resale_of_another_event_share_a_payment` (composición)
+  documenta el comportamiento actual (pasan los dos). Opciones, sin resolver:
+  que `escrow` rechace inputs de otros scripts (no tiene parámetros: solo
+  podría exigir que todo input que no sea del escrow tenga credencial
+  `VerificationKey`), o que `tickets` reciba `escrow_script` como parámetro y
+  rechace inputs del escrow en `BuyResale`, como hace `lot.Buy` (issue #1).
+- **ExUnits (D-13).** 40 inputs del escrow + 10 de staff al 10 %, 40 spends +
+  1 withdraw sobre la misma tx (`release_budget_40_inputs_10_staff`): 13 203 332
+  mem / 5 540 775 213 cpu, contando la construcción del fixture. El fixture
+  solo (`release_budget_fixture_only`) cuesta 3 696 600 / 1 124 741 446, así
+  que el costo neto estimado es ≈ 9 506 732 mem / 4 416 033 767 cpu: 57,6 % de
+  la memoria y 44,2 % del cpu del límite por tx de mainnet (16,5 M / 10 G;
+  preprod tiene 17,5 M de memoria). Aun sin restar el fixture entra (80 % de
+  la memoria). Por partes: el withdraw solo ≈ 4,05 M mem / 1,49 G cpu, cada
+  spend ≈ 137 k mem / 73 M cpu (busca su input entre los 40). Son números de
+  `aiken check`; el costo real en la cadena incluye decodificar el
+  `ScriptContext`, así que conviene confirmarlo en devnet (L3/L2.11).
+- **El datum del escrow tiene que ser inline.** El §7.6 decía "un
+  `EscrowDatum`"; el código exige `InlineDatum` (lo que crea `lot.Buy`). Spec
+  actualizado. También se aclaró que `ins` cuenta cualquier credencial de
+  stake, que `withdraw` con `Refund` falla y que un UTxO sin datum no se puede
+  gastar.

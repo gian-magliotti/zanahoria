@@ -14,13 +14,19 @@ use cardano/transaction.{
 use carrot/cip68.{
   lot_token_name, reference_token_name, user_token_name, voucher_token_name,
 }
+use carrot/escrow.{
+  release_shares, validate_escrow_spend, validate_escrow_withdraw,
+}
 use carrot/fixtures/base.{
   buyer, distribution_date, escrow_script, event_date, event_script, mock_ref,
   platform_pkh, reference_script, sample_config, settings_name, settings_policy,
   staff_a, stranger, tickets_script, with_event_ref, with_reference_input,
   with_settings, with_signer, with_validity,
 }
-use carrot/fixtures/event.{new_event}
+use carrot/fixtures/escrow.{
+  distributing_event, escrow_batch, escrow_utxo, release_tx,
+} as escrow_fixtures
+use carrot/fixtures/event.{new_event, staff_list}
 use carrot/fixtures/lot as lot_fixtures
 use carrot/lot.{LotParams, validate_buy}
 use carrot/ticket_mint.{
@@ -32,8 +38,8 @@ use carrot/tickets.{
   validate_withdraw,
 }
 use carrot/types.{
-  Cancelled, Currency, EventDatum, LotDatum, Percentage, PlatformConfig,
-  StaffMember, TicketDatum,
+  Cancelled, Currency, EscrowDatum, EventDatum, LotDatum, Percentage,
+  PlatformConfig, Release, StaffMember, TicketDatum,
 }
 
 const policy_e: PolicyId =
@@ -945,5 +951,120 @@ test withdraw_then_burn_ticket_reference_and_vouchers() {
   and {
     validate_withdraw(datum, out_ref(0), tx_a),
     all_pass(validate_burn_ticket, [out_ref(1)], tx_b),
+  }
+}
+
+// --- Release: escrow spends (Release) + withdraw-zero (Release) ---------------
+// Plan L2.8: every escrow input runs the spend handler, which only demands the
+// withdrawal from the escrow's own stake credential; the withdraw handler runs
+// the batch rule once.
+
+/// Every script a `Release` tx runs: one spend per escrow input and the
+/// withdraw-zero.
+fn release_passes(t: Transaction) -> Bool {
+  and {
+    list.all(
+      t.inputs,
+      fn(input) {
+        if input.output.address.payment_credential == address.Script(
+          escrow_script,
+        ) {
+          expect InlineDatum(raw) = input.output.datum
+          expect datum: EscrowDatum = raw
+          validate_escrow_spend(datum, Release, input.output_reference, t)
+        } else {
+          True
+        }
+      },
+    ),
+    validate_escrow_withdraw(Release, address.Script(escrow_script), t),
+  }
+}
+
+/// Payouts of `release_shares` for `n` escrow inputs of 10 ADA.
+fn release_payouts(n: Int, event: EventDatum) -> List<Output> {
+  let (shares, organizer_share) = release_shares(n * 10_000_000, event.staff)
+  [
+    paid(event.organizer, organizer_share),
+    ..list.map(shares, fn(Pair(pkh, share)) { paid(pkh, share) })
+  ]
+}
+
+/// 3 escrow inputs, 2 staff members: 3 spends + 1 withdraw pass.
+test release_three_spends_and_the_withdrawal() {
+  let event = distributing_event(staff_list(2, 1000))
+  release_passes(release_tx(escrow_batch(3), event, release_payouts(3, event)))
+}
+
+/// Without the withdrawal no spend passes: the batch rule cannot be skipped.
+test release_without_the_withdrawal_is_rejected() fail {
+  let event = distributing_event(staff_list(2, 1000))
+  let t = release_tx(escrow_batch(3), event, release_payouts(3, event))
+  release_passes(Transaction { ..t, withdrawals: [] })
+}
+
+/// ExUnits (plan L2.8, D-13): 40 escrow inputs and 10 staff members of 10 %
+/// (the organizer gets 0, so 10 payouts): 40 spends + 1 withdraw on the same
+/// tx. Includes building the fixture: see `release_budget_fixture_only`.
+test release_budget_40_inputs_10_staff() {
+  let event = distributing_event(staff_list(10, 1000))
+  release_passes(
+    release_tx(escrow_batch(40), event, release_payouts(40, event)),
+  )
+}
+
+/// Baseline of the test above: the same fixture without running any script,
+/// to subtract its cost from the measurement.
+test release_budget_fixture_only() {
+  let event = distributing_event(staff_list(10, 1000))
+  let t = release_tx(escrow_batch(40), event, release_payouts(40, event))
+  list.length(t.inputs) == 40 && list.length(t.outputs) == 11
+}
+
+/// Withdraw alone with 40 inputs and 10 staff (fixture included).
+test release_budget_withdraw_only() {
+  let event = distributing_event(staff_list(10, 1000))
+  let t = release_tx(escrow_batch(40), event, release_payouts(40, event))
+  validate_escrow_withdraw(Release, address.Script(escrow_script), t)
+}
+
+/// Hallazgo L2.8 (double satisfaction across scripts, pending a design
+/// decision): a `Release` of event Q and a `BuyResale` of a ticket of event E
+/// in the same tx. The seller (`stranger`) is the only staff member of Q at
+/// 100 %: one 20 ADA output satisfies both their Release share and the 11 ADA
+/// resale price, so the seller receives 20 ADA instead of 31. Neither script
+/// sees the other's requirement. This test documents the current behaviour
+/// (both pass); invert it when the fix lands.
+test release_and_resale_of_another_event_share_a_payment() {
+  let q_event = EventDatum {
+    ..distributing_event(
+      [
+        StaffMember {
+          pkh: stranger,
+          payment: Percentage { bp: 10_000 },
+          active: True,
+        },
+      ],
+    ),
+    event_policy: policy_q,
+  }
+  let escrows = [
+    escrow_utxo(policy_q, 1, 10_000_000),
+    escrow_utxo(policy_q, 2, 10_000_000),
+  ]
+  let t = resale_tx(
+    [resale_utxo(0, 24, 11_000_000), ..escrows],
+    [
+      sold_next(24, 11_000_000),
+      paid(stranger, 20_000_000),
+      paid(holder, 500_000),
+      paid(platform_pkh, 100_000),
+    ],
+  )
+    |> with_event_ref(q_event)
+    |> escrow_fixtures.with_escrow_withdrawal
+  and {
+    buy_ok(0, 24, 11_000_000, t),
+    release_passes(t),
   }
 }
