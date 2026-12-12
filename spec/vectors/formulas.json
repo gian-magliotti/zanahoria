@@ -290,6 +290,42 @@
           1
         ]
       ]
+    },
+    {
+      "name": "max_price_twenty_percent",
+      "formula": "max_price",
+      "value": {
+        "ticket_price": 10000000,
+        "max_resale_surcharge": 2000
+      },
+      "expected": 12000000
+    },
+    {
+      "name": "max_price_no_surcharge",
+      "formula": "max_price",
+      "value": {
+        "ticket_price": 2000000,
+        "max_resale_surcharge": 0
+      },
+      "expected": 2000000
+    },
+    {
+      "name": "max_price_rounds_down",
+      "formula": "max_price",
+      "value": {
+        "ticket_price": 2000001,
+        "max_resale_surcharge": 333
+      },
+      "expected": 2066601
+    },
+    {
+      "name": "max_price_double",
+      "formula": "max_price",
+      "value": {
+        "ticket_price": 5000000,
+        "max_resale_surcharge": 10000
+      },
+      "expected": 10000000
     }
   ]
 }
