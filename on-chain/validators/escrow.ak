@@ -8,9 +8,11 @@ use cardano/transaction.{InlineDatum, OutputReference, Transaction}
 use carrot/escrow.{
   validate_escrow_publish, validate_escrow_spend, validate_escrow_withdraw,
 } as escrow_rules
-use carrot/fixtures/base.{escrow_script, key_output, organizer}
-use carrot/fixtures/escrow.{distributing_event,
-  escrow_batch, release_tx} as escrow_fixtures
+use carrot/fixtures/base.{escrow_script, event_policy, key_output, organizer}
+use carrot/fixtures/escrow.{
+  cancelled_event, distributing_event, escrow_batch, escrow_utxo, price,
+  refund_tx, release_tx, wallet_ticket_utxo,
+} as escrow_fixtures
 use carrot/types.{EscrowAction, EscrowDatum, Refund, Release}
 
 validator escrow {
@@ -73,8 +75,16 @@ test spend_without_datum() fail {
   spend_first(None, Release)
 }
 
-test spend_refund_not_implemented() fail {
-  spend_first(Some(first_datum()), Refund)
+/// `Refund` with the event cancelled and the 222 from the holder's wallet.
+test spend_refund() {
+  let utxo = escrow_utxo(event_policy, 7, price)
+  expect InlineDatum(raw) = utxo.output.datum
+  expect datum: EscrowDatum = raw
+  let tx = refund_tx(
+    [utxo, wallet_ticket_utxo(500, event_policy, 7)],
+    cancelled_event(),
+  )
+  escrow.spend(Some(datum), Refund, utxo.output_reference, tx)
 }
 
 test withdraw_release() {

@@ -1,12 +1,14 @@
 //// Escrow of ticket payments (spec/carrot.md §7.6): one UTxO per primary
 //// sale, released in batches through the withdraw-zero pattern [D-13] or
-//// refunded when the event is cancelled (L2.9).
+//// refunded, one by one, to whoever holds the ticket when the event is
+//// cancelled [D-2].
 ////
 //// `validators/escrow.ak` is a thin wrapper around the functions here, so that
 //// composition tests can run them next to the other scripts of the same
 //// transaction:
 ////   - `validate_escrow_spend`: each escrow input; `Release` only demands that
 ////     the withdraw-zero from the escrow's own stake credential runs;
+////     `Refund` is checked on each input by itself (`validate_refund`);
 ////   - `validate_escrow_withdraw`: the batch rule, run once per transaction;
 ////   - `validate_escrow_publish`: only the registration of the credential.
 
@@ -21,13 +23,14 @@ use cardano/certificate.{
 use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction,
 }
+use carrot/cip68
 use carrot/fixtures/base.{
-  escrow_script, event_policy, key_output, mock_input, organizer, other_policy,
-  script_output, staff_a, staff_b, stranger,
+  buyer, escrow_script, event_policy, key_output, mock_input, organizer,
+  other_policy, script_output, staff_a, staff_b, stranger,
 }
 use carrot/fixtures/escrow.{
-  distributing_event, escrow_batch, escrow_output, escrow_utxo, price,
-  release_tx,
+  cancelled_event, distributing_event, escrow_batch, escrow_output, escrow_utxo,
+  price, refund_tx, release_tx, wallet_ticket_utxo,
 } as escrow_fixtures
 use carrot/fixtures/event.{staff_list}
 use carrot/types.{
@@ -72,7 +75,7 @@ pub fn release_shares(
 
 /// Entry point of the escrow `spend` handler: dispatches on the redeemer.
 pub fn validate_escrow_spend(
-  _datum: EscrowDatum,
+  datum: EscrowDatum,
   redeemer: EscrowAction,
   own_ref: OutputReference,
   tx: Transaction,
@@ -85,7 +88,35 @@ pub fn validate_escrow_spend(
       expect Script(own_hash) = own_input.output.address.payment_credential
       authorization.is_authorized(Script(own_hash), [], tx.withdrawals)
     }
-    Refund -> fail @"Refund: not implemented (L2.9)"
+    Refund -> validate_refund(datum, own_ref, tx)
+  }
+}
+
+/// `Refund` (§7.6) [D-2]: the refund follows the ticket. The event of
+/// `datum.event_policy` is `Cancelled` (authenticated by `E."EVENT"`) and
+/// some input **other than this escrow UTxO** holds
+/// `datum.event_policy.222(datum.number)`: from the holder's wallet, or the
+/// ticket UTxO spent with `tickets.Withdraw`. The holder builds the tx and
+/// chooses the outputs; nothing is checked on them. Does not depend on the
+/// withdraw handler.
+pub fn validate_refund(
+  datum: EscrowDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let user_token = cip68.user_token_name(datum.number)
+  and {
+    utils.event_ref(tx, datum.event_policy).status == Cancelled,
+    list.any(
+      tx.inputs,
+      fn(input) {
+        input.output_reference != own_ref && assets.quantity_of(
+          input.output.value,
+          datum.event_policy,
+          user_token,
+        ) > 0
+      },
+    ),
   }
 }
 
@@ -207,6 +238,97 @@ test spend_release_with_a_withdrawal_of_another_credential() fail {
     withdrawals: [Pair(Script(other_policy), 0)],
   }
   spend_ok(tx, 0)
+}
+
+// --- spend Refund ----------------------------------------------------------
+// Escrow of ticket 7 of the test event (input `mock_ref(107)`).
+
+fn refund_ok(tx: Transaction) -> Bool {
+  let escrow = escrow_utxo(event_policy, 7, price)
+  expect InlineDatum(raw) = escrow.output.datum
+  expect datum: EscrowDatum = raw
+  validate_escrow_spend(datum, Refund, escrow.output_reference, tx)
+}
+
+fn refund_with(holder: Input, event: EventDatum) -> Transaction {
+  refund_tx([escrow_utxo(event_policy, 7, price), holder], event)
+}
+
+test refund_cancelled_with_the_222_from_a_wallet() {
+  refund_ok(
+    refund_with(wallet_ticket_utxo(500, event_policy, 7), cancelled_event()),
+  )
+}
+
+test refund_event_on_sale() fail {
+  refund_ok(
+    refund_with(
+      wallet_ticket_utxo(500, event_policy, 7),
+      EventDatum { ..cancelled_event(), status: OnSale },
+    ),
+  )
+}
+
+test refund_event_distributing() fail {
+  refund_ok(
+    refund_with(
+      wallet_ticket_utxo(500, event_policy, 7),
+      distributing_event([]),
+    ),
+  )
+}
+
+test refund_222_of_another_number() fail {
+  refund_ok(
+    refund_with(wallet_ticket_utxo(500, event_policy, 8), cancelled_event()),
+  )
+}
+
+test refund_222_of_another_policy() fail {
+  refund_ok(
+    refund_with(wallet_ticket_utxo(500, other_policy, 7), cancelled_event()),
+  )
+}
+
+test refund_without_a_222() fail {
+  refund_ok(
+    refund_with(
+      mock_input(500, key_output(buyer, 2_000_000)),
+      cancelled_event(),
+    ),
+  )
+}
+
+/// The only input holding the 222 is the escrow UTxO itself (anyone can lock
+/// a 222 next to the payment): it must be **another** input.
+test refund_222_only_in_the_escrow_itself() fail {
+  let escrow = escrow_utxo(event_policy, 7, price)
+  let with_222 = Input {
+    ..escrow,
+    output: Output {
+      ..escrow.output,
+      value: escrow.output.value
+        |> assets.add(event_policy, cip68.user_token_name(7), 1),
+    },
+  }
+  let tx = refund_tx([with_222], cancelled_event())
+  expect InlineDatum(raw) = with_222.output.datum
+  expect datum: EscrowDatum = raw
+  validate_escrow_spend(datum, Refund, with_222.output_reference, tx)
+}
+
+/// A `Cancelled` event datum in a reference input without `E."EVENT"`.
+test refund_fake_cancelled_event_without_the_nft() fail {
+  let forged = script_output(
+    base.event_script,
+    assets.from_lovelace(2_000_000),
+    cancelled_event(),
+  )
+  let tx = Transaction {
+    ..refund_with(wallet_ticket_utxo(500, event_policy, 7), cancelled_event()),
+    reference_inputs: [mock_input(901, forged)],
+  }
+  refund_ok(tx)
 }
 
 // --- withdraw Release: happy paths ----------------------------------------

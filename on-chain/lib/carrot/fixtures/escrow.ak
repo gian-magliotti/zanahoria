@@ -1,18 +1,20 @@
 //// Escrow fixtures: escrow UTxOs, a `Distributing` event and a `Release`
 //// transaction (escrow inputs + the withdraw-zero from the escrow's own stake
-//// credential + the event as reference input). Used by `carrot/escrow` and the
-//// composition tests; L2.9 (`Refund`) can reuse `escrow_utxo`.
+//// credential + the event as reference input), and a `Refund` transaction
+//// (escrow input + a 222 holder + a `Cancelled` event as reference input).
+//// Used by `carrot/escrow` and the composition tests.
 
 use aiken/collection/list
 use cardano/address.{Script}
 use cardano/assets
 use cardano/transaction.{Input, Output, Transaction}
+use carrot/cip68.{user_token_name}
 use carrot/fixtures/base.{
-  escrow_script, event_policy, mock_input, mock_tx, script_output,
-  with_event_ref, with_input, with_output,
+  buyer, escrow_script, event_policy, key_output, mock_input, mock_tx,
+  script_output, with_event_ref, with_input, with_output,
 }
 use carrot/fixtures/event.{new_event}
-use carrot/types.{Distributing, EscrowDatum, EventDatum, StaffMember}
+use carrot/types.{Cancelled, Distributing, EscrowDatum, EventDatum, StaffMember}
 
 /// Ticket price of `new_event`, which every primary sale leaves in escrow.
 pub const price: Int = 10_000_000
@@ -70,4 +72,29 @@ pub fn release_tx(
   list.foldl(outputs, with_inputs, fn(output, tx) { tx |> with_output(output) })
     |> with_event_ref(event)
     |> with_escrow_withdrawal
+}
+
+/// The test event after `Cancel` (no staff).
+pub fn cancelled_event() -> EventDatum {
+  EventDatum { ..new_event(100, 1, []), status: Cancelled }
+}
+
+/// A wallet UTxO of `buyer` holding `policy.222(number)`, as input
+/// `mock_ref(index)`.
+pub fn wallet_ticket_utxo(index: Int, policy: ByteArray, number: Int) -> Input {
+  mock_input(
+    index,
+    Output {
+      ..key_output(buyer, 2_000_000),
+      value: assets.from_lovelace(2_000_000)
+        |> assets.add(policy, user_token_name(number), 1),
+    },
+  )
+}
+
+/// A `Refund` transaction: spends `inputs` (the escrow and whatever holds the
+/// 222) and references `event`. No withdrawal: `Refund` only runs the spend.
+pub fn refund_tx(inputs: List<Input>, event: EventDatum) -> Transaction {
+  list.foldl(inputs, mock_tx(), fn(input, tx) { tx |> with_input(input) })
+    |> with_event_ref(event)
 }
