@@ -10,8 +10,9 @@ export default function Home() {
   return (
     <>
       <Hero />
-      <div className="row between">
+      <div className="row between" id="events" style={{ scrollMarginTop: 90 }}>
         <h2>Upcoming events</h2>
+        {data && data.length > 0 && <span className="small muted">{data.length} on sale or coming up</span>}
       </div>
       <Notice kind="error">{error}</Notice>
       {loading && !data ? (

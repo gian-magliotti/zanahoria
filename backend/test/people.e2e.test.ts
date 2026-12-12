@@ -46,7 +46,7 @@ describe("staff invite links", () => {
     const { body } = await org.post("/invites").send({ role: "Door" }).expect(201);
     expect(body.token).toMatch(/^[A-Za-z0-9_-]{20,}$/);
     const view = await t.http.get(`/invites/${body.token}`).expect(200);
-    expect(view.body).toMatchObject({ role: "Door", status: "pending" });
+    expect(view.body).toMatchObject({ role: "Door", status: "pending", inviterPkh: ORG });
     expect(view.body.walletPkh).toBeUndefined();
   });
 

@@ -60,6 +60,7 @@ export const http = {
   event: (policy: string) => call<api.EventDto>("GET", `/events/${policy}`),
   myEvents: () => call<{ organizing: api.EventDto[]; staffing: api.EventDto[] }>("GET", "/events/mine"),
   registerEvent: (body: api.RegisterEventRequest) => call<api.EventDto>("POST", "/events", body),
+  uploadEventImage: (policy: string, body: api.UploadEventImageRequest) => call<api.EventDto>("PUT", `/events/${policy}/image`, body),
   putStaff: (policy: string, pkh: string, body: api.PutStaffProfileRequest) =>
     call<api.EventDto>("PUT", `/events/${policy}/staff/${pkh}`, body),
   staffMe: (policy: string) => call<api.StaffViewDto>("GET", `/events/${policy}/staff/me`),

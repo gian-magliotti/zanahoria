@@ -81,9 +81,12 @@ function Manage() {
           <Link className="btn" href={`/events/${policy}`}>
             Public page
           </Link>
-          <Link className="btn mustard" href={`/staff/${policy}`}>
-            Door app
-          </Link>
+          {/* The door and bar app only work for active staff; most organizers aren't. */}
+          {e.staff.some((s) => s.active && s.pkh === me.walletPkh) && (
+            <Link className="btn mustard" href={`/staff/${policy}`}>
+              Staff app
+            </Link>
+          )}
         </div>
       </div>
       <div className="stats">

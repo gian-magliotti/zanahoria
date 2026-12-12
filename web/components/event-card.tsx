@@ -4,11 +4,16 @@ import { ada, date } from "@/lib/format";
 import { EventArt } from "./art";
 import { Progress, StatusBadge } from "./ui";
 
-export function EventCard({ event, href }: { event: api.EventDto; href?: string }) {
+export function EventCard({ event, href, cta }: { event: api.EventDto; href?: string; cta?: string }) {
   return (
     <Link href={href ?? `/events/${event.eventPolicy}`} className="card event-card">
       <div className="art">
-        <EventArt seed={event.eventPolicy} />
+        {event.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={event.imageUrl} alt="" className="event-photo" />
+        ) : (
+          <EventArt seed={event.eventPolicy} />
+        )}
       </div>
       <div className="body">
         <div className="row between">
@@ -28,6 +33,7 @@ export function EventCard({ event, href }: { event: api.EventDto; href?: string 
             </span>
           </>
         )}
+        {cta && <span className="btn mustard block" style={{ marginTop: 6 }}>{cta}</span>}
       </div>
     </Link>
   );

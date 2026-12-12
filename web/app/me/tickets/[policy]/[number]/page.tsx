@@ -133,7 +133,7 @@ function TicketDetail() {
             <TitleWithInfo
               title="Redeem vouchers"
               items={[
-                { term: "How", text: "Show the QR to the bar staff. They scan it, the request shows up here and you approve it. Then they confirm it and serve you." },
+                { term: "How", text: "Show the QR to the staff. They scan it, the request shows up here and you approve it. Then they confirm it and give you what the voucher is for." },
                 { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
               ]}
             />
@@ -178,7 +178,7 @@ function TicketDetail() {
 }
 
 /**
- * The guest shows a QR; the bartender scans it from the staff app; the request
+ * The guest shows a QR; the staff member scans it from the staff app; the request
  * shows up here and the guest approves it (signs the Redeem tx). Then the
  * bartender co-signs and submits.
  */
@@ -214,7 +214,7 @@ function RedeemVouchers({
     return s?.displayName ? `${s.displayName}${s.role ? ` (${s.role})` : ""}` : short(pkh);
   };
 
-  // When the bartender submits, the request leaves the open list.
+  // When the staff member submits, the request leaves the open list.
   useEffect(() => {
     if (watching && open.data && !open.data.some((r) => r.id === watching)) {
       setWatching(null);
@@ -261,14 +261,14 @@ function RedeemVouchers({
           </div>
         </div>
       ) : inFlight ? (
-        <div className="scan-result yellow">Approved. The bartender is confirming…</div>
+        <div className="scan-result yellow">Approved. The staff is confirming…</div>
       ) : showing ? (
         <>
           <TicketQr
             policy={policy}
             number={number}
             wrap={(qr) => api.redeemCode(amount, qr)}
-            hint={`Let the bartender scan it to redeem ${amount} voucher(s).`}
+            hint={`Let the staff scan it to redeem ${amount} voucher(s).`}
           />
           <button className="btn" onClick={() => setShowing(false)}>
             Back
@@ -288,7 +288,7 @@ function RedeemVouchers({
               setShowing(true);
             }}
           >
-            Show code to the bartender
+            Show code to the staff
           </button>
         </>
       )}

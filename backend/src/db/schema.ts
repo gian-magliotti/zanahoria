@@ -119,3 +119,11 @@ export const staffInvites = pgTable("staff_invites", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const eventImages = pgTable("event_images", {
+  eventPolicy: text("event_policy").primaryKey(),
+  contentType: text("content_type").notNull(),
+  /** Base64 of the image bytes. */
+  data: text("data").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
