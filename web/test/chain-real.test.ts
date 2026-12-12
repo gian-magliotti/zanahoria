@@ -32,14 +32,22 @@ describe("real browser chain client (L4.12)", () => {
     expect(await applyWalletSignature("84a40080018002000300a0f5f6", fullTx)).toBe(fullTx);
   });
 
-  it("rejects blockfrost mode without a project id", async () => {
-    await expect(
-      initRealBrowserClient({
-        deployment: SAMPLE_DEPLOYMENT,
-        providerKind: "blockfrost",
-        blockfrostProjectId: "",
-      }),
-    ).rejects.toThrow(/NEXT_PUBLIC_BLOCKFROST_PROJECT_ID/);
+  it.each(["koios", "blockfrost"] as const)("reads the chain through our API when it uses %s", async (providerKind) => {
+    const { createBlockfrostProvider, createCarrotProvider, hasBundledBlueprint } = await import("zanahoria-off-chain");
+    if (!hasBundledBlueprint()) return;
+    const proto = Object.getPrototypeOf(
+      providerKind === "koios"
+        ? createCarrotProvider({ kind: "koios", network: "preprod", token: "" })
+        : createBlockfrostProvider("http://x"),
+    );
+    const asked: string[] = [];
+    vi.spyOn(proto, "fetchAddressUTxOs").mockImplementation(async function (this: unknown) {
+      asked.push((this as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL);
+      return [];
+    });
+    const client = await initRealBrowserClient({ deployment: SAMPLE_DEPLOYMENT, providerKind, network: "preprod" });
+    await client.listEvents();
+    expect(asked[0]).toBe("http://localhost:3000/api/chain/provider");
   });
 
   it("constructs a real Koios CarrotClient (or throws BlueprintMissingError when plutus.json is absent)", async () => {
@@ -60,7 +68,6 @@ describe("real browser chain client (L4.12)", () => {
       deployment: SAMPLE_DEPLOYMENT,
       providerKind: "koios",
       network: "preprod",
-      koiosApiKey: "test-koios-jwt",
     });
     expect(typeof client.getPlatformConfig).toBe("function");
     expect(typeof client.buyTicket).toBe("function");

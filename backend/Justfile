@@ -23,5 +23,9 @@ test: _install
 dev: build
     PGLITE_DIR="${PGLITE_DIR:-.data/pglite}" CARROT_SEED_DEMO="${CARROT_SEED_DEMO:-1}" node dist/main.js
 
+# Creates the demo events on CARDANO_NETWORK with the wallet of off-chain/.env (src/create-demo-events.ts).
+demo-events *staff: build
+    @node dist/create-demo-events.js {{staff}}
+
 clean:
     @rm -rf node_modules dist .data

@@ -1,12 +1,13 @@
 // Provides the CarrotClient (DI, L4.4): L3's in-memory mock (CARROT_CHAIN=mock)
 // or L3's real client (CARROT_CHAIN=real, see real-client.ts).
-import { Global, Module, type Provider } from "@nestjs/common";
+import { Global, Logger, Module, type Provider } from "@nestjs/common";
 import { createMockCarrotClient, type MockCarrotClient } from "zanahoria-off-chain";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
-import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE } from "../tokens.js";
+import { CARROT_CLIENT, CHAIN_PROVIDER, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE } from "../tokens.js";
 import { ChainController } from "./chain.controller.js";
-import { createRealClient, realClientOptions } from "./real-client.js";
+import { ProviderController } from "./provider.controller.js";
+import { createRealClient, pickProvider, type ProviderUpstream, realClientOptions } from "./real-client.js";
 import { MockChainLog, type TicketEventSource } from "./ticket-events.js";
 
 export const MOCK_ADMIN = Symbol("MOCK_ADMIN");
@@ -35,12 +36,24 @@ export function chainProviders(over: ChainOverrides = {}): Provider[] {
       },
     },
     {
+      provide: CHAIN_PROVIDER,
+      inject: [CONFIG],
+      useFactory: async (cfg: AppConfig): Promise<ProviderUpstream | null> => {
+        const opts = realClientOptions(process.env, cfg.network);
+        if (over.client || cfg.chain !== "real" || opts.indexerUrl) return null;
+        const log = new Logger("ChainProvider");
+        const picked = await pickProvider(opts, (m) => log.warn(m));
+        log.log(`reading ${cfg.network} from ${picked.name}`);
+        return picked;
+      },
+    },
+    {
       provide: CARROT_CLIENT,
-      inject: [CONFIG, MOCK_ADMIN, MOCK_LOG],
-      useFactory: async (cfg: AppConfig, mock: MockCarrotClient | null, log: MockChainLog | null): Promise<CarrotClient> => {
+      inject: [CONFIG, MOCK_ADMIN, MOCK_LOG, CHAIN_PROVIDER],
+      useFactory: async (cfg: AppConfig, mock: MockCarrotClient | null, log: MockChainLog | null, provider: ProviderUpstream | null): Promise<CarrotClient> => {
         if (over.client) return over.client;
         // Real chain (L4.12): L3's client, built in real-client.ts.
-        if (cfg.chain === "real") return createRealClient(realClientOptions(process.env, cfg.network));
+        if (cfg.chain === "real") return createRealClient(realClientOptions(process.env, cfg.network), provider);
         return log && mock ? log.wrap(mock) : mock!;
       },
     },
@@ -59,7 +72,7 @@ export class ChainModule {
     const providers = chainProviders(over);
     return {
       module: ChainModule,
-      controllers: [ChainController],
+      controllers: [ChainController, ProviderController],
       providers,
       exports: [CARROT_CLIENT, TICKET_EVENT_SOURCE, MOCK_ADMIN],
     };
