@@ -60,6 +60,17 @@ describe.runIf(canRun)("createEvent devnet integration (L3.7)", () => {
         },
       });
 
+      // The rest of this test never spends from escrow, ticket_reference or
+      // event, so a wrong hash for them would go unnoticed: check them here.
+      for (const [key, title] of [
+        ["escrow", "escrow.escrow.spend"],
+        ["ticketReference", "ticket_reference.ticket_reference.spend"],
+        ["event", "event.event.spend"],
+      ] as const) {
+        const v = bundledBlueprint!.validators.find((x) => x.title === title);
+        expect(scripts[key].hash).toBe(v?.hash);
+      }
+
       const now = await chainTime(provider);
       const baseInput: CreateEventInput = {
         organizer: pubKeyHash,

@@ -1,9 +1,15 @@
 import { SETTINGS_TOKEN_NAME, settingsTypedScript } from "@contracts-library/meshjs";
-import { deserializeAddress } from "@meshsdk/core";
+import { applyParamsToScript, builtinByteString, deserializeAddress, resolveScriptHash } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 import { BlueprintMissingError } from "zanahoria-shared/domain";
 
-import { type Blueprint, bundledBlueprint, hasBundledBlueprint } from "./blueprint.js";
+import {
+  type Blueprint,
+  bundledBlueprint,
+  findValidator,
+  hasBundledBlueprint,
+  LANGUAGE_VERSION,
+} from "./blueprint.js";
 import { type CarrotDeployment } from "./deployment.js";
 import {
   assertBlueprintContract,
@@ -173,4 +179,65 @@ describe("Carrot script registry (L3.3)", () => {
       expect(resolved.lot.hash).toMatch(/^[0-9a-f]{56}$/);
     },
   );
+
+  describe.runIf(hasBundledBlueprint())("hashes against the real blueprint", () => {
+    const blueprintHash = (title: string): string => {
+      const v = bundledBlueprint!.validators.find((x) => x.title === title);
+      if (!v || typeof v.hash !== "string") throw new Error(`no hash for ${title}`);
+      return v.hash;
+    };
+
+    it.each([
+      ["escrow", "escrow.escrow.spend"],
+      ["ticketReference", "ticket_reference.ticket_reference.spend"],
+      ["event", "event.event.spend"],
+    ] as const)(
+      "parameterless %s resolves to the blueprint hash and its address",
+      (key, title) => {
+        for (const networkId of [0, 1] as const) {
+          const resolved = resolveBundledScripts(makeDeployment(networkId))[key];
+          expect(resolved.hash).toBe(blueprintHash(title));
+          // The code witnesses, reference scripts and certificates carry
+          // hashes to the same script.
+          expect(resolveScriptHash(resolved.code, LANGUAGE_VERSION)).toBe(resolved.hash);
+          expect(deserializeAddress(resolved.address).scriptHash).toBe(resolved.hash);
+        }
+      },
+    );
+
+    it("parameterizes lot with the blueprint hashes of ticket_reference and escrow", () => {
+      const dep = makeDeployment(0);
+      const scripts = resolveBundledScripts(dep);
+      const expectedLot = applyParamsToScript(
+        findValidator(bundledBlueprint!, "lot.spend"),
+        [
+          builtinByteString(scripts.settingsRef.policyId),
+          builtinByteString(scripts.settingsRef.tokenName),
+          builtinByteString(scripts.tickets.hash),
+          builtinByteString(blueprintHash("ticket_reference.ticket_reference.spend")),
+          builtinByteString(blueprintHash("escrow.escrow.spend")),
+        ],
+        "JSON",
+      );
+      expect(scripts.lot.hash).toBe(resolveScriptHash(expectedLot, LANGUAGE_VERSION));
+      expect(resolveScriptHash(scripts.lot.code, LANGUAGE_VERSION)).toBe(scripts.lot.hash);
+    });
+
+    it("parameterizes event_policy with the blueprint hash of event", () => {
+      const scripts = resolveBundledScripts(makeDeployment(0));
+      const seed = { txHash: "cc".repeat(32), outputIndex: 0 };
+      const expected = applyParamsToScript(
+        findValidator(bundledBlueprint!, "event_policy.mint"),
+        [
+          { constructor: 0, fields: [{ bytes: seed.txHash }, { int: seed.outputIndex }] },
+          builtinByteString(blueprintHash("event.event.spend")),
+          builtinByteString(scripts.lot.hash),
+        ],
+        "JSON",
+      );
+      expect(scripts.eventPolicyFor(seed).policyId).toBe(
+        resolveScriptHash(expected, LANGUAGE_VERSION),
+      );
+    });
+  });
 });
