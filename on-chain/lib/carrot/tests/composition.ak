@@ -527,6 +527,7 @@ fn resale_tx(inputs: List<Input>, outputs: List<Output>) -> Transaction {
   Transaction { ..placeholder, inputs, outputs }
     |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
     |> with_settings(sample_config())
+    |> with_event_ref(new_event(100, 1, []))
 }
 
 fn buy_ok(index: Int, n: Int, price: Int, t: Transaction) -> Bool {
@@ -1173,5 +1174,32 @@ test refund_after_resale_goes_to_the_new_owner() {
     validate_withdraw(datum, out_ref(0), by_new_owner),
     !refund_passes(by_seller),
     !validate_withdraw(datum, out_ref(0), by_seller_with_ticket),
+  }
+}
+
+/// L2.10 regression (L2.9 finding): the event is cancelled while `stranger`
+/// still lists ticket 24 at 5 ADA. A bot buys it and, in the same tx, claims
+/// the 10 ADA refund of its primary sale: the seller would lose the
+/// difference. `Refund` passes on its own (it follows the 222, D-2), but
+/// `BuyResale` requires the event `OnSale`, so the tx is rejected.
+test buy_resale_and_refund_with_the_event_cancelled_is_rejected() {
+  let t = Transaction {
+    ..resale_tx(
+      [resale_utxo(0, 24, 5_000_000), escrow_utxo(policy_e, 24, 10_000_000)],
+      [
+        sold_next(24, 5_000_000),
+        paid(stranger, 5_000_000),
+        paid(holder, 500_000),
+        paid(platform_pkh, 100_000),
+        paid(buyer, 10_000_000),
+      ],
+    ),
+    reference_inputs: [],
+  }
+    |> with_settings(sample_config())
+    |> with_event_ref(escrow_fixtures.cancelled_event())
+  and {
+    refund_passes(t),
+    !buy_ok(0, 24, 5_000_000, t),
   }
 }

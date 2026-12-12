@@ -194,7 +194,10 @@ pub fn resale_fees(datum: TicketDatum, config: PlatformConfig) -> (Int, Int) {
 /// `listed = None` and every other field unchanged. Payments, aggregated per
 /// PKH (a total of 0 needs no output): the seller (`d.owner`) gets `price`,
 /// the organizer and the platform their `resale_fees`. The platform is not
-/// paused [D-5]. `buyer` does not sign: whoever pays chooses the new owner.
+/// paused [D-5]. The event (`event_ref`, authenticated by `E."EVENT"`) is
+/// `OnSale`: once it is cancelled, a listed ticket cannot be bought for less
+/// than the refund it now carries (D-2) and refunded in the same tx (L2.10).
+/// `buyer` does not sign: whoever pays chooses the new owner.
 pub fn validate_buy_resale(
   settings_policy: PolicyId,
   settings_name: AssetName,
@@ -210,6 +213,7 @@ pub fn validate_buy_resale(
       let (continuation, new_datum) = ticket_continuation(datum, own, tx)
       and {
         utils.before(tx.validity_range, datum.resale_close),
+        utils.event_ref(tx, datum.event_policy).status == OnSale,
         single_ticket_input(own, tx),
         same_tokens(own, continuation),
         new_datum == TicketDatum { ..datum, owner: new_owner, listed: None },
@@ -401,8 +405,17 @@ fn without_signers(tx: Transaction) -> Transaction {
   Transaction { ..tx, extra_signatories: [] }
 }
 
+/// Drops the Settings UTxO, keeping the other reference inputs (the event).
 fn without_settings(tx: Transaction) -> Transaction {
-  Transaction { ..tx, reference_inputs: [] }
+  Transaction {
+    ..tx,
+    reference_inputs: list.filter(
+      tx.reference_inputs,
+      fn(input) {
+        assets.quantity_of(input.output.value, settings_policy, settings_name) == 0
+      },
+    ),
+  }
 }
 
 fn paused_settings(tx: Transaction) -> Transaction {
@@ -973,6 +986,7 @@ fn resale_tx_paying(
     |> pay(config.platform_pkh, to_platform)
     |> with_validity(Some(event_date - 3_600_000), Some(event_date - 1))
     |> with_settings(config)
+    |> with_event_ref(new_event(100, 1, []))
 }
 
 /// Exact payments for `datum` (listed) under `config`.
@@ -1188,6 +1202,69 @@ test buy_resale_paused() {
 test buy_resale_without_settings() fail {
   let datum = resale_ticket(11_000_000)
   run_buy(datum, resale_tx(datum) |> without_settings)
+}
+
+// L2.10: `BuyResale` requires the event `OnSale`. Once it is cancelled, a
+// listed ticket carries a refund of `original_price` (D-2), so a bot could
+// buy it below that and claim the refund in the same tx.
+
+/// The resale tx of `resale_ticket(11 ADA)` with Settings and `refs` as the
+/// only other reference inputs.
+fn buy_with_event_refs(refs: List<transaction.Input>) -> Bool {
+  let datum = resale_ticket(11_000_000)
+  let tx = Transaction {
+    ..resale_tx(datum),
+    reference_inputs: [base.settings_input(sample_config()), ..refs],
+  }
+  run_buy(datum, tx)
+}
+
+fn event_in(status: types.EventStatus) -> EventDatum {
+  EventDatum { ..new_event(100, 1, []), status }
+}
+
+test buy_resale_event_on_sale() {
+  buy_with_event_refs([base.event_ref_input(event_in(OnSale))])
+}
+
+test buy_resale_event_cancelled() {
+  !buy_with_event_refs([base.event_ref_input(event_in(Cancelled))])
+}
+
+test buy_resale_event_distributing() {
+  !buy_with_event_refs([base.event_ref_input(event_in(Distributing))])
+}
+
+test buy_resale_without_event_ref() fail {
+  buy_with_event_refs([])
+}
+
+/// An `OnSale` event datum without `E.EVENT` does not count.
+test buy_resale_event_ref_without_the_nft() fail {
+  buy_with_event_refs(
+    [
+      mock_input(
+        901,
+        script_output(
+          base.event_script,
+          assets.from_lovelace(2_000_000),
+          event_in(OnSale),
+        ),
+      ),
+    ],
+  )
+}
+
+/// A fake `OnSale` event of another policy next to the real, cancelled one.
+test buy_resale_fake_event_next_to_the_cancelled_one() {
+  !buy_with_event_refs(
+    [
+      base.event_ref_input(
+        EventDatum { ..event_in(OnSale), event_policy: other_policy },
+      ),
+      base.event_ref_input(event_in(Cancelled)),
+    ],
+  )
 }
 
 test buy_resale_seller_short_by_one() {

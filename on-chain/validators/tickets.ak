@@ -117,6 +117,7 @@ test spend_buy_resale() {
       ],
     ),
   }
+    |> with_event_ref(new_event(100, 1, []))
   tickets.spend(
     settings_policy,
     settings_name,

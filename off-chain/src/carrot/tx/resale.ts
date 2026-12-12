@@ -12,6 +12,9 @@ import {
   validity,
 } from "@meshsdk/core";
 import {
+  EVENT_TOKEN_NAME,
+  type EventDatum,
+  EventNotFoundError,
   InvalidEventStateError,
   type Lovelace,
   type Party,
@@ -33,6 +36,7 @@ import {
   LANGUAGE_VERSION,
 } from "../blueprint.js";
 import {
+  decodeEventDatum,
   decodeTicketDatum,
   ticketActionToData,
   ticketDatumToData,
@@ -155,6 +159,8 @@ export function buildUnlistTicketParts(input: {
 
 /**
  * Build parts for `tickets.BuyResale` (spec §7.4, D-4, D-5):
+ *   - The event UTxO is a reference input and must be `OnSale` (L2.10): once
+ *     cancelled, a listed ticket cannot be bought (it carries a refund, D-2).
  *   - Aggregated payments to seller (`price`), organizer (`originalPrice * resaleFee / BP`),
  *     and platform (`originalPrice * config.resaleFeeBp / BP`).
  *   - Supports price = 0n (transfer).
@@ -165,6 +171,8 @@ export function buildBuyResaleParts(input: {
   ticketUtxo: UTxO;
   settingsUtxo: UTxO;
   config: PlatformConfig;
+  event: EventDatum;
+  eventUtxo: UTxO;
   buyer: Party;
   sellerAddress: string;
   organizerAddress: string;
@@ -174,10 +182,18 @@ export function buildBuyResaleParts(input: {
   ticketsReferenceScript?: OutRef;
   protocolParams?: MinUtxoParams;
 }): { parts: TxPart[]; nextTicketDatum: TicketDatum; quote: ResaleQuote } {
-  const { ticket, config, buyer, now } = input;
+  const { ticket, config, event, buyer, now } = input;
   if (config.paused) throw new PlatformPausedError();
   if (ticket.listed === null) {
     throw new TicketNotListedError(ticket.eventPolicy, ticket.number);
+  }
+  if (event.eventPolicy !== ticket.eventPolicy) {
+    throw new ValidationError("Event UTxO belongs to another event.");
+  }
+  if (event.status !== "OnSale") {
+    throw new InvalidEventStateError(
+      `Event ${event.eventPolicy} is ${event.status}, not OnSale.`,
+    );
   }
   if (now >= ticket.resaleClose) {
     throw new InvalidEventStateError("Resale window has closed.");
@@ -233,6 +249,7 @@ export function buildBuyResaleParts(input: {
       label: "ticket",
     }),
     referenceInput({ utxo: input.settingsUtxo, label: "settings" }),
+    referenceInput({ utxo: input.eventUtxo, label: "event" }),
     output({
       address: input.scripts.tickets.address,
       value: utxoToValue(input.ticketUtxo),
@@ -244,6 +261,20 @@ export function buildBuyResaleParts(input: {
   ];
 
   return { parts, nextTicketDatum, quote };
+}
+
+async function fetchEventUtxo(
+  provider: ChainProvider,
+  scripts: ResolvedScripts,
+  eventPolicy: PolicyId,
+): Promise<{ eventUtxo: UTxO; event: EventDatum }> {
+  const utxos = await provider.fetchAddressUTxOs(
+    scripts.event.address,
+    eventPolicy + EVENT_TOKEN_NAME,
+  );
+  const eventUtxo = utxos.find((u) => u.output.plutusData !== undefined);
+  if (!eventUtxo) throw new EventNotFoundError(eventPolicy);
+  return { eventUtxo, event: decodeEventDatum(eventUtxo.output.plutusData!) };
 }
 
 async function fetchTicketUtxo(
@@ -334,10 +365,12 @@ export async function buildBuyResaleTx(input: {
   ticketsReferenceScript?: OutRef;
   now?: number;
 }): Promise<{ built: BuiltTx; quote: ResaleQuote }> {
-  const [{ ticketUtxo, ticket }, settingsUtxo] = await Promise.all([
-    fetchTicketUtxo(input.provider, input.scripts, input.eventPolicy, input.number),
-    findSettingsUtxo(input.provider, input.scripts.settingsRef),
-  ]);
+  const [{ ticketUtxo, ticket }, settingsUtxo, { eventUtxo, event }] =
+    await Promise.all([
+      fetchTicketUtxo(input.provider, input.scripts, input.eventPolicy, input.number),
+      findSettingsUtxo(input.provider, input.scripts.settingsRef),
+      fetchEventUtxo(input.provider, input.scripts, input.eventPolicy),
+    ]);
   if (!settingsUtxo) throw new ValidationError("Settings UTxO not found.");
   const { state } = decodePlatformSettingsDatum(settingsUtxo.output.plutusData!);
   const now = input.now ?? (await chainTime(input.provider));
@@ -346,6 +379,8 @@ export async function buildBuyResaleTx(input: {
     ticketUtxo,
     settingsUtxo,
     config: state.current,
+    event,
+    eventUtxo,
     buyer: input.buyer,
     sellerAddress: input.sellerAddress,
     organizerAddress: input.organizerAddress,
