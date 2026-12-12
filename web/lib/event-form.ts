@@ -1,6 +1,15 @@
 // Create-event form → CreateEventInput, validated with the same Zod schema the
 // SDK uses (spec §7.1), so errors show while typing.
-import { createEventInputSchema, type CreateEventInput, DEFAULT_MAX_LOTS, MAX_LOTS, MIN_TICKET_PRICE } from "zanahoria-shared";
+import {
+  api,
+  createEventInputSchema,
+  type CreateEventInput,
+  DEFAULT_MAX_LOTS,
+  MAX_LOTS,
+  MAX_VOUCHER_CODE_BYTES,
+  MAX_VOUCHER_CODES,
+  MIN_TICKET_PRICE,
+} from "zanahoria-shared";
 
 /** Lots used when the organizer leaves it blank (L3 caps it at DEFAULT_MAX_LOTS). */
 export const defaultLotCount = (maxTickets: number): number => Math.min(maxTickets, DEFAULT_MAX_LOTS);
@@ -30,6 +39,8 @@ export interface EventForm {
   maxTickets: string;
   lotCount: string; // blank = default
   vouchersPerTicket: string;
+  /** Comma-separated voucher labels (e.g. "DRINK, DRINK, MERCH"), round-robin (L2.12). */
+  voucherCodes: string;
   resaleFeePercent: string;
   resaleCapPercent: string;
   eventDate: string; // YYYY-MM-DD, read as 00:00 local time
@@ -46,6 +57,7 @@ export const emptyForm = (): EventForm => ({
   maxTickets: "100",
   lotCount: "",
   vouchersPerTicket: "1",
+  voucherCodes: "DRINK",
   resaleFeePercent: "5",
   resaleCapPercent: "20",
   eventDate: "",
@@ -89,6 +101,28 @@ export function toInput(
   if (isError(maxTickets)) errors.maxTickets = maxTickets.error;
   const vouchers = parseWhole(f.vouchersPerTicket, { min: 0 });
   if (isError(vouchers)) errors.vouchersPerTicket = vouchers.error;
+
+  const voucherHexCodes: string[] = [];
+  if (!isError(vouchers) && vouchers.value > 0) {
+    const labels = (f.voucherCodes ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (labels.length === 0) {
+      errors.voucherCodes = "Add at least one voucher type (e.g. DRINK)";
+    } else if (labels.length > MAX_VOUCHER_CODES) {
+      errors.voucherCodes = `Use at most ${MAX_VOUCHER_CODES} voucher types`;
+    } else {
+      for (const label of labels) {
+        const hex = api.encodeVoucherCode(label);
+        if (hex.length / 2 > MAX_VOUCHER_CODE_BYTES) {
+          errors.voucherCodes = `Each voucher type must be at most ${MAX_VOUCHER_CODE_BYTES} characters`;
+          break;
+        }
+        voucherHexCodes.push(hex);
+      }
+    }
+  }
 
   const maxLots = isError(maxTickets) ? MAX_LOTS : Math.min(maxTickets.value, MAX_LOTS);
   let lotCount: number | undefined;
@@ -140,6 +174,7 @@ export function toInput(
     maxTickets: (maxTickets as { value: number }).value,
     lotCount,
     vouchersPerTicket: (vouchers as { value: number }).value,
+    vouchers: voucherHexCodes,
     staff,
     eventDate,
     distributionDate,

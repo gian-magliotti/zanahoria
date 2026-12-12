@@ -21,6 +21,7 @@ const event: api.EventDto = {
   maxTickets: 120,
   soldCount: 30,
   vouchersPerTicket: 2,
+  vouchers: [],
   resaleFee: 500,
   maxResaleSurcharge: 2000,
   eventDate: Date.UTC(2026, 11, 20, 23),

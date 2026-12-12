@@ -98,11 +98,17 @@ function TicketDetail() {
         badges={
           <>
             <StatusBadge status={eventStatus} />
-            {t.vouchersRemaining > 0 && (
-              <span className="badge">
-                {t.vouchersRemaining} voucher{t.vouchersRemaining === 1 ? "" : "s"}
-              </span>
-            )}
+            {t.vouchers.length > 0
+              ? t.vouchers.map((v) => (
+                  <span key={v.code} className="badge">
+                    {v.amount} × {api.decodeVoucherLabel(v.code)}
+                  </span>
+                ))
+              : t.vouchersRemaining > 0 && (
+                  <span className="badge">
+                    {t.vouchersRemaining} voucher{t.vouchersRemaining === 1 ? "" : "s"}
+                  </span>
+                )}
             {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
           </>
         }
@@ -183,7 +189,14 @@ function TicketDetail() {
               { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
             ]}
           />
-          <RedeemVouchers policy={policy} number={number} left={t.vouchersRemaining} staff={e?.staff ?? []} onRedeemed={ticket.reload} />
+          <RedeemVouchers
+            policy={policy}
+            number={number}
+            left={t.vouchersRemaining}
+            vouchers={t.vouchers}
+            staff={e?.staff ?? []}
+            onRedeemed={ticket.reload}
+          />
         </div>
       )}
 
@@ -270,21 +283,32 @@ function RedeemVouchers({
   policy,
   number,
   left,
+  vouchers,
   staff,
   onRedeemed,
 }: {
   policy: string;
   number: number;
   left: number;
+  vouchers: { code: string; amount: number }[];
   staff: api.StaffMemberDto[];
   onRedeemed: () => void;
 }) {
   const wallet = useWallet();
+  const [selectedCode, setSelectedCode] = useState<string>(vouchers[0]?.code ?? "");
+  const selected = vouchers.find((v) => v.code === selectedCode) ?? vouchers[0];
+  const maxForType = selected ? selected.amount : left;
   const [amount, setAmount] = useState(1);
   const [showing, setShowing] = useState(false);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
   const [watching, setWatching] = useState<string | null>(null);
   const act = useAction();
+
+  useEffect(() => {
+    if (selected && selected.code !== selectedCode) setSelectedCode(selected.code);
+    if (amount > maxForType && maxForType > 0) setAmount(maxForType);
+  }, [selected, selectedCode, amount, maxForType]);
+
   const open = useLoad(
     () => http.ticketRedemptions(policy, number),
     [policy, number],
@@ -297,6 +321,7 @@ function RedeemVouchers({
     const s = staff.find((x) => x.pkh === pkh);
     return s?.displayName ? `${s.displayName}${s.role ? ` (${s.role})` : ""}` : short(pkh);
   };
+  const labelOf = (code: string | null | undefined) => (code ? api.decodeVoucherLabel(code) : "voucher(s)");
 
   // When the staff member submits, the request leaves the open list.
   useEffect(() => {
@@ -310,7 +335,7 @@ function RedeemVouchers({
 
   async function approve(r: api.RedemptionDto) {
     await act.run(async () => {
-      const plan = await chain.buildRedeem(policy, number, r.amount, r.staffPkh);
+      const plan = await chain.buildRedeem(policy, number, r.amount, r.staffPkh, r.voucherCode ?? undefined);
       const unsignedTx = await wallet.signPartial(plan.unsignedTxHex);
       await http.signRedemption(r.id, { unsignedTx });
       setWatching(r.id);
@@ -333,7 +358,7 @@ function RedeemVouchers({
       {asking ? (
         <div className="stack">
           <div className="scan-result yellow">
-            {nameOf(asking.staffPkh)} wants to redeem {asking.amount} voucher(s)
+            {nameOf(asking.staffPkh)} wants to redeem {asking.amount} {asking.voucherCode ? `× ${labelOf(asking.voucherCode)}` : "voucher(s)"}
           </div>
           <div className="row">
             <button className="btn primary" disabled={act.busy} onClick={() => void approve(asking)}>
@@ -351,8 +376,8 @@ function RedeemVouchers({
           <TicketQr
             policy={policy}
             number={number}
-            wrap={(qr) => api.redeemCode(amount, qr)}
-            hint={`Let the staff scan it to redeem ${amount} voucher(s).`}
+            wrap={(qr) => api.redeemCode(amount, qr, selected?.code)}
+            hint={`Let the staff scan it to redeem ${amount} ${selected ? `× ${labelOf(selected.code)}` : "voucher(s)"}.`}
           />
           <button className="btn" onClick={() => setShowing(false)}>
             Back
@@ -360,13 +385,25 @@ function RedeemVouchers({
         </>
       ) : (
         <>
+          {vouchers.length > 1 && (
+            <label>
+              Voucher type
+              <select value={selected?.code ?? ""} onChange={(ev) => setSelectedCode(ev.target.value)}>
+                {vouchers.map((v) => (
+                  <option key={v.code} value={v.code}>
+                    {api.decodeVoucherLabel(v.code)} ({v.amount} left)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
-            Vouchers to redeem ({left} left)
-            <input type="number" min={1} max={left} value={amount} onChange={(ev) => setAmount(Number(ev.target.value))} />
+            {selected ? `${labelOf(selected.code)} to redeem (${maxForType} left)` : `Vouchers to redeem (${left} left)`}
+            <input type="number" min={1} max={maxForType} value={amount} onChange={(ev) => setAmount(Number(ev.target.value))} />
           </label>
           <button
             className="btn mustard"
-            disabled={amount < 1 || amount > left}
+            disabled={amount < 1 || amount > maxForType}
             onClick={() => {
               setDoneMsg(null);
               setShowing(true);

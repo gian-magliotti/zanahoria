@@ -128,8 +128,17 @@ describe("redemption by scanning the guest's QR", () => {
 });
 
 describe("redeem code format", () => {
-  it("round-trips and rejects anything else", () => {
-    expect(api.parseRedeemCode(api.redeemCode(2, "eyJhYmMi"))).toEqual({ amount: 2, ticketQr: "eyJhYmMi" });
+  it("round-trips legacy and typed codes and rejects anything else", () => {
+    expect(api.parseRedeemCode(api.redeemCode(2, "eyJhYmMi"))).toEqual({
+      amount: 2,
+      voucherCode: null,
+      ticketQr: "eyJhYmMi",
+    });
+    expect(api.parseRedeemCode(api.redeemCode(2, "eyJhYmMi", "4452494e4b"))).toEqual({
+      amount: 2,
+      voucherCode: "4452494e4b",
+      ticketQr: "eyJhYmMi",
+    });
     expect(api.parseRedeemCode("eyJhYmMi")).toBeNull();
     expect(api.parseRedeemCode("carrot-redeem:0:abc")).toBeNull();
     expect(api.parseRedeemCode("carrot-redeem:x:abc")).toBeNull();

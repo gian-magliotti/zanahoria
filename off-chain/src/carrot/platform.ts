@@ -49,7 +49,8 @@ export type PlatformState = {
 
 export type PlatformInput = {
   provider: ChainProvider;
-  wallet: TxWallet;
+  /** Required for `proposeConfig` / `applyConfig`; omitted for read-only callers (e.g. API). */
+  wallet?: TxWallet;
   network: NetworkInput;
 };
 
@@ -133,7 +134,11 @@ function validatePlatformConfig(config: PlatformConfig): PlatformConfig {
  * instance holding `PlatformSettings { config }`.
  */
 export async function launchPlatform(
-  input: PlatformInput & { config: PlatformConfig; applyDelay?: number },
+  input: Omit<PlatformInput, "wallet"> & {
+    wallet: TxWallet;
+    config: PlatformConfig;
+    applyDelay?: number;
+  },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
   const config = validatePlatformConfig(input.config);
   const builder = new TxBuilder({
@@ -244,7 +249,11 @@ export class CarrotPlatform {
       newValue: platformSettingsToData({ config: validated }),
       proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
     });
-    const built = await this.builder.build(parts, { payer: this.input.wallet });
+    const wallet = this.input.wallet;
+    if (!wallet) {
+      throw new ValidationError("A signing wallet is required for proposeConfig.");
+    }
+    const built = await this.builder.build(parts, { payer: wallet });
     return { built, applyAfter: proposalTiming(timing).nextApply };
   }
 
@@ -253,6 +262,10 @@ export class CarrotPlatform {
    * proposal. Fails if there is no pending proposal or `now < applyAfter`.
    */
   async applyConfig(now?: number): Promise<BuiltTx> {
+    const wallet = this.input.wallet;
+    if (!wallet) {
+      throw new ValidationError("A signing wallet is required for applyConfig.");
+    }
     const validFrom = now ?? (await chainTime(this.input.provider));
     const { utxo, datum } = await this.fetch();
     const parts = applyParts({
@@ -262,6 +275,6 @@ export class CarrotPlatform {
       validFrom,
       applyAuth: { kind: "key", hash: this.deployment.authKeyHash },
     });
-    return this.builder.build(parts, { payer: this.input.wallet });
+    return this.builder.build(parts, { payer: wallet });
   }
 }

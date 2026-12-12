@@ -167,6 +167,8 @@ function NewEvent() {
             {field("price", "Ticket price (ADA)", { inputMode: "decimal", placeholder: "10" })}
             {field("maxTickets", "Tickets for sale", { inputMode: "numeric", placeholder: "120" })}
             {field("vouchersPerTicket", "Vouchers per ticket", { inputMode: "numeric", placeholder: "0" })}
+            {f.vouchersPerTicket.trim() !== "0" &&
+              field("voucherCodes", "Voucher types (comma-separated)", { placeholder: "DRINK, DRINK, MERCH" })}
           </div>
         </div>
 

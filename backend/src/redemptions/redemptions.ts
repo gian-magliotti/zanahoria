@@ -43,6 +43,7 @@ const toDto = (r: Row): api.RedemptionDto => ({
   ownerPkh: r.ownerPkh,
   staffPkh: r.staffPkh,
   amount: r.amount,
+  voucherCode: r.voucherCode ?? null,
   unsignedTx: r.unsignedTx,
   ownerWitness: r.ownerWitness,
   bodyHash: r.bodyHash,
@@ -95,7 +96,24 @@ export class RedemptionsService {
     if (ticket.listed !== null) {
       throw new UnprocessableEntityException("this ticket is listed for resale, the guest has to unlist it first");
     }
-    if (parsed.amount > ticket.vouchersRemaining) {
+    let voucherCode: string | null = parsed.voucherCode;
+    if (voucherCode !== null) {
+      const held = ticket.vouchers.find((v) => v.code === voucherCode)?.amount ?? 0;
+      if (parsed.amount > held) {
+        throw new UnprocessableEntityException(
+          `only ${held} ${api.decodeVoucherLabel(voucherCode)} voucher(s) left on this ticket`,
+        );
+      }
+    } else if (ticket.vouchers.length === 1) {
+      voucherCode = ticket.vouchers[0]!.code;
+      if (parsed.amount > ticket.vouchers[0]!.amount) {
+        throw new UnprocessableEntityException(
+          `only ${ticket.vouchers[0]!.amount} ${api.decodeVoucherLabel(voucherCode)} voucher(s) left on this ticket`,
+        );
+      }
+    } else if (ticket.vouchers.length > 1) {
+      throw new UnprocessableEntityException("this ticket has multiple voucher types; choose which one to redeem");
+    } else if (parsed.amount > ticket.vouchersRemaining) {
       throw new UnprocessableEntityException(`only ${ticket.vouchersRemaining} voucher(s) left on this ticket`);
     }
     const [row] = await this.db
@@ -106,6 +124,7 @@ export class RedemptionsService {
         ownerPkh: ticket.owner,
         staffPkh,
         amount: parsed.amount,
+        voucherCode,
         unsignedTx: "",
         bodyHash: "",
         status: "awaiting_owner",

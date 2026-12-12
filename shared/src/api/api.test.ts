@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { checkInRequest, registerEventRequest, ticketParams, verifyRequest } from "./index.js";
+import {
+  checkInRequest,
+  decodeVoucherLabel,
+  encodeVoucherCode,
+  parseRedeemCode,
+  redeemCode,
+  registerEventRequest,
+  ticketParams,
+  verifyRequest,
+} from "./index.js";
 import { fromWire, toWire } from "./json.js";
 
 describe("api schemas", () => {
@@ -16,6 +25,21 @@ describe("api schemas", () => {
   it("validates event metadata", () => {
     expect(registerEventRequest.safeParse({ eventPolicy: "a".repeat(56), name: "" }).success).toBe(false);
     expect(registerEventRequest.safeParse({ eventPolicy: "a".repeat(56), name: "Fiesta" }).success).toBe(true);
+  });
+  it("encodes/decodes voucher labels and typed redeem QR codes (L2.12)", () => {
+    const hex = encodeVoucherCode("DRINK");
+    expect(hex).toBe("4452494e4b");
+    expect(decodeVoucherLabel(hex)).toBe("DRINK");
+    expect(parseRedeemCode(redeemCode(2, "eyJhYmMi", hex))).toEqual({
+      amount: 2,
+      voucherCode: hex,
+      ticketQr: "eyJhYmMi",
+    });
+    expect(parseRedeemCode(redeemCode(1, "eyJhYmMi"))).toEqual({
+      amount: 1,
+      voucherCode: null,
+      ticketQr: "eyJhYmMi",
+    });
   });
 });
 

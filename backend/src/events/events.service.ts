@@ -58,6 +58,7 @@ export class EventsService {
       maxTickets: view?.maxTickets ?? null,
       soldCount: view?.soldCount ?? null,
       vouchersPerTicket: view?.vouchersPerTicket ?? null,
+      vouchers: view?.vouchers ?? [],
       resaleFee: view?.resaleFee ?? null,
       maxResaleSurcharge: view?.maxResaleSurcharge ?? null,
       eventDate: view?.eventDate ?? null,
