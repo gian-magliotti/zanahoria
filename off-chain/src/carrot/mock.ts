@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   ADA_CURRENCY,
   DEFAULT_VOUCHER_CODE,
@@ -38,6 +36,13 @@ import {
   voucherCodeSchema,
   voucherCodesSchema,
 } from "zanahoria-shared/domain";
+
+import {
+  base64UrlToUtf8,
+  deterministicHex64,
+  utf8ToBase64Url,
+  utf8ToHex,
+} from "./bytes.js";
 
 export type MockCarrotClientOptions = {
   platformConfig?: Partial<PlatformConfig>;
@@ -87,7 +92,7 @@ const DEFAULT_MIN_UTXO = 1_500_000n;
 const RELEASE_BATCH_SIZE = 30;
 
 function sha256Hex(input: string): string {
-  return createHash("sha256").update(input).digest("hex");
+  return deterministicHex64(input);
 }
 
 function makePolicyId(seq: number): PolicyId {
@@ -153,7 +158,7 @@ export function createMockCarrotClient(
   ): TxPlan {
     seq += 1;
     const txBodyHash = sha256Hex(`mock-tx-${seq}-${summary}`);
-    const unsignedTxHex = Buffer.from(JSON.stringify({ txBodyHash, summary })).toString("hex");
+    const unsignedTxHex = utf8ToHex(JSON.stringify({ txBodyHash, summary }));
     pending.set(unsignedTxHex, { txBodyHash, apply });
     return {
       unsignedTxHex,
@@ -705,11 +710,9 @@ export function createMockCarrotClient(
       number: number,
     ): Promise<string> {
       const payload = { v: 1, e: eventPolicy, n: number, ts: nowFn() };
-      const payloadHex = Buffer.from(JSON.stringify(payload), "utf-8").toString("hex");
+      const payloadHex = utf8ToHex(JSON.stringify(payload));
       const { signature, key } = await signer.signData(payloadHex);
-      return Buffer.from(JSON.stringify({ payload, signature, key }), "utf-8").toString(
-        "base64url",
-      );
+      return utf8ToBase64Url(JSON.stringify({ payload, signature, key }));
     },
 
     async verifyTicketQr(
@@ -717,7 +720,7 @@ export function createMockCarrotClient(
       opts: { now: number; maxAgeMs: number; skewMs: number },
     ): Promise<QrCheck> {
       try {
-        const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as {
+        const decoded = JSON.parse(base64UrlToUtf8(encoded)) as {
           payload?: { v?: number; e?: string; n?: number; ts?: number };
           signature?: string;
           key?: string;

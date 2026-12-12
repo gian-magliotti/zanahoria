@@ -1,4 +1,10 @@
-import { KoiosProvider, YaciProvider } from "@meshsdk/core";
+import {
+  BlockfrostProvider,
+  customNetwork,
+  KoiosProvider,
+  type NetworkInput,
+  YaciProvider,
+} from "@meshsdk/core";
 
 import type { ChainProvider } from "./blueprint.js";
 
@@ -59,6 +65,44 @@ export function createCarrotProvider(config: CarrotProviderConfig): ChainProvide
   return config.token
     ? new KoiosProvider(config.network, config.token)
     : new KoiosProvider(config.network, undefined as unknown as string);
+}
+
+/** Construct a Mesh `BlockfrostProvider` from a project ID or custom URL (browser-safe). */
+export function createBlockfrostProvider(projectIdOrUrl: string): ChainProvider {
+  return new BlockfrostProvider(projectIdOrUrl);
+}
+
+/**
+ * Derive a Mesh `customNetwork` with the live Yaci devnet's slot clock
+ * (browser-safe equivalent of `resolveNetwork` in `node.ts`).
+ */
+export async function resolveYaciDevnetNetwork(
+  provider: ChainProvider,
+): Promise<NetworkInput> {
+  let slotLengthMs = 1000;
+  let epochLength = 432000;
+  let magic: number | undefined;
+  try {
+    const genesis = await provider.get("genesis");
+    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
+    if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
+    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
+  } catch {
+    // Yaci Store may not expose /genesis: keep the 1s devnet slot default.
+  }
+  const block = await provider.get("blocks/latest");
+  const slot = Number(block?.slot);
+  const time = Number(block?.time);
+  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
+    throw new Error("The devnet returned no latest block to derive its slot timing");
+  }
+  return customNetwork({
+    name: "devnet",
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
+    epochLength,
+  });
 }
 
 export type RetryOptions = {

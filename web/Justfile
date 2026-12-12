@@ -10,6 +10,7 @@ export NEXT_TELEMETRY_DISABLED := "1"
 _install:
     @if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then npm ci --no-fund --no-audit --loglevel=error; fi
     @just -f ../shared/Justfile build
+    @just -f ../off-chain/Justfile build
 
 build: _install
     @npm run --silent build

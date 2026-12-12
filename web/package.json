@@ -21,6 +21,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "zanahoria-off-chain": "file:../off-chain",
     "zanahoria-shared": "file:../shared",
     "zod": "^3.24.2"
   },

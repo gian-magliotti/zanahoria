@@ -13,6 +13,8 @@ import { CHAIN_MODE, NETWORK, NETWORK_ID, UTXOS_PROJECT_ID } from "./config";
 interface Cip30Api {
   getNetworkId(): Promise<number>;
   getChangeAddress(): Promise<string>;
+  getUtxos?(amount?: string, paginate?: { page: number; limit: number }): Promise<string[] | undefined>;
+  getCollateral?(params?: { amount?: string }): Promise<string[] | undefined>;
   signData(addr: string, payload: string): Promise<{ signature: string; key: string }>;
   signTx(tx: string, partialSign?: boolean): Promise<string>;
   submitTx(tx: string): Promise<string>;
@@ -22,6 +24,8 @@ interface Signing {
   kind: "extension" | "social";
   name: string;
   address: string;
+  /** Raw CIP-30 API or Mesh wallet passed to L3's `createCarrotClient`. */
+  txWallet: unknown;
   signData(addr: string, payload: string): Promise<{ signature: string; key: string }>;
   signTx(tx: string, partialSign?: boolean): Promise<string>;
   /** UTXOS only: opens the fiat on-ramp to add ADA to this wallet. */
@@ -33,10 +37,10 @@ interface Cip30Wallet {
   apiVersion?: string;
   enable(): Promise<Cip30Api>;
 }
-declare global {
-  interface Window {
-    cardano?: Record<string, Cip30Wallet | undefined>;
-  }
+
+function browserCardano(): Record<string, Cip30Wallet | undefined> | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { cardano?: Record<string, Cip30Wallet | undefined> }).cardano;
 }
 
 export interface InstalledWallet {
@@ -46,8 +50,9 @@ export interface InstalledWallet {
 }
 
 export function installedWallets(): InstalledWallet[] {
-  if (typeof window === "undefined" || !window.cardano) return [];
-  return Object.entries(window.cardano)
+  const cardano = browserCardano();
+  if (!cardano) return [];
+  return Object.entries(cardano)
     .filter(([, w]) => w && typeof w.enable === "function" && typeof w.name === "string")
     .map(([id, w]) => ({ id, name: w!.name, icon: w!.icon }));
 }
@@ -115,7 +120,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const connect = useCallback(
     async (walletId: string) => {
-      const w = window.cardano?.[walletId];
+      const w = browserCardano()?.[walletId];
       if (!w) throw new Error("wallet not found");
       const walletApi = await w.enable();
       const net = await walletApi.getNetworkId();
@@ -129,12 +134,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const { nonce, message } = await http.nonce(address);
       const sig = await walletApi.signData(address, utf8Hex(message));
       setUser(await http.verify({ address, nonce, signature: sig.signature, key: sig.key, loginType: "extension" }));
+      const { setBrowserWallet } = await import("./chain");
+      setBrowserWallet(walletApi);
       setCip30({
         kind: "extension",
         name: w.name,
         address,
+        txWallet: walletApi,
         signData: (a, p) => walletApi.signData(a, p),
-        signTx: (tx, partial) => walletApi.signTx(tx, partial),
+        signTx: (tx, partial) => walletApi.signTx(tx, Boolean(partial)),
       });
     },
     [],
@@ -153,6 +161,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           kind: "social",
           name: email ?? "Social wallet",
           address,
+          txWallet: w.cardano,
           signData: (a, p) => w.cardano.signData(a, p),
           signTx: (tx, partial) => w.cardano.signTx(tx, partial),
           onramp: async () => {
@@ -170,17 +179,23 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const confirmSocial = useCallback(async () => {
     if (!social) throw new Error("Connect with Google first.");
     setUser(await social.pending.confirm());
+    const { setBrowserWallet } = await import("./chain");
+    setBrowserWallet(social.signing.txWallet);
     setCip30(social.signing);
     setSocial(null);
   }, [social]);
 
   const devLogin = useCallback(async (pkh: string, displayName?: string) => {
     setUser(await http.devLogin({ pkh, displayName }));
+    const { setBrowserWallet } = await import("./chain");
+    setBrowserWallet(null);
     setCip30(null);
   }, []);
 
   const logout = useCallback(async () => {
     await http.logout();
+    const { setBrowserWallet } = await import("./chain");
+    setBrowserWallet(null);
     setUser(null);
     setCip30(null);
   }, []);
@@ -198,12 +213,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const submit = useCallback(
     async (txHex: string, opts?: { partial?: boolean }) => {
-      const { chain } = await import("./chain");
+      const { applyWalletSignature, chain } = await import("./chain");
       if (CHAIN_MODE === "mock") return chain.submit(txHex);
       if (!cip30) throw new Error("connect your wallet to sign");
-      // Real mode (L4.12): sign with CIP-30, then L3 merges the witness set and submits.
-      await cip30.signTx(txHex, opts?.partial ?? false);
-      throw new Error("This action isn't available yet. Please try again later.");
+      const sig = await cip30.signTx(txHex, opts?.partial ?? false);
+      const signedTxHex = await applyWalletSignature(txHex, sig);
+      return chain.submit(signedTxHex);
     },
     [cip30],
   );
@@ -212,9 +227,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     async (txHex: string) => {
       if (CHAIN_MODE === "mock") return txHex;
       if (!cip30) throw new Error("connect your wallet to sign");
-      // Real mode (L4.12): L3 merges this witness set into the tx before relaying it.
-      await cip30.signTx(txHex, true);
-      throw new Error("Redeeming vouchers isn't available yet. Please try again later.");
+      const { applyWalletSignature } = await import("./chain");
+      const witness = await cip30.signTx(txHex, true);
+      return applyWalletSignature(txHex, witness);
     },
     [cip30],
   );

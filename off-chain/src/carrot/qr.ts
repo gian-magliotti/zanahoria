@@ -12,6 +12,8 @@ import {
   type VerificationKeyHash,
 } from "zanahoria-shared/domain";
 
+import { base64UrlToUtf8, utf8ToBase64Url, utf8ToHex } from "./bytes.js";
+
 /** Maximum accepted QR payload length (bytes) to guard against DoS payloads. */
 export const MAX_QR_LENGTH = 2_048;
 
@@ -37,7 +39,7 @@ function serializeQrPayloadHex(payload: QrPayload): string {
     n: payload.n,
     ts: payload.ts,
   });
-  return Buffer.from(canonical, "utf-8").toString("hex");
+  return utf8ToHex(canonical);
 }
 
 /**
@@ -57,7 +59,7 @@ export async function createTicketQr(
   const payloadHex = serializeQrPayloadHex(payload);
   const { signature, key } = await signer.signData(payloadHex);
   const envelope: QrEnvelope = { p: payload, s: signature, k: key };
-  return Buffer.from(JSON.stringify(envelope), "utf-8").toString("base64url");
+  return utf8ToBase64Url(JSON.stringify(envelope));
 }
 
 export type VerifyTicketQrOptions = {
@@ -92,9 +94,7 @@ export async function verifyTicketQr(
 
   let env: Partial<QrEnvelope>;
   try {
-    env = JSON.parse(
-      Buffer.from(encoded, "base64url").toString("utf-8"),
-    ) as Partial<QrEnvelope>;
+    env = JSON.parse(base64UrlToUtf8(encoded)) as Partial<QrEnvelope>;
   } catch {
     return { valid: false, reason: "malformed" };
   }

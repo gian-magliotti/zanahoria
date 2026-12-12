@@ -12,6 +12,8 @@ import {
   type VerificationKeyHash,
 } from "zanahoria-shared/domain";
 
+import { hexToUtf8, utf8ToHex } from "./bytes.js";
+
 const BP_BIG = BigInt(BP);
 
 /** `default_lot_count(max) = min(10, max)` (spec §8). */
@@ -143,13 +145,18 @@ function asciiDecimalHex(n: number): string {
   if (!Number.isSafeInteger(n) || n < 1) {
     throw new ValidationError("Ticket number must be a safe integer >= 1");
   }
-  return Buffer.from(String(n), "ascii").toString("hex");
+  return utf8ToHex(String(n));
 }
 
 function parseAsciiPositiveInt(hexSuffix: string): number | null {
   if (hexSuffix.length === 0 || hexSuffix.length % 2 !== 0) return null;
   if (!/^[0-9a-f]+$/.test(hexSuffix)) return null;
-  const ascii = Buffer.from(hexSuffix, "hex").toString("ascii");
+  let ascii: string;
+  try {
+    ascii = hexToUtf8(hexSuffix);
+  } catch {
+    return null;
+  }
   // Reject leading zeros ("0", "024") and non-digits (EC-L2-01)
   if (!/^[1-9][0-9]*$/.test(ascii)) return null;
   const num = Number(ascii);

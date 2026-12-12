@@ -40,6 +40,7 @@ import {
   findSettingsUtxo,
   LANGUAGE_VERSION,
 } from "../blueprint.js";
+import { utf8ToHex } from "../bytes.js";
 import {
   cip68DatumToData,
   decodeEventDatum,
@@ -231,10 +232,7 @@ export function buildBuyTicketParts(
   const metadata =
     input.cip68Metadata ??
     new Map<string, Data>([
-      [
-        Buffer.from("name", "utf-8").toString("hex"),
-        Buffer.from(`Carrot #${n}`, "utf-8").toString("hex"),
-      ],
+      [utf8ToHex("name"), utf8ToHex(`Carrot #${n}`)],
     ]);
 
   const lotScriptSource = input.lotReferenceScript
