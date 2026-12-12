@@ -214,3 +214,42 @@ Cobertura reducida (#25): sin property tests ni mutation testing.
   actualizado. También se aclaró que `ins` cuenta cualquier credencial de
   stake, que `withdraw` con `Refund` falla y que un UTxO sin datum no se puede
   gastar.
+
+## L2.9 (#PR) · escrow `Refund` (el reembolso sigue a la entrada, D-2)
+
+Cobertura reducida (ver #25): 8 tests de la regla, el del wrapper y dos de
+composición. Sin cambios de spec: el §7.6 ya describía lo implementado.
+
+- **Doble satisfacción: no hay ataque.** `Refund` no restringe salidas, así
+  que no hay un pago que otro script pueda contar dos veces; el que arma la tx
+  es el dueño del 222 y decide a dónde va su plata.
+  - *Dos escrows con un solo 222:* cada spend busca
+    `event_policy.222(number)` de **su** datum, así que un 222 solo sirve para
+    escrows de ese mismo número y evento. El legítimo es único (la entrada `n`
+    se vende una sola vez). Cualquiera puede mandar al escrow un UTxO con un
+    `EscrowDatum` falso del mismo número, pero lo paga él: el dueño del 222 lo
+    cobraría como una donación. No le quita nada a nadie.
+  - *El mismo 222 para `Refund` y otra cosa en la misma tx:* el input con el
+    222 lo tiene que gastar su script (`tickets.Withdraw`/`Unlist`/`List`
+    firmados por el dueño, `Redeem` firmado por dueño y staff) o la wallet
+    dueña. `Release` no puede ir en la misma tx: exige el evento
+    `Distributing` y `Refund` lo exige `Cancelled` (hay un solo NFT `EVENT`).
+  - *El 222 dentro del propio escrow:* rechazado
+    (`refund_222_only_in_the_escrow_itself`). Si no, alguien podría dejar
+    un 222 junto al pago y el escrow se reembolsaría sin la entrada.
+- **Ambigüedad de diseño (no resuelta, para decidir): `BuyResale` con el
+  evento cancelado.** `tickets.BuyResale` no lee el estado del evento: solo
+  pide `before(resale_close)`. Si el evento se cancela antes de `event_date` y
+  una entrada sigue publicada, cualquiera puede comprarla al precio publicado y
+  cobrar el reembolso (el precio original, D-2), incluso en la misma tx con la
+  plata del escrow. Si el precio publicado es menor que el reembolso, un bot
+  se queda con la diferencia y el vendedor la pierde. No es un bug de `Refund`
+  (cumple D-2), pero conviene decidir en L2.10. Opciones: (a) `BuyResale`
+  exige `event_ref(E).status = OnSale` (agrega el evento como referencia
+  obligatoria y cambia el §7.4); (b) dejarlo on-chain y que L3/L4 hagan
+  `Unlist` o avisen al cancelar; (c) aceptarlo como riesgo documentado.
+- **EC-L2-16 sigue vigente.** Quemar la entrada sin reclamar pierde el
+  reembolso on-chain; el test todo-en-uno
+  (`refund_withdraw_and_burn_in_one_tx`) muestra que `Refund` + `Withdraw` +
+  `BurnReference` + `BurnTicket` en una sola tx pasa, que es el flujo que L3
+  tiene que ofrecer.

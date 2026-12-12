@@ -39,7 +39,7 @@ use carrot/tickets.{
 }
 use carrot/types.{
   Cancelled, Currency, EscrowDatum, EventDatum, LotDatum, Percentage,
-  PlatformConfig, Release, StaffMember, TicketDatum,
+  PlatformConfig, Refund, Release, StaffMember, TicketDatum,
 }
 
 const policy_e: PolicyId =
@@ -1080,4 +1080,98 @@ test release_with_a_resale_of_another_event_is_rejected() fail {
 
 test resale_next_to_a_release_passes_alone() {
   buy_ok(0, 24, 11_000_000, resale_and_release_tx())
+}
+
+// --- Refund: escrow spend (Refund) + whatever brings the 222 ------------------
+// Plan L2.9 [D-2]: the refund follows the ticket. Each escrow input runs the
+// spend handler with `Refund`; no withdrawal is involved.
+
+/// Every escrow spend of a `Refund` tx passes.
+fn refund_passes(t: Transaction) -> Bool {
+  list.all(
+    t.inputs,
+    fn(input) {
+      if input.output.address.payment_credential == address.Script(
+        escrow_script,
+      ) {
+        expect InlineDatum(raw) = input.output.datum
+        expect datum: EscrowDatum = raw
+        validate_escrow_spend(datum, Refund, input.output_reference, t)
+      } else {
+        True
+      }
+    },
+  )
+}
+
+/// Ticket 24 at the tickets script, owned by `owner`, listing ended.
+fn owned_ticket(owner: ByteArray) -> TicketDatum {
+  TicketDatum { ..ticket_datum(24, None), owner }
+}
+
+/// Refund of ticket 24 with the event cancelled: the escrow of the primary
+/// sale, the given `inputs` and the event as reference input.
+fn cancelled_refund_tx(
+  inputs: List<Input>,
+  mint: List<(PolicyId, AssetName, Int)>,
+  signer: ByteArray,
+) -> Transaction {
+  Transaction {
+    ..tx([escrow_utxo(policy_e, 24, 10_000_000), ..inputs], mint),
+    outputs: [paid(signer, 10_000_000)],
+  }
+    |> with_signer(signer)
+    |> with_event_ref(escrow_fixtures.cancelled_event())
+}
+
+/// All-in-one: `Refund` (escrow) + `Withdraw` (tickets, the 222 leaves the
+/// contract) + `BurnReference` (ticket_reference) + `BurnTicket` (E), in one
+/// tx. Every script passes.
+test refund_withdraw_and_burn_in_one_tx() {
+  let datum = owned_ticket(holder)
+  let t = cancelled_refund_tx(
+    [
+      Input {
+        output_reference: out_ref(0),
+        output: ticket_output(ticket_value(24, 2), datum),
+      },
+      reference_utxo(1, policy_e, 24),
+    ],
+    list.concat(burn_pair(policy_e, 24), [(policy_e, voucher_token_name, -2)]),
+    holder,
+  )
+  and {
+    refund_passes(t),
+    validate_withdraw(datum, out_ref(0), t),
+    all_pass(validate_burn_ticket, [out_ref(1)], t),
+  }
+}
+
+/// EC-L2-15 [D-2]: `buyer` bought ticket 24 in the primary sale
+/// and resold it to `holder`; then the event is cancelled. The new
+/// owner claims (Withdraw + Refund) and passes. The seller cannot: without the
+/// 222 the refund fails, and the ticket UTxO is not theirs to withdraw.
+test refund_after_resale_goes_to_the_new_owner() {
+  let datum = owned_ticket(holder)
+  let ticket = Input {
+    output_reference: out_ref(0),
+    output: ticket_output(ticket_value(24, 2), datum),
+  }
+  let seller_wallet = Input {
+    output_reference: out_ref(2),
+    output: paid(buyer, 5_000_000),
+  }
+  let by_new_owner = cancelled_refund_tx([ticket], [], holder)
+  let by_seller = cancelled_refund_tx([seller_wallet], [], buyer)
+  let by_seller_with_ticket = cancelled_refund_tx(
+    [seller_wallet, ticket],
+    [],
+    buyer,
+  )
+  and {
+    refund_passes(by_new_owner),
+    validate_withdraw(datum, out_ref(0), by_new_owner),
+    !refund_passes(by_seller),
+    !validate_withdraw(datum, out_ref(0), by_seller_with_ticket),
+  }
 }
