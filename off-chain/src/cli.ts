@@ -139,6 +139,9 @@ async function deploy(applyDelay: number): Promise<void> {
     existing,
     hooks: {
       waitForTx: (txHash) => waitForTx(provider, txHash, address),
+      // Checkpoint after each confirmed tx: a failure midway keeps the
+      // progress, and the next run resumes from it.
+      onProgress: (progress) => saveCarrotDeployment(progress),
     },
   });
 
