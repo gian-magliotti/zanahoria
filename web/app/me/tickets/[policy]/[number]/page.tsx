@@ -1,0 +1,305 @@
+"use client";
+import { api, type TicketView } from "zanahoria-shared";
+import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { RequireLogin } from "@/components/require-login";
+import { TicketQr } from "@/components/ticket-qr";
+import { Loading, Notice, StatusBadge } from "@/components/ui";
+import { http } from "@/lib/api";
+import { chain } from "@/lib/chain";
+import { ada, date, parseAda, short } from "@/lib/format";
+import { useAction, useLoad } from "@/lib/hooks";
+import { useWallet } from "@/lib/wallet";
+import { TitleWithInfo } from "@/components/info-tip";
+
+function TicketDetail() {
+  const params = useParams<{ policy: string; number: string }>();
+  const policy = params.policy;
+  const number = Number(params.number);
+  const wallet = useWallet();
+  const me = wallet.user!;
+  const ticket = useLoad<TicketView | null>(() => chain.getTicket(policy, number), [policy, number]);
+  const ev = useLoad(() => http.event(policy), [policy]);
+  const act = useAction();
+  const [price, setPrice] = useState("");
+
+  if ((ticket.loading && !ticket.data) || (ev.loading && !ev.data)) return <Loading what="Loading ticket" />;
+  const t = ticket.data;
+  if (!t) return <Notice kind="error">Ticket not found.</Notice>;
+  if (t.owner !== me.walletPkh) return <Notice kind="error">This ticket belongs to another wallet.</Notice>;
+  const e = ev.data;
+  const now = Date.now();
+  const eventStatus = e?.status ?? "OnSale";
+  const inContract = !t.withdrawn;
+  const refundable = eventStatus === "Cancelled" && inContract;
+  // A ticket whose datum disagrees with its event (EC-L4-19) never goes to resale.
+  const resaleOpen = inContract && !t.suspicious && now < t.resaleClose && eventStatus === "OnSale";
+  const lovelace = parseAda(price);
+  const priceError =
+    price === "" ? null : lovelace === null ? "Enter an amount in ADA" : lovelace > t.maxPrice ? `The most you can ask is ${ada(t.maxPrice)}` : null;
+  const canWithdraw = inContract && (now >= t.withdrawFrom || eventStatus === "Cancelled");
+
+  const tx = async (plan: Promise<{ unsignedTxHex: string }>, done: string) => {
+    await act.run(async () => {
+      const p = await plan;
+      await wallet.submit(p.unsignedTxHex);
+    }, done);
+    await ticket.reload();
+  };
+
+  return (
+    <div className="split">
+      <section className="stack">
+        <div className="ticket">
+          <div className="main stack" style={{ gap: 6 }}>
+            <span className="kicker">Carrot pass</span>
+            <strong style={{ fontSize: "1.5rem", textTransform: "uppercase" }}>{e?.name ?? short(policy)}</strong>
+            <span>{date(e?.eventDate)}</span>
+            <div className="row">
+              <StatusBadge status={eventStatus} />
+              <span className="badge">{t.vouchersRemaining} voucher(s)</span>
+            </div>
+          </div>
+          <div className="stub">#{t.number}</div>
+        </div>
+        <Notice kind="error">{act.error}</Notice>
+        <Notice kind="ok">{act.message}</Notice>
+        {inContract && eventStatus === "OnSale" ? (
+          <div className="card stack">
+            <TitleWithInfo
+              title="Entry QR"
+              items={[
+                { term: "At the door", text: "Show this QR. The staff scans it and checks that you own the ticket." },
+                { term: "Why it changes", text: "It is signed by your wallet and expires after a few seconds, so a screenshot can't be reused by someone else." },
+              ]}
+            />
+            <TicketQr policy={policy} number={number} />
+          </div>
+        ) : (
+          <Notice kind="info">This ticket is a keepsake now: it no longer opens the door.</Notice>
+        )}
+      </section>
+
+      <aside className="stack">
+        {inContract && (
+          <div className="card stack">
+            <TitleWithInfo
+              title="Resale"
+              items={[
+                { term: "Price", text: <>You choose it, from 0 up to the cap set by the organizer ({ada(t.maxPrice)}).</> },
+                { term: "Who gets what", text: "You receive your price. The buyer also pays the organizer's royalty and the platform's resale fee." },
+                { term: "Unlist", text: "Takes the ticket off the market. Possible anytime before someone buys it." },
+                { term: "When", text: <>Only through Carrot and until the event starts ({date(t.resaleClose)}), so nobody can resell a ticket that was already used.</> },
+              ]}
+            />
+            {t.suspicious && (
+              <Notice kind="warn">
+                This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
+              </Notice>
+            )}
+            {t.listed !== null ? (
+              <>
+                <p>
+                  Listed for <strong>{ada(t.listed)}</strong>.
+                </p>
+                <button className="btn" disabled={act.busy} onClick={() => void tx(chain.unlistTicket(policy, number), "Unlisted.")}>
+                  Unlist
+                </button>
+              </>
+            ) : resaleOpen ? (
+              <>
+                <label>
+                  Price (ADA) · cap {ada(t.maxPrice)}
+                  <input value={price} onChange={(ev) => setPrice(ev.target.value)} inputMode="decimal" placeholder="e.g. 12" />
+                  {priceError && <span className="field-error">{priceError}</span>}
+                </label>
+                <button
+                  className="btn blue"
+                  disabled={act.busy || lovelace === null || priceError !== null}
+                  onClick={() => void tx(chain.listTicket(policy, number, lovelace!), "Listed for resale.")}
+                >
+                  List for resale
+                </button>
+                <span className="small muted">Resale closes when the event starts ({date(t.resaleClose)}).</span>
+              </>
+            ) : (
+              <p className="small muted">Resale is closed.</p>
+            )}
+          </div>
+        )}
+
+        {inContract && t.vouchersRemaining > 0 && eventStatus === "OnSale" && (
+          <div className="card stack">
+            <TitleWithInfo
+              title="Redeem vouchers"
+              items={[
+                { term: "How", text: "Show the QR to the bar staff. They scan it, the request shows up here and you approve it. Then they confirm it and serve you." },
+                { term: "Why you approve", text: "Each voucher is used up on the chain, and only you can spend yours: nobody can redeem them without your approval." },
+              ]}
+            />
+            {t.listed !== null ? (
+              <p className="small">Unlist the ticket to redeem vouchers.</p>
+            ) : (
+              <RedeemVouchers policy={policy} number={number} left={t.vouchersRemaining} staff={e?.staff ?? []} onRedeemed={ticket.reload} />
+            )}
+          </div>
+        )}
+
+        <div className="card stack">
+          <TitleWithInfo
+            title="After the event"
+            items={[
+              { term: "Claim refund", text: "Only if the event is cancelled: you get the ticket price back. The platform fee is not refunded." },
+              { term: "Move to my wallet", text: "Until the event ends, your ticket is held by the Carrot contract in your name (so resale rules apply). From the payout date, or if the event is cancelled, you can move it to your own wallet and keep it as a souvenir." },
+              { term: "Burn and recover deposits", text: "Destroys the ticket once it is in your wallet and gives you back the small ADA deposits it held. Optional: do it only if you don't want to keep it." },
+            ]}
+          />
+          {refundable && (
+            <button className="btn primary" disabled={act.busy} onClick={() => void tx(chain.claimRefund(policy, number), "Refund claimed.")}>
+              Claim refund ({ada(t.originalPrice)})
+            </button>
+          )}
+          <button className="btn" disabled={act.busy || !canWithdraw || refundable} onClick={() => void tx(chain.withdrawTicket(policy, number), "The ticket is in your wallet.")}>
+            Move to my wallet
+          </button>
+          {!canWithdraw && inContract && <span className="small muted">Available from {date(t.withdrawFrom)} (or if the event is cancelled).</span>}
+          <button
+            className="btn"
+            disabled={act.busy || !t.withdrawn || refundable}
+            title={refundable ? "Claim your refund first" : undefined}
+            onClick={() => void tx(chain.burnTicket(policy, number), "Burned: deposits recovered.")}
+          >
+            Burn and recover deposits
+          </button>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/**
+ * The guest shows a QR; the bartender scans it from the staff app; the request
+ * shows up here and the guest approves it (signs the Redeem tx). Then the
+ * bartender co-signs and submits.
+ */
+function RedeemVouchers({
+  policy,
+  number,
+  left,
+  staff,
+  onRedeemed,
+}: {
+  policy: string;
+  number: number;
+  left: number;
+  staff: api.StaffMemberDto[];
+  onRedeemed: () => void;
+}) {
+  const wallet = useWallet();
+  const [amount, setAmount] = useState(1);
+  const [showing, setShowing] = useState(false);
+  const [doneMsg, setDoneMsg] = useState<string | null>(null);
+  const [watching, setWatching] = useState<string | null>(null);
+  const act = useAction();
+  const open = useLoad(
+    () => http.ticketRedemptions(policy, number),
+    [policy, number],
+    { pollMs: showing || watching ? 2_000 : 0 },
+  );
+  const requests = open.data ?? [];
+  const asking = requests.find((r) => r.status === "awaiting_owner");
+  const inFlight = requests.find((r) => r.status === "pending" || r.status === "taken");
+  const nameOf = (pkh: string) => {
+    const s = staff.find((x) => x.pkh === pkh);
+    return s?.displayName ? `${s.displayName}${s.role ? ` (${s.role})` : ""}` : short(pkh);
+  };
+
+  // When the bartender submits, the request leaves the open list.
+  useEffect(() => {
+    if (watching && open.data && !open.data.some((r) => r.id === watching)) {
+      setWatching(null);
+      setShowing(false);
+      setDoneMsg("Redeemed! Enjoy.");
+      onRedeemed();
+    }
+  }, [open.data, watching, onRedeemed]);
+
+  async function approve(r: api.RedemptionDto) {
+    await act.run(async () => {
+      const plan = await chain.buildRedeem(policy, number, r.amount, r.staffPkh);
+      const unsignedTx = await wallet.signPartial(plan.unsignedTxHex);
+      await http.signRedemption(r.id, { unsignedTx });
+      setWatching(r.id);
+      await open.reload();
+    });
+  }
+
+  async function decline(r: api.RedemptionDto) {
+    await act.run(async () => {
+      await http.cancelRedemption(r.id);
+      await open.reload();
+    });
+  }
+
+  if (left === 0) return <p className="small muted">No vouchers left on this ticket.</p>;
+  return (
+    <div className="stack">
+      <Notice kind="error">{act.error}</Notice>
+      <Notice kind="ok">{doneMsg}</Notice>
+      {asking ? (
+        <div className="stack">
+          <div className="scan-result yellow">
+            {nameOf(asking.staffPkh)} wants to redeem {asking.amount} voucher(s)
+          </div>
+          <div className="row">
+            <button className="btn primary" disabled={act.busy} onClick={() => void approve(asking)}>
+              Approve
+            </button>
+            <button className="btn" disabled={act.busy} onClick={() => void decline(asking)}>
+              Decline
+            </button>
+          </div>
+        </div>
+      ) : inFlight ? (
+        <div className="scan-result yellow">Approved. The bartender is confirming…</div>
+      ) : showing ? (
+        <>
+          <TicketQr
+            policy={policy}
+            number={number}
+            wrap={(qr) => api.redeemCode(amount, qr)}
+            hint={`Let the bartender scan it to redeem ${amount} voucher(s).`}
+          />
+          <button className="btn" onClick={() => setShowing(false)}>
+            Back
+          </button>
+        </>
+      ) : (
+        <>
+          <label>
+            Vouchers to redeem ({left} left)
+            <input type="number" min={1} max={left} value={amount} onChange={(ev) => setAmount(Number(ev.target.value))} />
+          </label>
+          <button
+            className="btn mustard"
+            disabled={amount < 1 || amount > left}
+            onClick={() => {
+              setDoneMsg(null);
+              setShowing(true);
+            }}
+          >
+            Show code to the bartender
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <RequireLogin>
+      <TicketDetail />
+    </RequireLogin>
+  );
+}

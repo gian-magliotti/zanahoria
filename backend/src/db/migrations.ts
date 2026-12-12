@@ -1,0 +1,142 @@
+// Hand-written SQL migrations (kept in TS so the build has no assets to copy).
+// They must stay in sync with ./schema.ts; db.test.ts checks both directions.
+export interface Migration {
+  id: string;
+  up: string;
+  down: string;
+}
+
+export const migrations: Migration[] = [
+  {
+    id: "0001_init",
+    up: `
+CREATE TABLE users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email text UNIQUE,
+  display_name text,
+  wallet_address text NOT NULL UNIQUE,
+  wallet_pkh text NOT NULL UNIQUE,
+  login_type text NOT NULL CHECK (login_type IN ('social', 'extension', 'dev')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE auth_nonces (
+  nonce text PRIMARY KEY,
+  wallet_address text NOT NULL,
+  message text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE events (
+  event_policy text PRIMARY KEY,
+  name text NOT NULL,
+  description text,
+  location text,
+  image_url text,
+  organizer_pkh text NOT NULL,
+  created_tx_hash text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE staff_profiles (
+  event_policy text NOT NULL REFERENCES events(event_policy) ON DELETE CASCADE,
+  staff_pkh text NOT NULL,
+  display_name text,
+  role text,
+  PRIMARY KEY (event_policy, staff_pkh)
+);
+
+CREATE TABLE check_ins (
+  event_policy text NOT NULL,
+  ticket_number integer NOT NULL,
+  staff_pkh text NOT NULL,
+  checked_in_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_policy, ticket_number)
+);
+
+CREATE TABLE tickets (
+  event_policy text NOT NULL,
+  ticket_number integer NOT NULL,
+  owner_pkh text NOT NULL,
+  status text NOT NULL CHECK (status IN ('locked', 'listed', 'resold', 'retired', 'burned')),
+  tx_hash text NOT NULL,
+  slot bigint NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_policy, ticket_number, tx_hash, owner_pkh)
+);
+CREATE INDEX tickets_owner_idx ON tickets (owner_pkh);
+CREATE INDEX tickets_event_idx ON tickets (event_policy);
+
+CREATE TABLE redemption_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_policy text NOT NULL,
+  ticket_number integer NOT NULL,
+  owner_pkh text NOT NULL,
+  staff_pkh text NOT NULL,
+  amount integer NOT NULL CHECK (amount > 0),
+  unsigned_tx text NOT NULL,
+  owner_witness text NOT NULL DEFAULT '',
+  body_hash text NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'taken', 'submitted', 'expired', 'cancelled')),
+  tx_hash text UNIQUE,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX redemptions_staff_idx ON redemption_requests (staff_pkh, status);
+CREATE INDEX redemptions_event_idx ON redemption_requests (event_policy);
+
+CREATE TABLE indexer_cursor (
+  name text PRIMARY KEY,
+  cursor text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+    down: `
+DROP TABLE IF EXISTS indexer_cursor;
+DROP TABLE IF EXISTS redemption_requests;
+DROP TABLE IF EXISTS tickets;
+DROP TABLE IF EXISTS check_ins;
+DROP TABLE IF EXISTS staff_profiles;
+DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS auth_nonces;
+DROP TABLE IF EXISTS users;
+`,
+  },
+  {
+    // The guest approves after the bartender scans: a request exists before
+    // the owner has signed anything.
+    id: "0002_redemption_awaiting_owner",
+    up: `
+ALTER TABLE redemption_requests DROP CONSTRAINT IF EXISTS redemption_requests_status_check;
+ALTER TABLE redemption_requests ADD CONSTRAINT redemption_requests_status_check
+  CHECK (status IN ('awaiting_owner', 'pending', 'taken', 'submitted', 'expired', 'cancelled'));
+`,
+    down: `
+UPDATE redemption_requests SET status = 'cancelled' WHERE status = 'awaiting_owner';
+ALTER TABLE redemption_requests DROP CONSTRAINT IF EXISTS redemption_requests_status_check;
+ALTER TABLE redemption_requests ADD CONSTRAINT redemption_requests_status_check
+  CHECK (status IN ('pending', 'taken', 'submitted', 'expired', 'cancelled'));
+`,
+  },
+  {
+    // Staff invite links: the organizer shares a link, the person who accepts
+    // it becomes the wallet of that staff row.
+    id: "0003_staff_invites",
+    up: `
+CREATE TABLE staff_invites (
+  token text PRIMARY KEY,
+  created_by_pkh text NOT NULL,
+  role text,
+  accepted_pkh text,
+  accepted_at timestamptz,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX staff_invites_creator_idx ON staff_invites (created_by_pkh);
+`,
+    down: `
+DROP TABLE IF EXISTS staff_invites;
+`,
+  },
+];

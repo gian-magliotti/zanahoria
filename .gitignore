@@ -10,6 +10,14 @@ on-chain/plutus.json
 # Aiken lockfile: only repeats the exact tags pinned in on-chain/aiken.toml
 on-chain/aiken.lock
 
+# Next.js / app
+.next/
+next-env.d.ts
+*.tsbuildinfo
+# Embedded Postgres data of the local backend
+.data/
+test-results/
+
 # Dependencies
 node_modules/
 
@@ -28,3 +36,6 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Playwright
+web/playwright-report/

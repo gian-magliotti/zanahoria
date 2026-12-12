@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    # Pinned: Playwright 1.57 has no browsers for ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          # Reuse the npm download cache while no package-lock.json changes.
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - uses: extractions/setup-just@v2
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+      - name: Build
+        run: just build
+      - name: Test
+        run: just test
+      - name: Portals end to end (Playwright)
+        run: |
+          (cd web && npx playwright install --with-deps chromium)
+          just -f web/Justfile e2e
