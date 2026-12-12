@@ -43,7 +43,8 @@ pub fn platform_fee(config: PlatformConfig, price: Int) -> Int {
   config.fee_fixed + price * config.fee_bp / utils.bp
 }
 
-/// The gift card's old Settings value: `Constr 0 [Bool]`.
+/// The Settings value of the template's gift card (now removed):
+/// `Constr 0 [Bool]`.
 type OldProtocolSettings {
   pause_protocol: Bool,
 }
