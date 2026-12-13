@@ -13,6 +13,7 @@ import { useWallet } from "@/lib/wallet";
 /** `mark` picks the color of the stamp: money in is green, a purchase mustard… */
 const KINDS: Record<api.TransactionKind, { label: string; icon: IconName; mark: string }> = {
   bought: { label: "Bought a ticket", icon: "ticket", mark: "bought" },
+  bought_resale: { label: "Bought a resold ticket", icon: "resale", mark: "bought" },
   listed: { label: "Put a ticket up for resale", icon: "resale", mark: "listed" },
   unlisted: { label: "Took a ticket off resale", icon: "close", mark: "" },
   resold: { label: "Resold a ticket", icon: "check", mark: "resold" },

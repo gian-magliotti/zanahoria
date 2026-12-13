@@ -167,7 +167,7 @@ export const ticketDto = z.object({
 export type TicketDto = z.infer<typeof ticketDto>;
 
 /** What happened to the ticket, from the point of view of the person who held it. */
-export const ticketAction = z.enum(["bought", "listed", "unlisted", "resold", "withdrawn", "burned"]);
+export const ticketAction = z.enum(["bought", "listed", "unlisted", "resold", "withdrawn", "refunded", "burned"]);
 export type TicketAction = z.infer<typeof ticketAction>;
 
 export const historyEntryDto = z.object({
@@ -194,7 +194,7 @@ export type RecordTicketEventRequest = z.infer<typeof recordTicketEventRequest>;
 /** What a transaction meant for the signed-in person. */
 export const transactionKind = z.enum([
   ...ticketAction.options,
-  "refunded",
+  "bought_resale",
   "vouchers",
   "event_created",
   "event_cancelled",

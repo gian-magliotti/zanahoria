@@ -62,6 +62,7 @@ const BY_CODE: Record<string, string> = {
  */
 const BY_MESSAGE: [RegExp, string][] = [
   // API
+  [/validation failed \((policy|token|number): /i, "This link isn't valid. Check that you copied all of it."],
   [/sign in first/i, "Your session expired. Please sign in again."],
   [/nonce expired/i, "The sign-in request expired. Please try again."],
   [/invalid signature/i, "We couldn't verify your wallet's signature. Please try again."],

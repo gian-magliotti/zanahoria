@@ -85,12 +85,13 @@ describe("createEvent tx builder (L3.7)", () => {
     expect(chosen.txHash).toBe(goodAdaUtxo.txHash);
     expect(chosen.outputIndex).toBe(1);
 
-    // Throws when only token or collateral UTxOs exist
-    expect(() =>
+    // The collateral is better than nothing
+    expect(
       selectEventSeed([tokenUtxo, collateralUtxo], [
         { txHash: collateralUtxo.txHash, outputIndex: collateralUtxo.outputIndex },
       ]),
-    ).toThrow(ValidationError);
+    ).toBe(collateralUtxo);
+    expect(() => selectEventSeed([tokenUtxo])).toThrow(ValidationError);
   });
 
   it("validates CreateEventInput via Zod before building parts", () => {

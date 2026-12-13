@@ -2,6 +2,7 @@
 // a diagonal band of shapes, a perforated stub and a rubber stamp.
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { EventStatus } from "zanahoria-shared";
 import { BrandArt, usesBoardDesign } from "./brand-art";
 import { brandColors } from "@/lib/brand-colors";
 import { usePictureColors } from "@/lib/hooks";
@@ -15,15 +16,23 @@ interface Props {
   /** The event's square picture. Without it the ticket uses shapes and colors of the brand. */
   image?: string | null;
   badges?: ReactNode;
+  /** A tape across the ticket says when the event was cancelled or is over. */
+  status?: EventStatus;
   /** Text of the rubber stamp. */
   stamp?: string;
   /** No longer opens the door. */
   faded?: boolean;
+  /** Where the name leads, when the ticket itself isn't a link. */
+  eventHref?: string;
   /** Makes the whole ticket a link; otherwise its name is the page title. */
   href?: string;
 }
 
-export function TicketPass({ eventPolicy, name, when, where, number, image, badges, stamp = image ? undefined : "Staff revenue-split", faded = false, href }: Props) {
+const TAPE: Partial<Record<EventStatus, string>> = { Cancelled: "Cancelled", Distributing: "Event over" };
+
+export function TicketPass({ eventPolicy, name, when, where, number, image, badges, status, stamp, faded = false, href, eventHref }: Props) {
+  const tape = status && TAPE[status];
+  const mark = stamp ?? (image || tape ? undefined : "Staff revenue-split");
   const picture = usePictureColors();
   const style = image ? picture.style : brandColors(eventPolicy);
   const drawing = !image && !usesBoardDesign(eventPolicy);
@@ -48,7 +57,7 @@ export function TicketPass({ eventPolicy, name, when, where, number, image, badg
         <PassArt />
       )}
       <div className="pass-body">
-        <Name className="pass-name">{name}</Name>
+        <Name className="pass-name">{eventHref && !href ? <Link href={eventHref}>{name}</Link> : name}</Name>
         <span className="pass-number">Event pass #{String(number).padStart(4, "0")}</span>
         <span className="pass-meta">
           <span>{when}</span>
@@ -56,7 +65,8 @@ export function TicketPass({ eventPolicy, name, when, where, number, image, badg
         </span>
         {badges && <div className="pass-badges">{badges}</div>}
       </div>
-      {stamp && <span className="pass-stamp">{stamp}</span>}
+      {tape && <span className={`pass-tape ${status}`}>{tape}</span>}
+      {mark && <span className={`pass-stamp${tape && stamp ? " strong" : ""}`}>{mark}</span>}
     </div>
   );
   const className = `pass${faded ? " faded" : ""}${image ? " with-picture" : drawing ? " with-drawing" : ""}`;

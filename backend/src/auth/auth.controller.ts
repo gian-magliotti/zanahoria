@@ -1,11 +1,11 @@
-import { Controller, Get, HttpCode, Inject, Patch, Post, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, HttpCode, Inject, Patch, Post, Req, Res, UseGuards } from "@nestjs/common";
 import { api } from "zanahoria-shared";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { NoInput, ZBody } from "../common/zod.js";
 import type { AppConfig } from "../config.js";
 import { CONFIG } from "../tokens.js";
 import { AuthService, toUserDto } from "./auth.service.js";
-import { AuthGuard, CurrentUser, SESSION_COOKIE, type SessionUser, signSession } from "./session.js";
+import { AuthGuard, CurrentUser, SESSION_COOKIE, sessionOf, type SessionUser, signSession } from "./session.js";
 
 @Controller()
 export class AuthController {
@@ -53,11 +53,12 @@ export class AuthController {
     res.clearCookie(SESSION_COOKIE, { path: "/" });
   }
 
+  /** Nothing for a visitor: every public page asks, and not being signed in is no error. */
   @Get("me")
-  @UseGuards(AuthGuard)
   @NoInput()
-  async me(@CurrentUser() user: SessionUser) {
-    return toUserDto(await this.auth.me(user.id));
+  async me(@Req() req: Request) {
+    const user = await sessionOf(req, this.cfg);
+    return user && toUserDto(await this.auth.me(user.id));
   }
 
   @Patch("me")

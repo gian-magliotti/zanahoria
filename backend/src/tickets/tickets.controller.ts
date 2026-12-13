@@ -1,6 +1,6 @@
 // "My tickets": current tickets from the chain + history from the index.
 import { Controller, Get, Inject, Injectable, UseGuards } from "@nestjs/common";
-import type { api, CarrotClient, EventStatus, TicketView } from "zanahoria-shared";
+import type { api, CarrotClient, EventStatus, EventView, TicketView } from "zanahoria-shared";
 import { asc, eq } from "drizzle-orm";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
 import type { WalletActivity } from "../chain/wallet-activity.js";
@@ -11,6 +11,14 @@ import { events, tickets } from "../db/schema.js";
 import { DB, RECENT_CHAIN, WALLET_ACTIVITY } from "../tokens.js";
 import { EventsService } from "../events/events.service.js";
 import { IndexerService } from "./indexer.service.js";
+
+/** What the owner did, from how the ticket was before and after. */
+function actionOf(status: TicketEventStatus, before: TicketEventStatus | undefined, event: EventStatus | undefined): api.TicketAction {
+  if (status === "locked") return before === "listed" ? "unlisted" : "bought";
+  // The app only lets a ticket of a cancelled event out together with its refund.
+  if (status === "retired") return event === "Cancelled" ? "refunded" : "withdrawn";
+  return status;
+}
 
 @Injectable()
 export class TicketsService {
@@ -53,15 +61,37 @@ export class TicketsService {
     };
   }
 
+  /** A ticket its owner moved to their wallet, where the contract no longer sees it. */
+  private static inWallet(e: EventView, number: number, owner: string): TicketView {
+    return {
+      eventPolicy: e.eventPolicy,
+      number,
+      owner,
+      organizer: e.organizer,
+      currency: e.currency,
+      originalPrice: e.ticketPrice,
+      maxPrice: e.maxResalePrice,
+      resaleFee: e.resaleFee,
+      resaleClose: e.eventDate,
+      withdrawFrom: e.distributionDate,
+      listed: null,
+      vouchers: [],
+      vouchersRemaining: 0,
+      suspicious: false,
+      withdrawn: true,
+    };
+  }
+
   async mine(pkh: string): Promise<api.MyTicketsDto> {
     const caughtUp = this.indexer.catchUp(); // so the history reflects the last action
-    const [current, rows, meta, evs] = await Promise.all([
+    const [locked, rows, meta, evs] = await Promise.all([
       this.chain.getTicketsByOwner(pkh),
       caughtUp.then(() => this.db.select().from(tickets).where(eq(tickets.ownerPkh, pkh)).orderBy(asc(tickets.slot))),
       this.metadata(),
       this.onChain.views(),
     ]);
-    const statusOf = new Map(evs.map((e) => [e.eventPolicy, e.status]));
+    const eventOf = new Map(evs.map((e) => [e.eventPolicy, e]));
+    const statusOf = (policy: string) => eventOf.get(policy)?.status;
     // Every move, newest first. "locked" is a purchase unless the owner had just listed it.
     const last = new Map<string, TicketEventStatus>();
     const history: api.HistoryEntryDto[] = [];
@@ -73,14 +103,21 @@ export class TicketsService {
         eventName: event?.name ?? null,
         ticketImageUrl: event?.ticketImageUrl ?? null,
         number: r.ticketNumber,
-        action: r.status === "locked" ? (last.get(k) === "listed" ? "unlisted" : "bought") : r.status === "retired" ? "withdrawn" : r.status,
+        action: actionOf(r.status, last.get(k), statusOf(r.eventPolicy)),
         txHash: r.txHash,
         updatedAt: r.updatedAt.toISOString(),
       });
       last.set(k, r.status);
     }
+    const current = [...locked];
+    const shown = new Set(locked.map((t) => `${t.eventPolicy}#${t.number}`));
+    for (const [k, status] of last) {
+      const [policy, number] = k.split("#") as [string, string];
+      const event = eventOf.get(policy);
+      if (status === "retired" && event && !shown.has(k)) current.push(TicketsService.inWallet(event, Number(number), pkh));
+    }
     return {
-      current: current.map((t) => TicketsService.toDto(t, meta.get(t.eventPolicy), statusOf.get(t.eventPolicy) ?? "OnSale")),
+      current: current.map((t) => TicketsService.toDto(t, meta.get(t.eventPolicy), statusOf(t.eventPolicy) ?? "OnSale")),
       history,
     };
   }

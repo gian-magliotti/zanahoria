@@ -84,13 +84,15 @@ function StaffApp() {
     return <Forbidden why="Only the staff of this event can scan its tickets. Ask the organizer to add you." />;
   if (!me.data) return <Notice kind="error">{me.error ?? "You are not staff of this event."}</Notice>;
   const s = me.data;
+  if (!s.active)
+    return <Forbidden why="The organizer marked you absent from this event, so you can't scan its tickets. If that's a mistake, talk to them." href="/staff" back="My events" />;
 
   const tab = mode ?? (/bar|voucher/i.test(s.role ?? "") ? "bar" : "door");
 
   return (
     <div className="stack" style={{ gap: 20 }}>
       <div>
-        <StatusBadge status={s.status} /> {!s.active && <span className="badge bad">You are marked absent</span>}
+        <StatusBadge status={s.status} />
         <h1 style={{ margin: "8px 0 0" }}>{ev.data?.name ?? "Event"}</h1>
         <p className="muted" style={{ margin: "4px 0 0" }}>
           {s.displayName ?? "Staff"} · {s.role ?? "staff"} · {date(s.eventDate)}

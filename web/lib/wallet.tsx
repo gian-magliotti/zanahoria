@@ -8,6 +8,7 @@ import type { api } from "zanahoria-shared";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { http } from "./api";
 import { googleWallet, rememberedWallet, waitForExtension } from "./reconnect";
+import { sentTx } from "./sent-tx";
 import { startSocialLogin, type PendingSocialLogin } from "./social-login";
 import { CHAIN_MODE, NETWORK, NETWORK_ID, UTXOS_PROJECT_ID } from "./config";
 
@@ -281,6 +282,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     await http.logout();
     rememberedWallet.clear();
+    sentTx.clear();
     const { setBrowserWallet } = await import("./chain");
     setBrowserWallet(null);
     setUser(null);
@@ -302,22 +304,37 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [fromWindow]);
 
   const [lastTx, setLastTx] = useState<SentTx | null>(null);
-  const dismissTx = useCallback(() => setLastTx(null), []);
+  const dismissTx = useCallback(() => {
+    sentTx.clear();
+    setLastTx(null);
+  }, []);
+  /** Shows a sent transaction until it is in a block. */
+  const follow = useCallback(async (hash: string) => {
+    setLastTx({ hash, state: "sent" });
+    const { waitForTx } = await import("./chain");
+    const ok = await waitForTx(hash).catch(() => false);
+    if (sentTx.read() === hash) sentTx.clear();
+    setLastTx((t) => (t?.hash === hash ? { ...t, state: ok ? "confirmed" : "slow" } : t));
+  }, []);
+  // A reload in the middle of a purchase: keep following it.
+  useEffect(() => {
+    const hash = CHAIN_MODE === "mock" ? null : sentTx.read();
+    if (hash) void follow(hash);
+  }, [follow]);
 
   const submit = useCallback(
     async (txHex: string) => {
-      const { applyWalletSignature, chain, waitForTx } = await import("./chain");
+      const { applyWalletSignature, chain } = await import("./chain");
       if (CHAIN_MODE === "mock") return chain.submit(txHex);
       if (!cip30) throw new Error("Your wallet isn't connected. Connect it and try again.");
       const sig = await sign(cip30, txHex);
       const signedTxHex = await applyWalletSignature(txHex, sig);
       const txHash = await chain.submit(signedTxHex);
-      setLastTx({ hash: txHash, state: "sent" });
-      const ok = await waitForTx(txHash).catch(() => false);
-      setLastTx((t) => (t?.hash === txHash ? { ...t, state: ok ? "confirmed" : "slow" } : t));
+      sentTx.save(txHash);
+      await follow(txHash);
       return txHash;
     },
-    [cip30, sign],
+    [cip30, sign, follow],
   );
 
   const signPartial = useCallback(

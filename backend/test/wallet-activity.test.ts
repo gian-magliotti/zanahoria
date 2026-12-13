@@ -43,7 +43,7 @@ it("a resale is a sale for one and a purchase for the other", () => {
   const inputs = [ticket(ALICE, 12n), coins(BOB, 20n)];
   const outputs = [ticket(BOB), coins(ALICE, 11n), coins(BOB, 7n)];
   expect(move(ALICE, inputs, outputs)).toEqual(["resold", [1], 11n]);
-  expect(move(BOB, inputs, outputs)).toEqual(["bought", [1], -13n]);
+  expect(move(BOB, inputs, outputs)).toEqual(["bought_resale", [1], -13n]);
 });
 
 it("tells a first purchase, a listing and a change of mind apart", () => {

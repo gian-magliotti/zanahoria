@@ -24,7 +24,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/db.js";
 import { eventImages, events, staffProfiles } from "../db/schema.js";
 import type { AppConfig } from "../config.js";
-import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB, RECENT_CHAIN } from "../tokens.js";
+import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
 import { SharingTime } from "../chain/shared-reads.js";
 import { EventsCache } from "./events-cache.js";
 
@@ -42,7 +42,6 @@ export class EventsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
-    @Inject(RECENT_CHAIN) private readonly recent: CarrotClient,
     @Inject(CONFIG) cfg: AppConfig,
     @Inject(CLOCK) now: Clock,
     @Inject(SharingTime) sharing: SharingTime,
@@ -201,24 +200,25 @@ export class EventsService {
   }
 
   async staffView(policy: string, pkh: string): Promise<api.StaffViewDto> {
-    const [view, ev] = await Promise.all([this.recent.getStaffView(policy, pkh), this.recently(policy)]);
+    const ev = await this.recently(policy);
     if (!ev) throw new NotFoundException("event not found");
-    if (!view) throw new ForbiddenException("you are not staff of this event");
+    const member = ev.staff.find((s) => s.pkh === pkh);
+    if (!member) throw new ForbiddenException("you are not staff of this event");
     const [profile] = await this.db
       .select()
       .from(staffProfiles)
       .where(and(eq(staffProfiles.eventPolicy, policy), eq(staffProfiles.staffPkh, pkh)));
     return {
-      eventPolicy: view.eventPolicy,
-      pkh: view.pkh,
-      active: view.active,
-      bp: view.payment.bp,
-      eventDate: view.eventDate,
-      distributionDate: view.distributionDate,
-      status: view.status,
-      soldCount: view.soldCount,
+      eventPolicy: policy,
+      pkh,
+      active: member.active,
+      bp: member.payment.bp,
+      eventDate: ev.eventDate,
+      distributionDate: ev.distributionDate,
+      status: ev.status,
+      soldCount: ev.soldCount,
       maxTickets: ev.maxTickets,
-      expectedShare: view.estimatedPayout.toString(),
+      expectedShare: (member.active ? (ev.ticketPrice * BigInt(ev.soldCount) * BigInt(member.payment.bp)) / 10_000n : 0n).toString(),
       displayName: profile?.displayName ?? null,
       role: profile?.role ?? null,
     };
@@ -229,7 +229,7 @@ export class EventsService {
     const all = await this.list();
     return {
       organizing: all.filter((e) => e.organizerPkh === pkh),
-      staffing: all.filter((e) => e.staff.some((s) => s.pkh === pkh)),
+      staffing: all.filter((e) => e.staff.some((s) => s.pkh === pkh && s.active)),
     };
   }
 }

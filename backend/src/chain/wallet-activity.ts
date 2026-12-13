@@ -63,7 +63,7 @@ export function moveOf(tx: ChainTx, contracts: ContractAddresses, pkh: string, m
     if (status !== "locked") return is(TICKET_KIND[status], eventPolicy, numbers);
     // It came back to the same owner without a sale: they took it off the market.
     const resold = all.some((e) => e.status === "resold" && e.number === number);
-    return is(spent.length > 0 && !resold ? "unlisted" : "bought", eventPolicy, numbers);
+    return is(resold ? "bought_resale" : spent.length > 0 ? "unlisted" : "bought", eventPolicy, numbers);
   }
 
   // Someone else's purchase or resale, which leaves a part to the organizer and the platform.

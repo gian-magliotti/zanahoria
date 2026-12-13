@@ -1,4 +1,5 @@
 import {
+  cst,
   serializeNativeScript,
   toUtxo,
   type TxWallet,
@@ -17,6 +18,22 @@ import type { OutRef } from "../deployment.js";
 export function alwaysFailReferenceAddress(networkId: 0 | 1): string {
   return serializeNativeScript({ type: "any", scripts: [] }, undefined, networkId)
     .address;
+}
+
+/** The outputs a transaction spends, from its CBOR. */
+export function spentOutRefs(txHex: string): OutRef[] {
+  return cst
+    .deserializeTx(txHex)
+    .body()
+    .inputs()
+    .values()
+    .map((i) => ({ txHash: i.transactionId(), outputIndex: Number(i.index()) }));
+}
+
+/** Where a wallet's UTxO is, given as CIP-30 CBOR or as an object. */
+export function locateUtxo(utxo: UtxoInput): OutRef & { address: string } {
+  const { txHash, outputIndex, address } = toUtxo(utxo);
+  return { txHash, outputIndex, address };
 }
 
 function outRefKey(txHash: string, outputIndex: number): string {

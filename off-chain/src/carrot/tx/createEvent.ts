@@ -52,7 +52,8 @@ export type SeedCandidate = {
 };
 
 /**
- * Select an ADA-only UTxO that is not used as collateral (EC-L3-13).
+ * Select an ADA-only UTxO, leaving the collateral alone (EC-L3-13) unless it is
+ * the only one: spending it is valid, the wallet just has to set another apart.
  * Prefers UTxOs with at least 2 ADA.
  */
 export function selectEventSeed<T extends SeedCandidate>(
@@ -62,14 +63,18 @@ export function selectEventSeed<T extends SeedCandidate>(
   const collateralSet = new Set(
     collateralRefs.map((c) => `${c.txHash}#${c.outputIndex}`),
   );
-  const eligible = utxos.filter((u) => {
-    if (u.script !== undefined) return false;
-    if (collateralSet.has(`${u.txHash}#${u.outputIndex}`)) return false;
-    return Object.keys(u.value).every((unit) => unit === "lovelace");
-  });
+  const adaOnly = utxos.filter(
+    (u) =>
+      u.script === undefined &&
+      Object.keys(u.value).every((unit) => unit === "lovelace"),
+  );
+  const free = adaOnly.filter(
+    (u) => !collateralSet.has(`${u.txHash}#${u.outputIndex}`),
+  );
+  const eligible = free.length > 0 ? free : adaOnly;
   if (eligible.length === 0) {
     throw new ValidationError(
-      "No eligible ADA-only non-collateral UTxO found to seed CreateEvent (EC-L3-13).",
+      "No eligible ADA-only UTxO found to seed CreateEvent (EC-L3-13).",
     );
   }
   const preferred = eligible.find((u) => (u.value.lovelace ?? 0n) >= 2_000_000n);
@@ -209,7 +214,7 @@ export type BuildCreateEventTxResult = {
 
 /**
  * Build an unsigned `CreateEvent` transaction using Mesh 2 `TxBuilder`.
- * Selects a non-collateral ADA-only seed UTxO, attaches the event policy
+ * Selects an ADA-only seed UTxO, attaches the event policy
  * reference script on the event UTxO (X-4), and verifies the tx stays under
  * 15 KB (EC-L3-04).
  */

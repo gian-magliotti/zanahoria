@@ -105,9 +105,28 @@ describe("GET /me/tickets", () => {
 
     t.advance(49 * HOUR);
     await run(t, t.client.withdrawTicket(eventPolicy, number));
+    const kept = await bob.get("/me/tickets").expect(200);
+    expect(kept.body.current).toMatchObject([{ number, owner: BOB, location: "wallet", listed: null }]);
     await run(t, t.client.burnTicket(eventPolicy, number));
     const after = await bob.get("/me/tickets").expect(200);
     expect(after.body.current).toEqual([]);
     expect(after.body.history.map((h: { action: string }) => h.action)).toEqual(["burned", "withdrawn", "bought"]);
+  });
+
+  it("a refunded ticket stays visible, also when the contract no longer has it", async () => {
+    const { eventPolicy } = await createEvent(t);
+    const { number } = await run(t, t.client.buyTicket(eventPolicy, { pkh: ALICE, address: "x" }));
+    const alice = await t.as(ALICE);
+    await run(t, t.client.cancelEvent(eventPolicy));
+    const before = await alice.get("/me/tickets").expect(200);
+    expect(before.body.current).toMatchObject([{ number, location: "contract", refundable: true }]);
+
+    await run(t, t.client.claimRefund(eventPolicy, number));
+    // The real chain only looks at the contract.
+    const all = t.client.getTicketsByOwner.bind(t.client);
+    t.client.getTicketsByOwner = async (pkh) => (await all(pkh)).filter((x) => !x.withdrawn);
+    const after = await alice.get("/me/tickets").expect(200);
+    expect(after.body.current).toMatchObject([{ number, location: "wallet", eventStatus: "Cancelled", refundable: false }]);
+    expect(after.body.history.map((h: { action: string }) => h.action)).toEqual(["refunded", "bought"]);
   });
 });

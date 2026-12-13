@@ -5,6 +5,7 @@
 // `carrot.deployment.json`, and the connected browser wallet (CIP-30 or UTXOS).
 import { api, type CarrotClient, CarrotError, type PlatformConfig } from "zanahoria-shared";
 import { API_DOWN, parseJson } from "./api";
+import { SpentFunds, withFreshFunds } from "./fresh-wallet";
 import { honest } from "./honest-provider";
 import { payoutAddress } from "./payout-address";
 import {
@@ -63,6 +64,7 @@ type DeploymentResponse = {
 };
 
 let activeWallet: unknown = null;
+const spent = new SpentFunds();
 /** When this tab last sent a transaction or saw one confirmed. */
 let actedAt = -Infinity;
 let cachedClient: Promise<CarrotClient> | null = null;
@@ -82,6 +84,7 @@ export function resetRealClient(): void {
   sharedClient = null;
   cachedDeployment = null;
   actedAt = -Infinity;
+  spent.clear();
 }
 
 /**
@@ -137,11 +140,15 @@ async function loadBrowserDeployment(): Promise<ResolvedDeployment> {
 function providerThroughApi(offChain: OffChain, kind: ProviderKind, shared: boolean) {
   const origin = typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
   const url = `${origin}/api/chain/provider${shared ? "/shared" : ""}`;
-  return honest(
-    kind === "blockfrost"
-      ? offChain.createBlockfrostProvider(url)
-      : offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" }),
-  );
+  if (kind === "blockfrost") return honest(offChain.createBlockfrostProvider(url));
+  const koios = honest(offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" }));
+  // The SDK asks for the chain's time the way Blockfrost knows it first, and Koios answers 404.
+  const get = async (path: string) => {
+    if (path !== "blocks/latest") return koios.get(path);
+    const tip = (await koios.get("/tip")) as { block_time: number }[];
+    return { time: tip[0]?.block_time };
+  };
+  return Object.assign(Object.create(koios) as typeof koios, { get });
 }
 
 type OffChain = typeof import("zanahoria-off-chain");
@@ -212,7 +219,14 @@ export async function initRealBrowserClient(
 
   return offChain.createCarrotClient({
     provider,
-    wallet: wallet ?? undefined,
+    wallet: wallet
+      ? withFreshFunds(
+          wallet,
+          spent,
+          (address) => provider.fetchAddressUTxOs(address),
+          (u) => offChain.locateUtxo(u as Parameters<typeof offChain.locateUtxo>[0]),
+        )
+      : undefined,
     network: networkInput,
     deployment: resolved.deployment as Parameters<typeof offChain.createCarrotClient>[0]["deployment"],
     resolveAddress: (pkh) => payoutAddress(pkh, net === "mainnet" ? 1 : 0),
@@ -253,7 +267,16 @@ function realClientProxy(): CarrotClient {
         if (typeof fn !== "function") {
           throw new CarrotError("VALIDATION_ERROR", `Unsupported CarrotClient method: ${prop}`);
         }
-        return fn.apply(client, args);
+        const result = await fn.apply(client, args);
+        if (prop === "submit") {
+          const { spentOutRefs } = await import("zanahoria-off-chain");
+          try {
+            spent.add(spentOutRefs(args[0] as string));
+          } catch {
+            // It was sent anyway.
+          }
+        }
+        return result;
       };
     },
   });
