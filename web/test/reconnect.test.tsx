@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   waitForTx: vi.fn(async () => true),
   initCardanoWallet: vi.fn(),
   enable: vi.fn((): Promise<unknown> => Promise.reject(new Error("no popup"))),
+  openWindow: vi.fn(async () => ({ success: true, data: { method: "disable" } })),
   signTx: vi.fn(async () => "84aa"),
   push: vi.fn(),
   logout: vi.fn(async () => {}),
@@ -31,7 +32,7 @@ vi.mock("@/lib/chain", () => ({
   applyWalletSignature: async (_: string, signed: string) => signed,
   chain: { submit: m.submit },
 }));
-vi.mock("@utxos/sdk", () => ({ Web3Wallet: { initCardanoWallet: m.initCardanoWallet, enable: m.enable } }));
+vi.mock("@utxos/sdk", () => ({ Web3Wallet: { initCardanoWallet: m.initCardanoWallet, enable: m.enable }, openWindow: m.openWindow }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: m.push }), usePathname: () => "/organizer/new" }));
 
 import { WalletStatus } from "@/components/wallet-status";
@@ -44,6 +45,7 @@ function Page() {
       <p>wallet: {w.walletName ?? "none"}</p>
       <button onClick={() => void w.submit("84bb").catch(() => {})}>Buy</button>
       <button onClick={() => void w.connectSocial().catch((e: Error) => (document.title = e.message))}>Google</button>
+      <button onClick={() => void w.logout()}>Sign out</button>
       <WalletStatus />
     </>
   );
@@ -179,5 +181,15 @@ describe("sending a transaction", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(document.title).toBe("Sign-in cancelled."));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("disables the UTXOS session on sign-out so the next Google login lets the user pick an account", async () => {
+    m.user = { loginType: "social", walletAddress: ADDRESS, walletPkh: PKH, email: "ana@example.com" };
+    open();
+    await screen.findByText("wallet: ana@example.com");
+    fireEvent.click(screen.getByText("Sign out"));
+    await waitFor(() => expect(m.logout).toHaveBeenCalled());
+    expect(m.openWindow).toHaveBeenCalledWith({ method: "disable", projectId: "project" });
+    await screen.findByText("wallet: none");
   });
 });

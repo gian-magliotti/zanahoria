@@ -11,7 +11,7 @@ import { GoogleLogo } from "@/components/google-logo";
 function LoginInner() {
   const router = useRouter();
   const next = useSearchParams().get("next") || "/";
-  const { connect, connectSocial, confirmSocial, socialPending, devLogin, user, refresh, networkWarning } = useWallet();
+  const { connect, connectSocial, confirmSocial, switchSocialAccount, socialPending, devLogin, user, refresh, networkWarning } = useWallet();
   const [wallets, setWallets] = useState<InstalledWallet[]>([]);
   const { busy, error, run } = useAction();
   const [name, setName] = useState("");
@@ -75,6 +75,9 @@ function LoginInner() {
         <p style={{ margin: 0 }}>{socialPending.email ? <strong>{socialPending.email}</strong> : "One more step"}</p>
         <button className="btn block blue" disabled={busy} onClick={() => void run(() => confirmSocial())}>
           Confirm sign-in
+        </button>
+        <button className="btn block" disabled={busy} onClick={() => void run(() => switchSocialAccount())}>
+          Use a different account
         </button>
       </div>
     ) : (
