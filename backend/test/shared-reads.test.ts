@@ -51,9 +51,9 @@ describe("shared reads", () => {
   });
 });
 
-it("says that Koios failed instead of answering that there is nothing", async () => {
-  const { createCarrotProvider } = await import("zanahoria-off-chain");
-  const real = createCarrotProvider({ kind: "koios", network: "preprod", token: "" });
+it.each(["koios", "blockfrost"])("says that %s failed instead of answering that there is nothing", async (kind) => {
+  const { createBlockfrostProvider, createCarrotProvider } = await import("zanahoria-off-chain");
+  const real = kind === "koios" ? createCarrotProvider({ kind, network: "preprod", token: "" }) : createBlockfrostProvider("http://x");
   const answer = vi.fn();
   (real as unknown as { _axiosInstance: { defaults: { adapter: unknown } } })._axiosInstance.defaults.adapter = answer;
   const provider = honest(real);
@@ -62,6 +62,9 @@ it("says that Koios failed instead of answering that there is nothing", async ()
   expect(await provider.fetchAddressUTxOs("addr_test1abc")).toEqual([]); // really empty
   answer.mockImplementation(async (config) => Promise.reject(Object.assign(new Error("429"), { config })));
   await expect(provider.fetchAddressUTxOs("addr_test1abc")).rejects.toMatchObject({ status: 503 });
+  // Blockfrost's answer for an address nobody used yet.
+  answer.mockImplementation(async (config) => Promise.reject(Object.assign(new Error("404"), { config, response: { status: 404 } })));
+  expect(await provider.fetchAddressUTxOs("addr_test1abc")).toEqual([]);
   answer.mockImplementation(async (config) => ({ data: [], status: 200, statusText: "", headers: {}, config }));
   expect(await provider.fetchAddressUTxOs("addr_test1abc")).toEqual([]);
 });

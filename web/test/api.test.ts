@@ -33,8 +33,8 @@ describe("saving a new event", () => {
     );
   afterEach(() => vi.restoreAllMocks());
 
-  it("keeps trying while the API doesn't see it on chain", async () => {
-    const calls = answers(422, 422, 201);
+  it("keeps trying while the API doesn't see it on chain or its provider fails", async () => {
+    const calls = answers(422, 503, 201);
     await registerNewEvent(body, 5, 1);
     expect(calls).toHaveBeenCalledTimes(3);
   });

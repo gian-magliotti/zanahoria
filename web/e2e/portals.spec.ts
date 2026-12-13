@@ -20,6 +20,12 @@ async function manualCode(scope: Page | Locator): Promise<string> {
   return (await code.innerText()).trim();
 }
 
+// Everyone who signed in keeps a page open that asks for news: left open, the last
+// tests ran out of browser resources (net::ERR_INSUFFICIENT_RESOURCES).
+test.afterEach(async ({ browser }) => {
+  await Promise.all(browser.contexts().map((c) => c.close()));
+});
+
 test("clicking the empty page selects nothing, and text can still be selected", async ({ page }) => {
   await page.goto("/");
   const selected = () => page.evaluate(() => window.getSelection()?.toString() ?? "");

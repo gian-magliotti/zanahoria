@@ -60,7 +60,7 @@ export async function registerNewEvent(body: api.RegisterEventRequest, tries = 1
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       if (e.status === 409) return; // saved by an earlier try
-      if (e.status !== 422 || left <= 1) throw e;
+      if (![422, 503].includes(e.status) || left <= 1) throw e; // 503: the provider failed for a moment
       await new Promise((r) => setTimeout(r, everyMs));
     }
   }
@@ -92,7 +92,8 @@ export const http = {
   payoutAddress: async (pkh: string) => (await call<api.PayoutAddressDto>("GET", `/users/${pkh}/address`)).address,
   myTransactions: () => call<api.TransactionDto[]>("GET", "/me/transactions"),
   /** Tickets on sale that already got in. */
-  usedTickets: async (policy: string) => (await call<api.UsedTicketsDto>("GET", `/events/${policy}/used-tickets`)).numbers,
+  usedTickets: async (policy: string, how: "recent" | "now" = "recent") =>
+    (await call<api.UsedTicketsDto>("GET", `/events/${policy}/used-tickets${how === "now" ? "?now=1" : ""}`)).numbers,
   ticketCode: (policy: string, number: number) =>
     call<api.TicketCodeDto>("GET", `/events/${policy}/check-ins/${number}/code`),
   myCheckIn: (policy: string, number: number) =>

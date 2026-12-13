@@ -233,9 +233,8 @@ export async function buildCreateEventTx(input: {
   const walletWithCollateral = safeWallet as TxWallet & {
     getCollateral?: () => Promise<readonly UtxoInput[] | undefined>;
   };
-  const rawCollateral = walletWithCollateral.getCollateral
-    ? ((await walletWithCollateral.getCollateral()) ?? [])
-    : [];
+  // It is only asked for to leave it alone: some wallets fail when there is none.
+  const rawCollateral = (await walletWithCollateral.getCollateral?.().catch(() => undefined)) ?? [];
   const collateralRefs: OutRef[] = rawCollateral.map((c) => {
     const u = toUtxo(c);
     return { txHash: u.txHash, outputIndex: u.outputIndex };

@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   submit: vi.fn(async () => "cd".repeat(32)),
   waitForTx: vi.fn(async () => true),
   initCardanoWallet: vi.fn(),
+  enable: vi.fn((): Promise<unknown> => Promise.reject(new Error("no popup"))),
   signTx: vi.fn(async () => "84aa"),
   push: vi.fn(),
   logout: vi.fn(async () => {}),
@@ -30,7 +31,7 @@ vi.mock("@/lib/chain", () => ({
   applyWalletSignature: async (_: string, signed: string) => signed,
   chain: { submit: m.submit },
 }));
-vi.mock("@utxos/sdk", () => ({ Web3Wallet: { initCardanoWallet: m.initCardanoWallet, enable: () => Promise.reject(new Error("no popup")) } }));
+vi.mock("@utxos/sdk", () => ({ Web3Wallet: { initCardanoWallet: m.initCardanoWallet, enable: m.enable } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: m.push }), usePathname: () => "/organizer/new" }));
 
 import { WalletStatus } from "@/components/wallet-status";
@@ -42,6 +43,7 @@ function Page() {
     <>
       <p>wallet: {w.walletName ?? "none"}</p>
       <button onClick={() => void w.submit("84bb").catch(() => {})}>Buy</button>
+      <button onClick={() => void w.connectSocial().catch((e: Error) => (document.title = e.message))}>Google</button>
       <WalletStatus />
     </>
   );
@@ -154,5 +156,15 @@ describe("sending a transaction", () => {
     late("84aa");
     await new Promise((r) => setTimeout(r, 20));
     expect(m.submit).not.toHaveBeenCalled();
+  });
+
+  it("can stop waiting for the sign-in window too", async () => {
+    m.user = null;
+    m.enable.mockImplementationOnce(() => new Promise(() => {}));
+    open();
+    fireEvent.click(screen.getByText("Google"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.title).toBe("Sign-in cancelled."));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

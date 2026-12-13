@@ -189,13 +189,26 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const [approval, setApproval] = useState<WalletState["approval"]>(null);
+  /** Waits for the Google wallet's window. Closing it doesn't always reach us: the page must never wait forever. */
+  const fromWindow = useCallback(async <T,>(answer: Promise<T>, cancelled: string): Promise<T> => {
+    try {
+      return await new Promise<T>((done, reject) => {
+        answer.then(done, reject);
+        setApproval({ cancel: () => reject(new Error(cancelled)) });
+      });
+    } finally {
+      setApproval(null);
+    }
+  }, []);
+
   const connectSocial = useCallback(async () => {
     if (!UTXOS_PROJECT_ID) throw new Error("Google sign-in isn't available right now.");
     const { Web3Wallet } = await import("@utxos/sdk");
     let signing: Signing | null = null;
     const pending = await startSocialLogin({
       enable: async () => {
-        const w = await Web3Wallet.enable({ networkId: NETWORK_ID as 0 | 1, projectId: UTXOS_PROJECT_ID });
+        const w = await fromWindow(Web3Wallet.enable({ networkId: NETWORK_ID as 0 | 1, projectId: UTXOS_PROJECT_ID }), "Sign-in cancelled.");
         const address = await w.cardano.getChangeAddressBech32();
         const email = w.getUser()?.email ?? undefined;
         signing = {
@@ -204,13 +217,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             await w.onramp({ chain: "cardano" });
           },
         };
-        return { address, email, signData: (a: string, p: string) => w.cardano.signData(a, p) };
+        return { address, email, signData: (a: string, p: string) => fromWindow(w.cardano.signData(a, p), "Sign-in cancelled.") };
       },
       nonce: (address) => http.nonce(address),
       verify: (body) => http.verify(body),
     });
     setSocial({ pending, signing: signing! });
-  }, []);
+  }, [fromWindow]);
 
   const confirmSocial = useCallback(async () => {
     if (!social) throw new Error("Connect with Google first.");
@@ -274,24 +287,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setCip30(null);
   }, []);
 
-  const [approval, setApproval] = useState<WalletState["approval"]>(null);
   /** The Google wallet signs in a popup, and preparing the transaction can outlast the click that allows one. */
   const sign = useCallback(async (signing: Signing, txHex: string): Promise<string> => {
     if (signing.kind !== "social") return signing.signTx(txHex);
-    const cancelled = (reject: (e: Error) => void) => () => reject(new Error("You cancelled the signature."));
-    try {
-      if (navigator.userActivation?.isActive === false) {
-        await new Promise<void>((approve, reject) => setApproval({ approve, cancel: cancelled(reject) }));
+    const cancelled = "You cancelled the signature.";
+    if (navigator.userActivation?.isActive === false) {
+      try {
+        await new Promise<void>((approve, reject) => setApproval({ approve, cancel: () => reject(new Error(cancelled)) }));
+      } finally {
+        setApproval(null);
       }
-      // Closing that window doesn't always reach us: the page must never wait forever.
-      return await new Promise<string>((signed, reject) => {
-        signing.signTx(txHex).then(signed, reject);
-        setApproval({ cancel: cancelled(reject) });
-      });
-    } finally {
-      setApproval(null);
     }
-  }, []);
+    return fromWindow(signing.signTx(txHex), cancelled);
+  }, [fromWindow]);
 
   const [lastTx, setLastTx] = useState<SentTx | null>(null);
   const dismissTx = useCallback(() => setLastTx(null), []);
