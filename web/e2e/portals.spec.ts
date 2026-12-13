@@ -2,7 +2,7 @@
 // buy → door check-in (twice: second is refused) → voucher redeemed at the bar.
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 
-const EVENT = "Miga Salvaje"; // the demo event with two vouchers (backend/src/demo-events.ts)
+const EVENT = "Wild Crumb"; // the demo event with two voucher types (backend/src/demo-events.ts)
 
 async function signInAs(browser: Browser, label: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
@@ -19,6 +19,17 @@ async function manualCode(scope: Page | Locator): Promise<string> {
   await expect(code).not.toBeEmpty();
   return (await code.innerText()).trim();
 }
+
+test("clicking the empty page selects nothing, and text can still be selected", async ({ page }) => {
+  await page.goto("/");
+  const selected = () => page.evaluate(() => window.getSelection()?.toString() ?? "");
+  await page.mouse.dblclick(20, 300);
+  expect(await selected()).toBe("");
+  await page.locator("main p").first().dblclick({ position: { x: 20, y: 10 } });
+  expect(await selected()).not.toBe("");
+  await page.mouse.click(20, 300);
+  expect(await selected()).toBe("");
+});
 
 test("menu shows each role only what it can use", async ({ browser }) => {
   const guest = await signInAs(browser, "Participant A");
@@ -42,7 +53,7 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
   await guest.getByRole("button", { name: "Buy ticket" }).click();
   await guest.getByRole("link", { name: "Open it" }).click();
   await guest.waitForURL(/\/me\/tickets\//);
-  await expect(guest.getByText("2 × GENERAL", { exact: true })).toBeVisible();
+  for (const voucher of ["1 × BREAD", "1 × COFFEE"]) await expect(guest.getByText(voucher, { exact: true }).first()).toBeVisible();
   const policyUrl = guest.url();
   const ticketCode = await manualCode(guest);
 
@@ -74,8 +85,9 @@ test("buy, check in at the door, redeem a voucher at the bar", async ({ browser 
 
   await guest.getByRole("button", { name: "Approve" }).click();
   await expect(guest.getByText("Redeemed! Enjoy.")).toBeVisible({ timeout: 15_000 });
-  await expect(guest.getByText("1 × GENERAL", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(bar.getByRole("status")).toContainText("Redeemed 1 × GENERAL", { timeout: 15_000 });
+  await expect(guest.getByText("1 × BREAD", { exact: true })).toHaveCount(0, { timeout: 15_000 });
+  await expect(guest.getByText("1 × COFFEE", { exact: true }).first()).toBeVisible();
+  await expect(bar.getByRole("status")).toContainText("Redeemed 1 × BREAD", { timeout: 15_000 });
 });
 
 test("organizer creates an event and sees it in their portal", async ({ browser }) => {
@@ -113,8 +125,8 @@ test("organizer adds staff with an invite link, staff accepts, event is created"
   const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
   await org.getByLabel("Event date").fill(day(5));
   await org.getByLabel("Payout date").fill(day(6));
-  await org.getByLabel("Choose event cover").setInputFiles("../backend/assets/demo/miga-salvaje-cover.jpg");
-  await org.getByLabel("Choose ticket image").setInputFiles("../backend/assets/demo/miga-salvaje-ticket.jpg");
+  await org.getByLabel("Choose event cover").setInputFiles("../backend/assets/demo/wild-crumb-cover.jpg");
+  await org.getByLabel("Choose ticket image").setInputFiles("../backend/assets/demo/wild-crumb-ticket.jpg");
   await expect(org.getByAltText("Ticket image preview")).toBeVisible();
   await org.getByRole("button", { name: "+ Add staff" }).click();
   await org.getByLabel("Role").fill("Door");
@@ -213,7 +225,7 @@ test("the home leads to the events page, which can be searched", async ({ page }
 test("a cancelled event: no resale, the seller unlists, then refund and burn together", async ({ browser }) => {
   const seller = await signInAs(browser, "Participant A");
   await seller.goto("/events");
-  await seller.getByRole("link", { name: /Tinta Mutante/ }).first().click();
+  await seller.getByRole("link", { name: /Mutant Ink/ }).first().click();
   await seller.getByRole("button", { name: "Buy ticket" }).click();
   await seller.getByRole("link", { name: "Open it" }).click();
   await seller.waitForURL(/\/me\/tickets\//);

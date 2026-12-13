@@ -4,12 +4,15 @@ import { Controller, Get, Inject, NotFoundException } from "@nestjs/common";
 import { loadCarrotDeployment } from "zanahoria-off-chain/node";
 import { NoInput } from "../common/zod.js";
 import type { AppConfig } from "../config.js";
-import { CONFIG } from "../tokens.js";
-import { realClientOptions } from "./real-client.js";
+import { CHAIN_PROVIDER, CONFIG } from "../tokens.js";
+import { type ProviderUpstream, realClientOptions } from "./real-client.js";
 
 @Controller("chain")
 export class ChainController {
-  constructor(@Inject(CONFIG) private readonly cfg: AppConfig) {}
+  constructor(
+    @Inject(CONFIG) private readonly cfg: AppConfig,
+    @Inject(CHAIN_PROVIDER) private readonly provider: ProviderUpstream | null,
+  ) {}
 
   @Get("deployment")
   @NoInput()
@@ -28,6 +31,8 @@ export class ChainController {
       network: this.cfg.network,
       deployment,
       indexerUrl: opts.indexerUrl,
+      /** What /chain/provider speaks. */
+      provider: this.provider?.kind ?? "koios",
     };
   }
 }

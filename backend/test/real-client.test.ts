@@ -1,7 +1,7 @@
 // L4.12 seam: real CarrotClient wiring (Yaci / Blockfrost / Koios + deployment file + GET /chain/deployment).
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { saveCarrotDeployment } from "zanahoria-off-chain/node";
 import { ChainController } from "../src/chain/chain.controller.js";
@@ -15,8 +15,10 @@ describe("real chain seam", () => {
       network: "preprod",
       indexerUrl: "http://localhost:8080/api/v1",
       providerUrl: null,
+      blockfrostProjectId: null,
+      demeterApiKey: null,
       koiosApiKey: null,
-      deploymentPath: "../off-chain/carrot.deployment.json",
+      deploymentPath: resolve("../off-chain/carrot.deployment.json"),
     });
 
     expect(
@@ -28,6 +30,8 @@ describe("real chain seam", () => {
       network: "preview",
       indexerUrl: null,
       providerUrl: null,
+      blockfrostProjectId: null,
+      demeterApiKey: null,
       koiosApiKey: "my-koios-jwt",
       deploymentPath: "/tmp/deploy.json",
     });
@@ -74,11 +78,12 @@ describe("real chain seam", () => {
       const ctrl = new ChainController({
         ...loadConfig({ NODE_ENV: "test", CARDANO_NETWORK: "preprod" }),
         chain: "real",
-      });
+      }, null);
       expect(ctrl.deployment()).toEqual({
         network: "preprod",
         deployment: sample,
         indexerUrl: "http://localhost:8080/api/v1/",
+        provider: "koios",
       });
     } finally {
       if (prevPath === undefined) delete process.env.CARROT_DEPLOYMENT_FILE;

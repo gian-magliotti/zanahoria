@@ -272,6 +272,10 @@ Common: the spent input holds exactly one `d.event_policy."LOT"`;
 | `Buy{buyer}` | `!config().paused`; `buyer` is 28 bytes long; `ev.status = OnSale` (sales stay open after `event_date`, for door sales, until `Distribute`; the organizer can stop them earlier with `CloseLot`); the tx has exactly **one** input at `lot_script` **[X-9]** (the validator reads `lot_script` from the spent input's own address) and none at `tickets_script` or `escrow_script`, so a primary sale never shares a transaction with a resale or an escrow movement that could count the same platform fee output (issue #1); `d.sold < d.last − d.first + 1`; let `n = d.first + d.sold`, `V = ticket_vouchers(ev, n)` (§8). Continuation: same value (lovelace not lower), datum `d` with `sold + 1`. `mint(E) = {222(n): 1, 100(n): 1} ∪ V`. **Ticket output** (the one holding `E.222(n)`): canonical `tickets_script` address, non-ADA value exactly `{E.222(n): 1} ∪ V`, no reference script, inline `TicketDatum` equal to `{event_policy: E, number: n, owner: buyer, organizer: ev.organizer, currency: ev.currency, original_price: ev.ticket_price, max_price: max_price(ev), resale_fee: ev.resale_fee, resale_close: ev.event_date, withdraw_from: ev.distribution_date, listed: None}`. **Reference output** (holding `E.100(n)`): canonical `reference_script` address, non-ADA value exactly `{E.100(n): 1}`, inline datum that decodes as `Cip68Datum` **[D-9]**. **Escrow output**: canonical `escrow_script` address, ADA only, no reference script, lovelace `≥ ev.ticket_price`, inline `EscrowDatum{event_policy: E, buyer, number: n, amount: ev.ticket_price}`. **Platform fee**: `paid_to(config().platform_pkh) ≥ platform_fee(ev.ticket_price)`. |
 | `CloseLot` | `signed_by(ev.organizer)`; `d.sold = d.last − d.first + 1` **or** `after(ev.event_date)` **or** `ev.status = Cancelled`; `mint(E).LOT = −(E.LOT held by the inputs)`, which is one per lot input, and no output holds `E.LOT` (several lots may close in one tx) **[D-11]**. |
 
+The off-chain SDK closes up to 16 eligible lots per transaction to leave
+room in the execution budget. Submit and confirm each batch before building
+the next one from the remaining lots.
+
 ### 7.4 `tickets` (spend)
 
 Common: the spent input holds exactly one `d.event_policy.222(d.number)`
@@ -285,14 +289,22 @@ non-ADA value (the 222 and the vouchers); lovelace may only grow.
 |---|---|
 | `List{price}` | `signed_by(d.owner)`; `!config().paused`; `0 ≤ price ≤ d.max_price`; `before(d.resale_close)`; continuation with the same value and `d` with `listed = Some(price)`. Re-listing at a new price is allowed. |
 | `Unlist` | `signed_by(d.owner)`; `d.listed ≠ None`; continuation with the same value and `listed = None`. Never reads Settings. |
-| `BuyResale{buyer}` | `d.listed = Some(price)`; `before(d.resale_close)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.event_date)` (L2.10: once the event is cancelled a listed ticket carries a refund of `original_price` **[D-2]**, so it could otherwise be bought below that and refunded in the same tx at the seller's expense; the authenticated `ev.event_date` also stops the resale of a 222 re-deposited with a forged datum after `Withdraw`, EC-L2-14); `!config().paused` **[D-5]**; exactly one input at the tickets script (its payment credential, any stake credential) **[X-9]**; aggregated payments: `d.owner ← price`, `d.organizer ← original_price × resale_fee / BP` **[D-4]**, `config().platform_pkh ← original_price × config().resale_fee_bp / BP` (`resale_fees`, §8: on `original_price`, never on the resale price; a total of 0 needs no output, so `price = 0` is a transfer that still pays the fees); continuation with the same value and `d` with `owner = buyer`, `listed = None`, every other field unchanged. `buyer` does not sign (§2). |
+| `BuyResale{buyer}` | `d.listed = Some(price)`; `before(d.resale_close)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.event_date)` (L2.10: once the event is cancelled a listed ticket carries a refund of `original_price` **[D-2]**, so it could otherwise be bought below that and refunded in the same tx at the seller's expense; the authenticated `ev.event_date` also stops the resale of a 222 re-deposited with a forged datum after `Withdraw`, EC-L2-14); `!config().paused` **[D-5]**; exactly one input at the tickets script (its payment credential, any stake credential) **[X-9]**; aggregated payments: `d.owner ← price`, `d.organizer ← original_price × resale_fee / BP` **[D-4]**, `config().platform_pkh ← original_price × config().resale_fee_bp / BP` (`resale_fees`, §8: on `original_price`, never on the resale price; a total of 0 needs no output, so `price = 0` is a transfer that still pays the fees); continuation with the same value and `d` with `owner = buyer`, `listed = None`, every other field unchanged. `buyer` does not sign (§2). **Known gap:** unlike `lot.Buy`, the length of `buyer` is not checked, so a key that is not 28 bytes long locks the ticket for good (no one can sign `Unlist`, `Redeem` or `Withdraw` for it); only the payer loses, and the SDK only takes a valid key. Adding the check changes the `tickets` hash (#2). |
 | `Redeem{code, amount}` | `amount > 0`; the input holds at least `amount` of `E.voucher_token_name(code)`; `d.listed = None`; `signed_by(d.owner)`; `ev = event_ref(E)` with `ev.status = OnSale` and `before(ev.distribution_date)`; some member `s` of `ev.staff` with `s.active`, `s.pkh ≠ d.owner`, `signed_by(s.pkh)` **[D-7]**; exactly one input at the tickets script; `mint(E) = {voucher_token_name(code): −amount}` exactly (one type per tx); continuation with the same datum and the input value minus `amount` of that type, every other voucher type intact **[L2.12]**. |
 | `Withdraw` | `signed_by(d.owner)`; `after(d.withdraw_from)` **or** `event_ref(E).status = Cancelled`; no output whose payment credential is the tickets script (any stake credential) holds the 222: the ticket leaves the contract. A listed ticket can be withdrawn (the listing ends). The event is read only when the date has not been reached. Never reads Settings. |
 
+The preprod flow builds `Withdraw` using the current owner recorded in the
+ticket datum. After that transaction confirms, the holder can spend the
+withdrawn 222 together with the matching 100 at `ticket_reference` to burn
+the pair.
+
 ### 7.5 `ticket_reference` (spend)
 
-`BurnReference`: the spent input holds exactly one token of some policy `P`
-whose name is `100(n)`; the same tx mints `P.100(n) = −1` and `P.222(n) = −1`.
+`BurnReference`: among the assets of the spent input there is exactly one
+whose name is a canonical `100(n)` (§4.1), of whatever policy `P`, and its
+quantity is 1; the same tx mints `P.100(n) = −1` and `P.222(n) = −1`. The
+datum is never read and no signature is required: whoever holds the 222 can
+burn the pair.
 Any UTxO at this address without such a token can never be spent.
 
 ### 7.6 `escrow` (spend, withdraw, publish)
@@ -347,13 +359,13 @@ All operands are non-negative integers; `/` is floor division.
 | Buy | lot (`Buy`) | event, Settings | `222 +1`, `100 +1`, `ticket_vouchers(ev, n)` (`MintTicket`) | lot continuation, ticket, reference, escrow, platform fee | buyer pays |
 | Mark absent / Update vouchers / Cancel | event | — | — | event continuation | organizer |
 | Distribute | event (`Distribute`) | — | — | event continuation | anyone; `after(distribution_date)` |
-| Release (batch of 20–40) | escrow UTxOs (`Release`) + withdraw-0 escrow (`Release`) | event | — | one payout per active staff PKH + organizer | anyone |
+| Release (batch of up to 40) | escrow UTxOs of one event (`Release`) + withdraw-0 escrow (`Release`); every other input is a wallet input | event (`Distributing`) | — | payouts aggregated per PKH to the active staff and the organizer (a share of 0 needs no output) | anyone |
 | Close lots | lots (`CloseLot`) | event | `LOT −k` (`BurnLot`) | — | organizer |
 | List / Unlist | ticket | Settings (List only) | — | ticket continuation | owner |
-| Buy resale | ticket (`BuyResale`) | Settings, event | — | ticket continuation, seller, organizer, platform | buyer pays |
-| Redeem vouchers | ticket (`Redeem`) | event | `VOUCHER_code −q`, one type (`RedeemVoucher`) | ticket continuation | owner + active staff |
-| Withdraw | ticket (`Withdraw`) | event (only if cancelled) | — | owner's wallet | owner |
-| Burn ticket | 100 UTxO (`BurnReference`) + 222 from wallet | — | `222 −1`, `100 −1`, every voucher type left `−r` (`BurnTicket`) | holder's wallet | holder |
+| Buy resale | ticket (`BuyResale`), the only input at `tickets` | Settings, event (`OnSale`) | — | ticket continuation, seller, organizer, platform | buyer pays; `before(resale_close)` and `before(ev.event_date)` |
+| Redeem vouchers | ticket (`Redeem`, not listed), the only input at `tickets` | event (`OnSale`) | `VOUCHER_code −q`, one type (`RedeemVoucher`) | ticket continuation | owner + active staff ≠ owner; `before(ev.distribution_date)` |
+| Withdraw | ticket (`Withdraw`) | event (only to withdraw a cancelled event's ticket before `withdraw_from`) | — | the 222 and its vouchers, anywhere but the tickets script (normally the owner's wallet) | owner; `after(withdraw_from)` unless the event is cancelled |
+| Burn ticket | 100 UTxO (`BurnReference`) + 222 from wallet (or the ticket UTxO spent with `Withdraw` in the same tx) | — | `222 −1`, `100 −1`, and the vouchers left, any amount of each type (`BurnTicket`; the SDK burns them all) | holder's wallet | holder (no rule requires a signature: spending the 222 does) |
 | Claim refund | escrow (`Refund`) + ticket (`Withdraw`) or 222 from wallet | event | optional `BurnTicket` | holder's wallet | holder |
 
 ## 10. Invariants

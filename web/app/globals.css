@@ -834,6 +834,7 @@ th {
 
 /* ---------- brand assets ---------- */
 .brand img {
+  user-select: none;
   display: block;
   height: 44px;
   width: auto;
@@ -2890,7 +2891,7 @@ main:focus {
 }
 .next-event {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
   background: var(--surface);
   color: var(--fg);
   border: var(--border);
@@ -2956,7 +2957,7 @@ main:focus {
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  padding: 28px;
+  padding: 22px;
 }
 .next-body h2 {
   margin: 0;
@@ -2972,7 +2973,7 @@ main:focus {
 .next-about {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   color: var(--muted);
 }

@@ -15,6 +15,8 @@ export async function createApp(deps: AppDeps, opts: { logger?: boolean; prefix?
   if (opts.prefix) app.setGlobalPrefix(opts.prefix);
   // Event photos come as base64 JSON (≤ 1 MB of image ≈ 1.4 MB of text).
   app.useBodyParser("json", { limit: "1.5mb" });
+  // Signed transactions on their way to the chain provider (max 16 KB on chain).
+  app.useBodyParser("raw", { type: "application/cbor", limit: "64kb" });
   app.use(cookieParser());
   app.useGlobalFilters(new AllErrorsFilter());
   app.enableCors({ origin: deps.config.webOrigin, credentials: true });

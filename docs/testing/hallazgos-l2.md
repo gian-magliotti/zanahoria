@@ -53,8 +53,8 @@ de spec) y qué test lo cubre.
 - **Consecuencia de X-9.** `BuyResale` no puede combinarse con ningún otro
   input de tickets en la misma tx (por ejemplo, el `Unlist` de otra entrada).
   Lo documenta `buy_resale_with_unlist_of_another_ticket_is_rejected`.
-- **Pendiente:** no hay vectores de `resale_fees` en
-  `spec/vectors/formulas.json`.
+- **Vectores de `resale_fees`** en `spec/vectors/formulas.json`, verificados
+  en Aiken y TypeScript en el trabajo diferido de #25.
 
 ## L2.6 · tickets `Redeem` (canje de vouchers)
 
@@ -494,3 +494,91 @@ El peor caso usa alrededor del 9 % de la memoria máxima de una tx (14 M).
   y, si falta con `vouchersPerTicket > 0`, el off-chain usa `["GENERAL"]`
   (`DEFAULT_VOUCHER_CODE`). Queda hasta que L3/L4 permitan elegir los
   códigos.
+
+## L2.11 (#42) · Corrida E2E en preprod (M2 y M3)
+
+Verificación completa de M2 y M3 sobre la red real de preprod con los
+validadores de L2.12 (`off-chain/carrot.deployment.json`). Los 13 criterios
+pasaron y los 6 UTxOs con scripts de referencia en la wallet de deploy
+permanecieron intactos al finalizar. Detalle de transacciones y ExUnits reales
+en [`docs/deploy/preprod.md`](../deploy/preprod.md).
+
+- **Firma de `Withdraw`.** El runner reutilizaba un estado de intentos previos
+  y enviaba el retiro con una wallet distinta al dueño guardado en el datum.
+  Koios devolvía `MissingVKeyWitnessesUTXOW` con la credencial del comprador de
+  reventa. El runner elige la wallet a partir del datum actual de la entrada y
+  verifica los firmantes requeridos por el plan antes de enviar. Las pruebas
+  Aiken `withdraw_without_signatures` y
+  `spend_withdraw_without_signature_is_rejected` cubren el requisito on-chain.
+- **Mínimo de `List`.** El campo `listed = Some(price)` amplía el datum. El
+  caso observado llevaba 1 706 760 lovelace y requería 1 732 620. El builder
+  calcula el mínimo de la continuación y conserva cualquier saldo por encima de
+  él (`off-chain/src/carrot/tx/resale.test.ts` verifica el incremento).
+- **Continuación del evento.** `MarkAbsent`, `Cancel` y `Distribute` deben
+  conservar el script de referencia del UTxO de evento. #36 incorporó la
+  preservación en el builder; la regresión en
+  `off-chain/src/carrot/tx/eventAdmin.test.ts` cubre `MarkAbsent` sin pasar
+  código explícito.
+- **Reloj de Koios.** La validez usa el tiempo del último bloque. Para Koios,
+  `chainTime` consulta `/tip` y lee `block_time`;
+  `off-chain/src/settings.test.ts` cubre ese formato y el de Blockfrost/Yaci.
+- **`CloseLot` y `Release` en red real.** Cerrar 20 lotes juntos consumió
+  14 791 862 unidades de memoria y 4 641 247 853 pasos; el SDK limita las
+  tandas a 16 lotes (`B.closeLots.batch1`: 10 226 734 mem = 58,4 % del límite,
+  3 202 062 139 pasos = 32,0 %). `B.release.batch1` con 40 escrows + 1 withdraw
+  consumió 7 319 736 mem (41,8 %) y 3 571 979 793 pasos (35,7 %), confirmando
+  en cadena real que `DEFAULT_RELEASE_MAX_INPUTS = 40` mantiene amplio margen.
+
+## L2.11 · Retiro por fecha en preprod y spec sincronizado (#2)
+
+- **Retiro por fecha y quema, con vouchers.** Se retiró y quemó la entrada #1
+  del Evento A. Tenía un `VOUCHER_DRINK` restante y había pasado por una
+  reventa. Hashes y ExUnits en
+  [`docs/deploy/preprod.md`](../deploy/preprod.md#m2-y-m3-resultados-por-criterio).
+  Sin bugs.
+- **Brecha on-chain: `BuyResale` no valida el largo de `buyer`.** `lot.Buy`
+  exige `is_pkh(buyer)`, y el comentario de `utils.is_pkh` dice que cada
+  clave guardada por un validador se chequea con esa función. `BuyResale`
+  guarda `buyer` como nuevo `owner` sin chequearlo. Con una clave que no mide
+  28 bytes, nadie puede firmar `Unlist`, `Redeem` ni `Withdraw`, y la entrada
+  queda bloqueada para siempre. Solo pierde quien paga. **No se tocó el
+  validador**, porque cambiaría el hash de `tickets` y obligaría a
+  redeployar: queda reportado en #2 y como EC-L2-24. Mitigación off-chain:
+  `buildBuyResaleParts` rechaza una clave que no sean 56 caracteres hex en
+  minúscula (`resale.test.ts`, "buyResale rejects a buyer key that is not
+  28 bytes").
+- **Spec.** Se revisaron §5, §7.1, §7.4, §7.5, §7.6, §8, §9 y §10 contra el
+  código. Los tipos, las ramas y las fórmulas coinciden. Se corrigió la
+  redacción del §7.5 y de las filas del §9 (Release, Buy resale, Redeem,
+  Withdraw y Burn ticket), y se anotó la brecha de arriba en §7.4.
+
+## #25 · Cobertura diferida de L2.9, L2.10 y L2.12
+
+Se aplicó un mutante por vez en copias descartables de `on-chain/`. Se
+ejecutaron las suites filtradas con `aiken check -m carrot/<módulo> -m
+carrot/tests/<módulo>` y se restauró el archivo original entre ejecuciones.
+Para los invariantes se usó el filtro `carrot/tests/invariants`.
+
+| Alcance | Mutantes | Detectados | Equivalentes |
+|---|---:|---:|---:|
+| L2.9 · Refund y su wrapper | 18 | 18 | 0 |
+| L2.10 · BuyResale | 14 | 14 | 0 |
+| L2.10 · Invariantes | 30 | 30 | 0 |
+| L2.12 · vouchers, Buy, mint, Redeem y UpdateVouchers | 67 | 63 | 4 |
+| **Total** | **129** | **125** | **4** |
+
+- **Fechas de reventa independientes.** Las pruebas que usaban la misma fecha
+  en el evento y en el datum no distinguían la ausencia de una de las dos
+  cotas. `inv7_resale_bounded_by_the_datum_resale_close` y
+  `inv7_resale_bounded_by_the_event_date` hicieron fallar ambos mutantes.
+- **Quema del par CIP-68.** `inv8_burn_222_only_and_move_the_100_is_rejected`
+  distingue la ausencia del chequeo de quema del 100. El mutante sobrevivió
+  a la primera pasada sobre la suite de invariantes.
+- **Refund del escrow del mismo número.** Se documenta con
+  `refund_forged_escrow_of_the_same_number_is_a_donation` que el tenedor del
+  222 puede cobrar un escrow adicional financiado para esa entrada.
+- **L2.12.** Cuatro mutantes equivalentes dejan pasar el cero en un chequeo
+  aislado. `MintTicket` con `q >= 0`, `RedeemVoucher` y `BurnTicket` con
+  `q <= 0` conservan el comportamiento porque el ledger omite entradas de
+  mint con cantidad cero. `Redeem` con `amount >= 0` sigue exigiendo un
+  mint exacto con una entrada de cantidad cero, que no existe en el ledger.

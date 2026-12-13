@@ -1,12 +1,15 @@
-// Demo data for the mock chain (CARROT_SEED_DEMO=1): five fictional events on
-// sale with two staff members, so the portals have something to show on first run.
+// Demo data (CARROT_SEED_DEMO=1): five fictional events, so the portals have
+// something to show on first run. On the mock chain they are created at boot with
+// two staff members. On a public network they already exist (create-demo-events.ts):
+// only their names and pictures, which aren't on chain, are added.
 import { readFile } from "node:fs/promises";
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common";
+import { eq } from "drizzle-orm";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/db.js";
 import { checkIns, eventImages, events, indexerCursor, redemptionRequests, staffProfiles, tickets } from "./db/schema.js";
-import { DEMO_EVENTS, type DemoEvent } from "./demo-events.js";
+import { DEMO_EVENTS, type DemoEvent, demoEventInput, readOnChainDemo } from "./demo-events.js";
 import { imageColumn } from "./events/events.service.js";
 import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "./tokens.js";
 
@@ -31,11 +34,24 @@ export class DemoSeed implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap() {
-    if (!this.cfg.seedDemo || this.cfg.chain !== "mock") return;
+    if (!this.cfg.seedDemo) return;
+    if (this.cfg.chain === "real") return this.describeOnChain();
     if ((await this.chain.listEvents()).length > 0) return;
     await this.clearOldChain();
     for (const [i, e] of DEMO_EVENTS.entries()) await this.create(e, i);
     this.log.log(`${DEMO_EVENTS.length} demo events created`);
+  }
+
+  private async describeOnChain() {
+    // The database was used with the mock chain before: nothing in it exists on this network.
+    const simulated = await this.db.select().from(events).where(eq(events.organizerPkh, DEMO.organizer)).limit(1);
+    if (simulated.length > 0) await this.clearOldChain();
+    const demo = await readOnChainDemo();
+    if (demo?.network !== this.cfg.network) return;
+    for (const e of DEMO_EVENTS) {
+      const policy = demo.events[e.slug];
+      if (policy) await this.describe(e, policy, demo.organizer);
+    }
   }
 
   /**
@@ -55,39 +71,42 @@ export class DemoSeed implements OnApplicationBootstrap {
     const planned = Date.parse(e.date);
     const eventDate = planned > this.now() + DAY ? planned : this.now() + (i + 1) * 7 * DAY;
     const plan = await this.chain.createEvent({
-      organizer: DEMO.organizer,
-      ticketPrice: BigInt(e.priceAda) * 1_000_000n,
-      maxResaleSurcharge: e.resaleMarkupPct * 100,
-      resaleFee: e.resaleFeePct * 100,
-      maxTickets: e.tickets,
-      vouchersPerTicket: e.vouchers,
-      staff: [
+      ...demoEventInput(e, DEMO.organizer, [
         { pkh: DEMO.door, payment: { kind: "Percentage", bp: 1_500 } },
         { pkh: DEMO.bar, payment: { kind: "Percentage", bp: 1_000 } },
-      ],
+      ]),
       eventDate,
       distributionDate: planned === eventDate ? Date.parse(e.payout) : eventDate + 3 * DAY,
     });
     await this.chain.submit(plan.unsignedTxHex);
     const eventPolicy = plan.eventPolicy;
-    const basePath = process.env.CARROT_API_BASE_PATH ?? "/api";
-    await this.db.insert(events).values({
-      eventPolicy,
-      name: e.name,
-      description: e.description,
-      location: e.location,
-      ...imageColumn("cover", eventPolicy, this.now(), basePath),
-      ...imageColumn("ticket", eventPolicy, this.now(), basePath),
-      organizerPkh: DEMO.organizer,
-    });
-    for (const kind of ["cover", "ticket"] as const) {
-      // Same path from src/ (tests) and dist/ (production).
-      const file = await readFile(new URL(`../assets/demo/${e.slug}-${kind}.jpg`, import.meta.url));
-      await this.db.insert(eventImages).values({ eventPolicy, kind, contentType: "image/jpeg", data: file.toString("base64") });
-    }
+    await this.describe(e, eventPolicy, DEMO.organizer);
     await this.db.insert(staffProfiles).values([
       { eventPolicy, staffPkh: DEMO.door, displayName: "Juana", role: "door" },
       { eventPolicy, staffPkh: DEMO.bar, displayName: "Tomás", role: "bar" },
     ]);
+  }
+
+  /** Name, texts and pictures. Keeps an event that is already registered. */
+  private async describe(e: DemoEvent, eventPolicy: string, organizerPkh: string) {
+    const basePath = process.env.CARROT_API_BASE_PATH ?? "/api";
+    const added = await this.db
+      .insert(events)
+      .values({
+        eventPolicy,
+        name: e.name,
+        description: e.description,
+        location: e.location,
+        ...imageColumn("cover", eventPolicy, this.now(), basePath),
+        ...imageColumn("ticket", eventPolicy, this.now(), basePath),
+        organizerPkh,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (added.length === 0) return;
+    for (const kind of ["cover", "ticket"] as const) {
+      const file = await readFile(new URL(`../assets/demo/${e.slug}-${kind}.jpg`, import.meta.url));
+      await this.db.insert(eventImages).values({ eventPolicy, kind, contentType: "image/jpeg", data: file.toString("base64") });
+    }
   }
 }

@@ -315,8 +315,19 @@ export function buildDistributeParts(input: {
 }
 
 /**
- * Build parts for `lot.CloseLot` + `BurnLot` (spec §7.3, D-11: closes all
- * eligible lots in a single transaction).
+ * Maximum lots closed per `CloseLot` transaction.
+ *
+ * Each `lot.CloseLot` spend scans the transaction inputs, so the batch cost
+ * grows faster than the number of lots. On preprod 20 lots consumed 14.79 M
+ * memory units. A cap of 16 leaves
+ * room for wallet inputs and changes to protocol parameters.
+ */
+export const MAX_CLOSE_LOTS_PER_TX = 16;
+
+/**
+ * Build parts for `lot.CloseLot` + `BurnLot` (spec §7.3, D-11: closes several
+ * eligible lots in one transaction, at most `maxLots` of them so the tx stays
+ * within the ExUnits budget; call again while closable lots remain).
  */
 export function buildCloseLotsParts(input: {
   event: EventDatum;
@@ -326,20 +337,27 @@ export function buildCloseLotsParts(input: {
   now: number;
   lotReferenceScript?: OutRef;
   eventPolicyCode?: string;
-}): { parts: TxPart[]; closedCount: number } {
+  /** Defaults to `MAX_CLOSE_LOTS_PER_TX`. */
+  maxLots?: number;
+}): { parts: TxPart[]; closedCount: number; remainingCount: number } {
   const { event, eventUtxo, lots, scripts, now } = input;
+  const maxLots = input.maxLots ?? MAX_CLOSE_LOTS_PER_TX;
+  if (!Number.isInteger(maxLots) || maxLots < 1) {
+    throw new ValidationError("maxLots must be a positive integer.");
+  }
   const isCancelled = event.status === "Cancelled";
   const isAfterEvent = now >= event.eventDate;
 
-  const closable = lots.filter((l) => {
+  const eligible = lots.filter((l) => {
     const isFull = l.datum.sold === l.datum.last - l.datum.first + 1;
     return isFull || isCancelled || isAfterEvent;
   });
-  if (closable.length === 0) {
+  if (eligible.length === 0) {
     throw new InvalidEventStateError(
       "No lots are eligible to close (requires sold out, Cancelled, or after eventDate).",
     );
   }
+  const closable = eligible.slice(0, maxLots);
 
   const needsAfterEventBound = closable.some(
     (l) => l.datum.sold < l.datum.last - l.datum.first + 1 && !isCancelled,
@@ -393,7 +411,11 @@ export function buildCloseLotsParts(input: {
     parts.push(validity({ from: Math.ceil(event.eventDate / 1_000) * 1_000 }));
   }
 
-  return { parts, closedCount: closable.length };
+  return {
+    parts,
+    closedCount: closable.length,
+    remainingCount: eligible.length - closable.length,
+  };
 }
 
 type EventAdminContext = {
@@ -516,8 +538,8 @@ export async function buildDistributeTx(
 }
 
 export async function buildCloseLotsTx(
-  ctx: EventAdminContext,
-): Promise<{ built: BuiltTx; closedCount: number }> {
+  ctx: EventAdminContext & { maxLots?: number },
+): Promise<{ built: BuiltTx; closedCount: number; remainingCount: number }> {
   const [{ eventUtxo, event }, lotUtxos] = await Promise.all([
     fetchEventUtxo(ctx.provider, ctx.scripts, ctx.eventPolicy),
     ctx.provider.fetchAddressUTxOs(
@@ -536,7 +558,7 @@ export async function buildCloseLotsTx(
     }
   }
   const now = ctx.now ?? (await chainTime(ctx.provider));
-  const { parts, closedCount } = buildCloseLotsParts({
+  const { parts, closedCount, remainingCount } = buildCloseLotsParts({
     event,
     eventUtxo,
     lots,
@@ -544,10 +566,11 @@ export async function buildCloseLotsTx(
     now,
     lotReferenceScript: ctx.lotReferenceScript,
     eventPolicyCode: ctx.eventPolicyCode,
+    maxLots: ctx.maxLots,
   });
   const built = await new TxBuilder({
     network: ctx.network,
     provider: ctx.provider,
   }).build(parts, { payer: protectReferenceScriptsWallet(ctx.wallet) });
-  return { built, closedCount };
+  return { built, closedCount, remainingCount };
 }

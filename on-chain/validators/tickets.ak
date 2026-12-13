@@ -128,9 +128,40 @@ test spend_buy_resale() {
   )
 }
 
-/// The owner and the active staff member `staff_a` burn 1 of 2 vouchers of
-/// ticket 7, before the event's `distribution_date`, without Settings.
-test spend_redeem() {
+/// The same resale with the event `Cancelled` (deferred test of #25, L2.10).
+test spend_buy_resale_event_cancelled() {
+  let datum = TicketDatum { ..sample_ticket(Some(5_000_000)), owner: stranger }
+  let tx = tx_for(datum, TicketDatum { ..datum, owner: buyer, listed: None })
+  let tx = Transaction {
+    ..tx,
+    extra_signatories: [],
+    outputs: list.concat(
+      tx.outputs,
+      [
+        key_output(stranger, 5_000_000),
+        key_output(organizer, 500_000),
+        key_output(platform_pkh, 100_000),
+      ],
+    ),
+  }
+    |> with_event_ref(
+        types.EventDatum { ..new_event(100, 1, []), status: types.Cancelled },
+      )
+  !tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(datum),
+    BuyResale { buyer },
+    mock_ref(0),
+    tx,
+  )
+}
+
+/// Ticket 7 holding 2 `DRINK` vouchers; `redeem_tx(code, minted)` burns 1
+/// `minted` voucher (the continuation keeps the rest), signed by the owner and
+/// the active staff member `staff_a`, before the event's `distribution_date`,
+/// without Settings.
+fn redeem_tx(minted: ByteArray) -> Transaction {
   let datum = sample_ticket(None)
   let value = fn(v) {
     assets.from_lovelace(2_000_000)
@@ -142,21 +173,44 @@ test spend_redeem() {
     1,
     [StaffMember { pkh: staff_a, payment: Percentage { bp: 0 }, active: True }],
   )
-  let tx = mock_tx()
+  let next = if minted == drink {
+    value(1)
+  } else {
+    value(2)
+  }
+  mock_tx()
     |> with_input(mock_input(0, script_output(tickets_script, value(2), datum)))
-    |> with_output(script_output(tickets_script, value(1), datum))
-    |> with_mint(assets.from_asset(event_policy, drink, -1))
+    |> with_output(script_output(tickets_script, next, datum))
+    |> with_mint(assets.from_asset(event_policy, minted, -1))
     |> with_event_ref(event)
     |> with_signer(staff_a)
     |> with_signer(buyer)
     |> with_validity(None, Some(distribution_date - 1))
+}
+
+/// The owner and the active staff member `staff_a` burn 1 of 2 vouchers of
+/// ticket 7, before the event's `distribution_date`, without Settings.
+test spend_redeem() {
   tickets.spend(
     settings_policy,
     settings_name,
-    Some(datum),
+    Some(sample_ticket(None)),
     Redeem { code: "DRINK", amount: 1 },
     mock_ref(0),
-    tx,
+    redeem_tx(drink),
+  )
+}
+
+/// `Redeem { code, amount }` of a type the ticket does not hold (`MERCH`),
+/// even with that type's burn in the mint (deferred test of #25, L2.12).
+test spend_redeem_of_a_type_the_ticket_does_not_hold() {
+  !tickets.spend(
+    settings_policy,
+    settings_name,
+    Some(sample_ticket(None)),
+    Redeem { code: "MERCH", amount: 1 },
+    mock_ref(0),
+    redeem_tx("VOUCHER_MERCH"),
   )
 }
 

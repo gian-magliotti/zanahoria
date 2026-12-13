@@ -3,6 +3,7 @@ import { settingsDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import {
+  chainTime,
   decodeSettings,
   protocolSettingsData,
   type SettingsDeployment,
@@ -67,5 +68,31 @@ describe("ProtocolSettings off-chain", () => {
       "Mesh",
     );
     expect(() => decodeSettings(cbor)).toThrow(/not a ProtocolSettings record/);
+  });
+});
+
+describe("chainTime", () => {
+  const fetcher = (routes: Record<string, unknown>) =>
+    ({
+      get: async (url: string) => {
+        if (!(url in routes)) throw { status: 404, data: "Query not Found!" };
+        return routes[url];
+      },
+    }) as unknown as Parameters<typeof chainTime>[0];
+
+  it("reads a Blockfrost-style provider's latest block (Yaci, Blockfrost)", async () => {
+    expect(await chainTime(fetcher({ "blocks/latest": { time: 1_700_000_000 } }))).toBe(
+      1_700_000_000_000,
+    );
+  });
+
+  it("falls back to Koios /tip, which has no blocks/latest (L2.11 preprod)", async () => {
+    expect(
+      await chainTime(fetcher({ "/tip": [{ block_time: 1_700_000_020, abs_slot: 1 }] })),
+    ).toBe(1_700_000_020_000);
+  });
+
+  it("rethrows the provider error when neither route answers", async () => {
+    await expect(chainTime(fetcher({}))).rejects.toMatchObject({ status: 404 });
   });
 });
