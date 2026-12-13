@@ -37,7 +37,7 @@ describe("schema & migrations", () => {
     }
   });
 
-  it("wallet pkh and address are unique; email unique when not null", async () => {
+  it("wallet pkh and address are unique; a verified email is unique, unverified ones are not", async () => {
     const base = { walletAddress: "addr_test1a", walletPkh: "p1", loginType: "extension" as const };
     await h.db.insert(users).values(base);
     await expect(h.db.insert(users).values({ ...base, walletAddress: "addr_test1b" })).rejects.toThrow();
@@ -45,7 +45,11 @@ describe("schema & migrations", () => {
     await h.db.insert(users).values({ walletAddress: "a3", walletPkh: "p3", loginType: "social", email: null });
     await h.db.insert(users).values({ walletAddress: "a4", walletPkh: "p4", loginType: "social", email: null });
     await h.db.insert(users).values({ walletAddress: "a5", walletPkh: "p5", loginType: "social", email: "x@y.z" });
-    await expect(h.db.insert(users).values({ walletAddress: "a6", walletPkh: "p6", loginType: "social", email: "x@y.z" })).rejects.toThrow();
+    await h.db.insert(users).values({ walletAddress: "a6", walletPkh: "p6", loginType: "social", email: "x@y.z" });
+    await h.db.insert(users).values({ walletAddress: "a7", walletPkh: "p7", loginType: "social", email: "x@y.z", emailVerified: true });
+    await expect(
+      h.db.insert(users).values({ walletAddress: "a8", walletPkh: "p8", loginType: "social", email: "x@y.z", emailVerified: true }),
+    ).rejects.toThrow();
   });
 
   it("a ticket can only check in once", async () => {

@@ -1,6 +1,8 @@
-// Adding staff without key hashes (organizer UX): find a Carrot user by email,
-// or share an invite link. The wallet a staff row gets is always the one the
-// person signed in with; the organizer never types it.
+// Adding staff without key hashes (organizer UX): find a Carrot user by a
+// verified email, or share an invite link. The wallet a staff row gets is always
+// the one the person signed in with; the organizer never types it. An unverified
+// email (what the browser sent at social sign-in) is never used to find anyone:
+// anyone can claim any email there (EC-L4-20).
 import {
   ConflictException,
   Controller,
@@ -37,9 +39,12 @@ export class PeopleService {
   ) {}
 
   async lookup(email: string): Promise<api.LookupUserDto> {
-    const [u] = await this.db.select().from(users).where(eq(users.email, email));
+    const [u] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), eq(users.emailVerified, true)));
     if (!u?.email) {
-      throw new NotFoundException("No Carrot account uses that email. Ask them to sign in to Carrot once, or send them an invite link.");
+      throw new NotFoundException("No Carrot account has verified that email. Send them an invite link instead.");
     }
     return { walletPkh: u.walletPkh, displayName: u.displayName, email: u.email };
   }
@@ -56,8 +61,11 @@ export class PeopleService {
   }
 
   private async nameOf(pkh: string): Promise<string | null> {
-    const [u] = await this.db.select({ n: users.displayName, e: users.email }).from(users).where(eq(users.walletPkh, pkh));
-    return u?.n ?? u?.e ?? null;
+    const [u] = await this.db
+      .select({ n: users.displayName, e: users.email, v: users.emailVerified })
+      .from(users)
+      .where(eq(users.walletPkh, pkh));
+    return u?.n ?? (u?.v ? u.e : null) ?? null;
   }
 
   async create(creatorPkh: string, role?: string): Promise<api.InviteDto> {

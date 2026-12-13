@@ -181,4 +181,27 @@ ALTER TABLE redemption_requests ADD COLUMN voucher_code text;
 ALTER TABLE redemption_requests DROP COLUMN voucher_code;
 `,
   },
+  {
+    // Social sign-in sends the email from the browser, so it can't be trusted:
+    // whoever claimed an email first got it, and the organizer's staff lookup
+    // returned their wallet. Only a verified email is unique and searchable.
+    // Existing emails become unverified.
+    id: "0007_users_email_verified",
+    up: `
+ALTER TABLE users ADD COLUMN email_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE users DROP CONSTRAINT users_email_key;
+CREATE UNIQUE INDEX users_verified_email_key ON users (email) WHERE email_verified;
+`,
+    down: `
+DROP INDEX IF EXISTS users_verified_email_key;
+UPDATE users SET email = NULL WHERE id IN (
+  SELECT id FROM (
+    SELECT id, row_number() OVER (PARTITION BY email ORDER BY email_verified DESC, created_at, id) AS n
+    FROM users WHERE email IS NOT NULL
+  ) d WHERE n > 1
+);
+ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE (email);
+ALTER TABLE users DROP COLUMN email_verified;
+`,
+  },
 ];

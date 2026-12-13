@@ -2,17 +2,25 @@
 // indexer tables of the L4 plan. Display data, indexes and operational state
 // only; nothing a validator checks is decided here.
 import { sql } from "drizzle-orm";
-import { bigint, boolean, index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: text("email").unique(),
-  displayName: text("display_name"),
-  walletAddress: text("wallet_address").notNull().unique(),
-  walletPkh: text("wallet_pkh").notNull().unique(),
-  loginType: text("login_type", { enum: ["social", "extension", "dev"] }).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+// `email` comes from the browser on social sign-in and is display data only.
+// Only an email the backend verified itself (`email_verified`) is unique and can
+// be looked up to add staff: an unverified one is just "what the user typed".
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    email: text("email"),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    displayName: text("display_name"),
+    walletAddress: text("wallet_address").notNull().unique(),
+    walletPkh: text("wallet_pkh").notNull().unique(),
+    loginType: text("login_type", { enum: ["social", "extension", "dev"] }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("users_verified_email_key").on(t.email).where(sql`email_verified`)],
+);
 
 export const authNonces = pgTable("auth_nonces", {
   nonce: text("nonce").primaryKey(),
