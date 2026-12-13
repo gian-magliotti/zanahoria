@@ -84,7 +84,7 @@ export function withFreshFunds<W extends object>(
       const addresses = new Set(mine.map((u) => u.address));
       if (change) addresses.add(/^[0-9a-f]+$/i.test(change) ? hexAddress(change) : change);
       if (addresses.size === 0 || addresses.size > MAX_ADDRESSES) return unspent(own);
-      const found = (await Promise.all([...addresses].map(onChain))).flat();
+      const found = (await Promise.all([...addresses].map((a) => onChain(a)))).flat();
       // Wallets keep their collateral out of the list, so that it isn't spent.
       const offered = new Set(mine.map(keyOf));
       const collateral = (await w.getCollateral?.().catch(() => null)) ?? [];
