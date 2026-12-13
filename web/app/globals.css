@@ -1440,6 +1440,20 @@ th {
   margin-top: 10px;
 }
 
+.resale-offer {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+.resale-offer > div {
+  display: grid;
+}
+.resale-offer .perk-icon {
+  background: var(--carrot-mustard);
+  color: #1a1a1a;
+}
+
 /* ---------- motion (home) ---------- */
 .hero-carrot {
   width: 86%;
