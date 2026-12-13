@@ -73,23 +73,25 @@ export function protectReferenceScriptsWallet<W extends TxWallet>(
     get(target, prop, receiver) {
       if (prop === "getUtxos") {
         const orig = Reflect.get(target, prop, receiver) as
-          | ((...args: unknown[]) => Promise<readonly UtxoInput[] | undefined>)
+          | ((...args: unknown[]) => Promise<readonly UtxoInput[] | null | undefined>)
           | undefined;
         if (typeof orig !== "function") return orig;
         return async (...args: unknown[]) => {
           const raw = await orig.apply(target, args);
-          if (raw === undefined) return undefined;
+          // CIP-30: null when the wallet has nothing to give, e.g. no collateral set apart.
+          if (raw == null) return undefined;
           return excludeReferenceScriptUtxos(raw, protectedRefs);
         };
       }
       if (prop === "getCollateral") {
         const orig = Reflect.get(target, prop, receiver) as
-          | ((...args: unknown[]) => Promise<readonly UtxoInput[] | undefined>)
+          | ((...args: unknown[]) => Promise<readonly UtxoInput[] | null | undefined>)
           | undefined;
         if (typeof orig !== "function") return orig;
         return async (...args: unknown[]) => {
           const raw = await orig.apply(target, args);
-          if (raw === undefined) return undefined;
+          // CIP-30: null when the wallet has nothing to give, e.g. no collateral set apart.
+          if (raw == null) return undefined;
           return excludeReferenceScriptUtxos(raw, protectedRefs);
         };
       }
