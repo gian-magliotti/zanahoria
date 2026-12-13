@@ -11,6 +11,7 @@ import {
   Inject,
   Injectable,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { api, type CarrotClient } from "zanahoria-shared";
@@ -108,11 +109,11 @@ export class CheckInsService {
   }
 
   /** Only the ones on sale: who went to an event is nobody else's business. */
-  async usedOnSale(policy: string): Promise<number[]> {
+  async usedOnSale(policy: string, now = false): Promise<number[]> {
     const rows = await this.db.select({ number: checkIns.ticketNumber }).from(checkIns).where(eq(checkIns.eventPolicy, policy));
     if (rows.length === 0) return [];
     const used = new Set(rows.map((r) => r.number));
-    return (await this.recent.getListedTickets(policy)).map((t) => t.number).filter((n) => used.has(n));
+    return (await (now ? this.chain : this.recent).getListedTickets(policy)).map((t) => t.number).filter((n) => used.has(n));
   }
 
   async list(policy: string): Promise<api.CheckInDto[]> {
@@ -176,7 +177,8 @@ export class UsedTicketsController {
   constructor(@Inject(CheckInsService) private readonly svc: CheckInsService) {}
 
   @Get()
-  async used(@ZParams(api.eventParams) p: EventParams): Promise<api.UsedTicketsDto> {
-    return { numbers: await this.svc.usedOnSale(p.policy) };
+  async used(@ZParams(api.eventParams) p: EventParams, @Query("now") now?: string): Promise<api.UsedTicketsDto> {
+    // `now`: someone is about to pay, so an answer of some seconds ago isn't enough.
+    return { numbers: await this.svc.usedOnSale(p.policy, now === "1") };
   }
 }

@@ -1,4 +1,4 @@
-// Mesh's Koios provider answers "nothing there" when Koios refuses or fails, and
+// Mesh's providers answer "nothing there" when Koios or Blockfrost fail, and
 // the app would show that there are no events. This one says that it failed.
 // (Same logic as web/lib/honest-provider.ts; components don't import each other's source.)
 import { ServiceUnavailableException } from "@nestjs/common";
@@ -14,19 +14,18 @@ interface WithAxios {
 const CHAIN_DOWN = "the chain provider did not answer";
 
 export function honest<P extends Reader>(provider: P): P {
-  const failed = new Set<string>();
+  let failures = 0;
   (provider as WithAxios)._axiosInstance?.interceptors.response.use(undefined, (e) => {
-    const sent = (e as { config?: { data?: unknown } }).config?.data;
-    if (typeof sent === "string") failed.add(sent);
+    // Blockfrost answers 404 for an address nobody used yet: that is an answer.
+    if ((e as { response?: { status?: number } }).response?.status !== 404) failures++;
     return Promise.reject(e);
   });
   return derive(provider, async (address, asset) => {
-    const query = JSON.stringify({ _addresses: [address] });
-    failed.delete(query);
+    const before = failures;
     const utxos = await provider.fetchAddressUTxOs(address, asset).catch(() => {
       throw new ServiceUnavailableException(CHAIN_DOWN);
     });
-    if (utxos.length === 0 && failed.has(query)) throw new ServiceUnavailableException(CHAIN_DOWN);
+    if (utxos.length === 0 && failures > before) throw new ServiceUnavailableException(CHAIN_DOWN);
     return utxos as Utxos<P>;
   });
 }

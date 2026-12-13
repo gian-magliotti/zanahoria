@@ -15,6 +15,7 @@ import { ada, date, parseAda, short } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { knownEvent } from "@/lib/known-events";
 import { eventData, ticketData } from "@/lib/page-data";
+import { refundPending } from "@/lib/refund";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
@@ -35,7 +36,7 @@ function TicketDetail() {
   // Only for a cancelled event whose ticket is already in the wallet: is its refund still unclaimed?
   const askRefund = ev.data?.status === "Cancelled" && ticket.data?.withdrawn === true;
   const pendingRefund = useLoad<boolean>(
-    () => (askRefund ? chain.claimRefund(policy, number).then(() => true, () => false) : Promise.resolve(false)),
+    () => (askRefund ? refundPending(() => chain.claimRefund(policy, number)) : Promise.resolve(false)),
     [policy, number, askRefund],
   );
   const act = useAction();
@@ -160,7 +161,7 @@ function TicketDetail() {
               <span className="small muted">Burning also recovers the ADA deposits of the ticket. Your wallet asks you to sign twice.</span>
             </>
           ) : (
-            !askRefund || pendingRefund.data !== null ? <p className="muted" style={{ margin: 0 }}>You already claimed the refund of this ticket.</p> : null
+            !askRefund || pendingRefund.data !== null ? <p className="muted" style={{ margin: 0 }}>You already claimed the refund of this ticket.</p> : <Notice kind="warn">{pendingRefund.error}</Notice>
           )}
         </div>
       )}

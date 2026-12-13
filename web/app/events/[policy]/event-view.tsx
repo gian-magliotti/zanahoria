@@ -70,7 +70,7 @@ export function EventView() {
     if (!me) return;
     await buy.run(async () => {
       // The contract doesn't know who got in, and they may have entered since the list loaded.
-      if ((await http.usedTickets(policy)).includes(t.number)) throw new Error("This ticket was already used to get in. Pick another one.");
+      if ((await http.usedTickets(policy, "now")).includes(t.number)) throw new Error("This ticket was already used to get in. Pick another one.");
       const plan = await chain.buyResale(policy, t.number, { pkh: me.walletPkh, address: me.walletAddress });
       await wallet.submit(plan.unsignedTxHex);
     }, `Ticket #${t.number} is yours.`);

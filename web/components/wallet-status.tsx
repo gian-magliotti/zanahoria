@@ -52,7 +52,7 @@ export function WalletStatus() {
             <p style={{ margin: 0 }}>
               {approval.approve
                 ? "Your wallet opens in a new window to approve it."
-                : "Approve it in the window that opened. If it asks, choose the account you signed in with. Closed it? Cancel and try again."}
+                : `Continue in the window that opened.${user ? " If it asks, choose the account you signed in with." : ""} Closed it? Cancel and try again.`}
             </p>
             <div className="row">
               {approval.approve && (
