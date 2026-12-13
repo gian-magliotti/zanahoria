@@ -104,8 +104,9 @@ describe.runIf(canRun)("L4.12 web real CarrotClient live devnet integration", ()
         escrowStakeRegistered: false,
       };
 
-      // Intercept ONLY /api/chain/deployment (matching backend's ChainController)
-      // while forwarding all real Yaci indexer requests to the live devnet.
+      // Intercept ONLY what our API answers (the deployment and where each person
+      // gets paid: the address they signed in with) while forwarding all real Yaci
+      // indexer requests to the live devnet.
       const realFetch = globalThis.fetch.bind(globalThis);
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -114,6 +115,10 @@ describe.runIf(canRun)("L4.12 web real CarrotClient live devnet integration", ()
             JSON.stringify({ network: "preview", deployment, indexerUrl: INDEXER_URL }),
             { status: 200, headers: { "content-type": "application/json" } },
           );
+        }
+        const payee = /^\/api\/users\/([0-9a-f]{56})\/address$/.exec(url)?.[1];
+        if (payee) {
+          return Response.json({ address: [org, buyer, staff].find((w) => w.pkh === payee)?.address ?? null });
         }
         return realFetch(input, init);
       });
