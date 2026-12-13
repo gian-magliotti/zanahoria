@@ -89,8 +89,9 @@ Carrot earns a fee on every sale, paid in the same transaction as the sale:
   launches with 2.5% of the price and no fixed part.
 - **Resale**: 1% of the ticket's original price.
 - **The buyer pays the network fee**, so a sale costs the platform nothing on
-  chain. The platform admin can change the fees later; a change only applies
-  after a waiting period.
+  chain. The platform admin can change the fees later: a change is proposed
+  first and applies after a waiting period set when the platform is launched
+  (zero on the preprod test deployment).
 
 | Illustrative event (our assumptions, not a projection) | |
 |---|---|
@@ -104,16 +105,19 @@ the plan, with a source for every figure.
 
 ## Try it
 
-Run the portals for fans, organizers, staff and the platform with one command:
+Run the portals for fans, organizers, staff and the platform against the
+preprod deployment below, with one command:
 
 ```bash
-cp web/.env.example web/.env.local   # network and chain provider (Koios works without a key)
-just frontend                        # then open http://localhost:3000
+just frontend      # then open http://localhost:3000
 ```
 
-By default the app runs on an in-memory demo chain with demo identities on the
-sign-in page. To use the preprod deployment below with a browser wallet, set
-`NEXT_PUBLIC_CARROT_CHAIN=real` in `web/.env.local`. Setup details are in
+Sign in with a CIP-30 browser wallet set to preprod, funded with test ADA from
+the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
+The app reads the chain through Koios's public tier; for a higher rate limit,
+copy `web/.env.example` to `web/.env.local` and add a Blockfrost, Demeter or
+Koios key. To look around without a wallet, `CARROT_CHAIN=mock just frontend`
+runs the app on a simulated chain with demo accounts. Setup details are in
 [Run the app](#run-the-app).
 
 ### Preprod deployment
@@ -136,14 +140,19 @@ transactions and the reference-script UTxOs.
 | `event_policy` | one policy ID per event | none: it is a minting policy |
 
 `event_policy` is parameterized by the event's seed UTxO and the `event` and
-`lot` hashes, so every event has its own policy ID. Events created on preprod
-so far:
+`lot` hashes, so every event has its own policy ID.
+`just -f off-chain/Justfile events` lists every Carrot event on preprod.
 
-| Event policy ID | Created (UTC) |
+The ticket life cycle (milestone M2) and the payouts and refunds (M3) were run
+end to end on preprod against these scripts;
+[`docs/deploy/preprod.md`](docs/deploy/preprod.md) lists every transaction with
+its execution units. The events of the last full run:
+
+| Event policy ID | Used for |
 |---|---|
-| `73c5cf17e36b9b670bf9014d45b275e3ab2075a5c65e4b8e632606d6` | 2026-12-12 19:57 |
-| `aeaa39119f2bec3fb7c31159c48cce60f8e395171e12d1d7577470ae` | 2026-12-12 20:05 |
-| `36c453c2775bb16901ab48cdaec934decb6317275640bc91626d852f` | 2026-12-12 20:08 |
+| `46f1db02bb6b8a1c2f90e0aa24f2f88179f2f46edfc0d161faedcdd7` | M2: resale with fees, voucher redemption, withdraw and burn |
+| `a9d06e5368c004a097b4a52cabc131ab2898e87b2d33a95a6ca2d9ae` | M3: 44 tickets in 20 lots, paid out from 44 escrows in 2 batches |
+| `4544bdedd0704ab4a26527327fe285715f16873e74e897f979b0b903` | M3: cancellation and refunds, one of them after a resale |
 
 The platform runs with `fee_bp = 250`, `fee_fixed = 0`, `resale_fee_bp = 100`
 and sales not paused. Any of these can be looked up on
@@ -209,7 +218,8 @@ You need:
 - [Aiken](https://aiken-lang.org) **v1.1.24** (pinned in [`on-chain/aiken.toml`](on-chain/aiken.toml)).
 - [Node.js](https://nodejs.org) 22 (the version CI uses).
 - For the devnet end-to-end tests: [Yaci DevKit](https://devkit.yaci.xyz)
-  (`npm install -g @bloxbean/yaci-devkit`). Without it, those tests are skipped.
+  (`npm install -g @bloxbean/yaci-devkit@0.12.0`, the version CI uses). Without
+  it, those tests are skipped.
 - Optional: Docker, to run the app against a real Postgres instead of the
   embedded one.
 
@@ -237,23 +247,24 @@ Carrot's portals (participants, organizers, staff, platform) run with one comman
 just frontend        # builds backend + web, then serves http://localhost:3000 (API on :4000), on preprod
 ```
 
-- Config: copy `web/.env.example` to `web/.env.local`. It holds the network, the chain provider key (Koios or Blockfrost) and the optional UTXOS project id for Google/email sign-in.
-- By default the app runs on the SDK's in-memory mock chain (`NEXT_PUBLIC_CARROT_CHAIN=mock`) and offers demo identities on the sign-in page. `NEXT_PUBLIC_CARROT_CHAIN=real` builds and submits real transactions against the preprod deployment, with a CIP-30 wallet (or UTXOS sign-in) and the chain provider set in the same file.
+- Config (optional): copy `web/.env.example` to `web/.env.local`. It holds a preprod provider key (Blockfrost, Demeter or Koios; only the API reads it, and without one it uses Koios's public tier) and the optional UTXOS project id for Google/email sign-in.
+- Chain: by default (`CARROT_CHAIN=real`) the app builds and submits real transactions against the preprod deployment, signed with a CIP-30 wallet or UTXOS sign-in. `CARROT_CHAIN=mock just frontend` runs it on a simulated chain kept by the API, with demo accounts on the sign-in page.
 - Database: embedded Postgres (PGlite) by default; `docker compose up -d` plus `DATABASE_URL` uses a real Postgres.
 - End-to-end tests of the portals: `just -f web/Justfile e2e` (Playwright).
 
 ##### Hosted demo (Render, free)
 
-[`render.yaml`](render.yaml) deploys the API and the web as two free Render services.
+[`render.yaml`](render.yaml) deploys the API and the web as two free Render services, on preprod.
 
 1. Render → **New → Blueprint** → pick this repository. Render reads `render.yaml`.
 2. When asked, fill in:
    - `BACKEND_URL` (web): the API's URL, e.g. `https://carrot-api.onrender.com`.
    - `APP_DOMAIN` (API): the web's host, e.g. `carrot-web.onrender.com`.
+   - `KOIOS_API_KEY` (API, optional): without a provider key the API shares Koios's public rate limit with Render's other apps.
    - `NEXT_PUBLIC_UTXOS_PROJECT_ID` (web, optional): enables Google/email sign-in. Whitelist the web's URL in the UTXOS dashboard.
 3. Once both are live, open the web's URL. Free services sleep after 15 minutes without traffic, and the first visit takes about 50 s.
 
-The hosted demo runs on the mock chain (`CARROT_PUBLIC_DEMO=1` allows it in production) and stores users and event details in Render Postgres (`carrot-db`, free for 30 days). The mock chain lives in memory: on restart it starts over with the demo event.
+Events, tickets and money live on preprod; the API keeps users and the events' names and pictures in Render Postgres (`carrot-db`, free for 30 days). For a demo without wallets, set `CARROT_CHAIN=mock` and `CARROT_PUBLIC_DEMO=1` on the API and `NEXT_PUBLIC_CARROT_CHAIN=mock` on the web. That simulated chain lives in memory: on restart it starts over with the demo event.
 
 #### Operate the platform
 
@@ -268,6 +279,7 @@ just -f off-chain/Justfile platform-apply     # apply a proposal once its delay 
 just -f off-chain/Justfile pause              # stop Buy, List and BuyResale
 just -f off-chain/Justfile unpause
 just -f off-chain/Justfile events             # list the Carrot events on chain
+CARROT_PREPROD_E2E=1 just -f off-chain/Justfile e2e-preprod   # run M2 and M3 end to end on preprod (spends test ADA)
 ```
 
 #### Development
@@ -289,7 +301,7 @@ zanahoria/
 ├── web/                 # Portals for participants, organizers, staff and the platform (Next.js)
 ├── devnet/              # Yaci DevKit: local devnet and end-to-end tests
 ├── spec/                # Protocol specification and CBOR/formula vectors
-├── docs/                # Design document, work plan, testing notes and the pitch
+├── docs/                # Design document, work plan, preprod deployment, testing notes and the pitch
 ├── render.yaml          # Hosted demo on Render
 └── AGENTS.md            # Guidance for AI coding agents (CLAUDE.md imports it)
 ```
@@ -341,9 +353,10 @@ The specification is the contract between the four lines: read
 [`spec/carrot.md`](spec/carrot.md) before changing a validator or a transaction,
 and update it in the same pull request. The work plan per line is in
 [`docs/plan/`](docs/plan/README.md). Pull requests go to `main` and need
-`just build` and `just test` to pass in CI. Questions and proposals go in the
+`just build` and `just test` to pass in CI, which also runs the devnet
+end-to-end tests and the portals' Playwright tests. Questions and proposals go in the
 [issues](https://github.com/gian-magliotti/zanahoria/issues).
 
 ### License
 
-To be completed: the team will choose the license.
+[MIT](LICENSE).
