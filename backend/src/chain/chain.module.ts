@@ -4,10 +4,12 @@ import { Global, Logger, Module, type Provider } from "@nestjs/common";
 import { createMockCarrotClient, type MockCarrotClient } from "zanahoria-off-chain";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
-import { CARROT_CLIENT, CHAIN_PROVIDER, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE } from "../tokens.js";
+import { CARROT_CLIENT, CHAIN_PROVIDER, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE, WALLET_ACTIVITY } from "../tokens.js";
+import { CardanoTicketEvents, readerOf } from "./cardano-events.js";
 import { ChainController } from "./chain.controller.js";
 import { ProviderController } from "./provider.controller.js";
-import { createRealClient, pickProvider, type ProviderUpstream, realClientOptions } from "./real-client.js";
+import { createRealClient, pickProvider, type ProviderUpstream, realClientOptions, contractAddresses } from "./real-client.js";
+import { WalletActivity } from "./wallet-activity.js";
 import { MockChainLog, type TicketEventSource } from "./ticket-events.js";
 
 export const MOCK_ADMIN = Symbol("MOCK_ADMIN");
@@ -58,9 +60,28 @@ export function chainProviders(over: ChainOverrides = {}): Provider[] {
       },
     },
     {
+      provide: WALLET_ACTIVITY,
+      inject: [CONFIG, CHAIN_PROVIDER],
+      useFactory: async (cfg: AppConfig, provider: ProviderUpstream | null): Promise<WalletActivity | null> => {
+        const addresses = provider && (await contractAddresses(realClientOptions(process.env, cfg.network)));
+        return addresses && new WalletActivity(readerOf(provider), addresses);
+      },
+    },
+    {
       provide: TICKET_EVENT_SOURCE,
-      inject: [MOCK_LOG],
-      useFactory: (log: MockChainLog | null): TicketEventSource | null => over.eventSource ?? log,
+      inject: [CONFIG, MOCK_LOG, CHAIN_PROVIDER, CARROT_CLIENT],
+      // A local devnet has no history: it goes away with the devnet.
+      useFactory: async (
+        cfg: AppConfig,
+        log: MockChainLog | null,
+        provider: ProviderUpstream | null,
+        chain: CarrotClient,
+      ): Promise<TicketEventSource | null> => {
+        if (over.eventSource ?? log) return over.eventSource ?? log;
+        const addresses = provider && (await contractAddresses(realClientOptions(process.env, cfg.network)));
+        if (!addresses) return null;
+        return new CardanoTicketEvents(readerOf(provider), addresses, async () => new Set((await chain.listEvents()).map((e) => e.eventPolicy)));
+      },
     },
   ];
 }
@@ -74,7 +95,7 @@ export class ChainModule {
       module: ChainModule,
       controllers: [ChainController, ProviderController],
       providers,
-      exports: [CARROT_CLIENT, TICKET_EVENT_SOURCE, MOCK_ADMIN],
+      exports: [WALLET_ACTIVITY, CARROT_CLIENT, TICKET_EVENT_SOURCE, MOCK_ADMIN],
     };
   }
 }

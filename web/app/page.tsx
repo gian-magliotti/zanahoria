@@ -2,17 +2,20 @@
 import Link from "next/link";
 import { EventCard } from "@/components/event-card";
 import { Hero } from "@/components/hero";
-import { http } from "@/lib/api";
+import { EventCardsSkeleton } from "@/components/skeletons";
 import { filterEvents, NO_FILTER } from "@/lib/event-filter";
 import { useLoad } from "@/lib/hooks";
+import { knownEvents } from "@/lib/known-events";
+import { eventsData } from "@/lib/page-data";
 
 /** The home tells what Carrot is; the full list lives in /events. */
 export default function Home() {
-  const { data } = useLoad(() => http.events(), []);
-  const next = filterEvents(data ?? [], NO_FILTER, Date.now()).upcoming.slice(0, 3);
+  const { data, loading } = useLoad(eventsData(), [], { first: knownEvents });
+  const next = filterEvents(data ?? [], NO_FILTER, Date.now()).slice(0, 3);
   return (
     <>
       <Hero />
+      {loading && !data && <EventCardsSkeleton />}
       {next.length > 0 && (
         <section aria-labelledby="next">
           <div className="row between" style={{ marginBottom: 20 }}>

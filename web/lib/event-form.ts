@@ -30,6 +30,11 @@ export interface StaffRow {
   issue?: string;
 }
 
+export interface VoucherRow {
+  name: string;
+  amount: string;
+}
+
 export interface EventForm {
   name: string;
   description: string;
@@ -38,12 +43,11 @@ export interface EventForm {
   price: string; // ADA
   maxTickets: string;
   lotCount: string; // blank = default
-  vouchersPerTicket: string;
-  /** Comma-separated voucher labels (e.g. "DRINK, DRINK, MERCH"), round-robin (L2.12). */
-  voucherCodes: string;
+  /** What every ticket includes. */
+  vouchers: VoucherRow[];
   resaleFeePercent: string;
   resaleCapPercent: string;
-  eventDate: string; // YYYY-MM-DD, read as 00:00 local time
+  eventDate: string; // YYYY-MM-DDTHH:mm, local time
   distributionDate: string;
   staff: StaffRow[];
 }
@@ -56,8 +60,7 @@ export const emptyForm = (): EventForm => ({
   price: "10",
   maxTickets: "100",
   lotCount: "",
-  vouchersPerTicket: "1",
-  voucherCodes: "DRINK",
+  vouchers: [{ name: "DRINK", amount: "1" }],
   resaleFeePercent: "5",
   resaleCapPercent: "20",
   eventDate: "",
@@ -65,10 +68,45 @@ export const emptyForm = (): EventForm => ({
   staff: [],
 });
 
-/** "2026-12-20" → 00:00 of that day in the browser's time zone (Date.parse would use UTC). */
+/** Creating the event takes a few minutes to sign and confirm, and it must still be in the future then. */
+const MIN_NOTICE_MS = 10 * 60_000;
+
+/** "2026-12-20T21:30" in the browser's time zone. Without a time (older drafts) it is 00:00. */
 export function parseLocalDate(s: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : NaN;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0)).getTime() : NaN;
+}
+
+interface VoucherList {
+  vouchersPerTicket: number;
+  vouchers: string[];
+}
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+
+/**
+ * The contract hands out vouchers by going around a list of codes, `vouchersPerTicket`
+ * at a time (spec §7.3). A list that fits a whole number of times in that amount gives
+ * every ticket the same: 2 × DRINK and 1 × MERCH is [DRINK, DRINK, MERCH], 3 per ticket.
+ */
+export function readVouchers(rows: VoucherRow[]): VoucherList | { error: string } {
+  const seen = new Set<string>();
+  const items: { code: string; amount: number }[] = [];
+  for (const r of rows) {
+    const name = r.name.trim();
+    if (!name) return { error: "Write what each voucher is for, or remove the row" };
+    const code = api.encodeVoucherCode(name);
+    if (code.length / 2 > MAX_VOUCHER_CODE_BYTES) return { error: `"${name}" is too long: use at most ${MAX_VOUCHER_CODE_BYTES} characters` };
+    if (seen.has(name.toUpperCase())) return { error: `"${name}" is listed twice` };
+    seen.add(name.toUpperCase());
+    const amount = parseWhole(r.amount, { min: 1 });
+    if (isError(amount)) return { error: `How many ${name}? Enter a whole number, 1 or more` };
+    items.push({ code, amount: amount.value });
+  }
+  const total = items.reduce((a, v) => a + v.amount, 0);
+  const step = items.reduce((a, v) => gcd(a, v.amount), 0) || 1;
+  if (total / step > MAX_VOUCHER_CODES) return { error: `Too many vouchers: use at most ${MAX_VOUCHER_CODES} per ticket` };
+  return { vouchersPerTicket: total, vouchers: items.flatMap((v) => Array<string>(v.amount / step).fill(v.code)) };
 }
 
 export type FormErrors = Partial<Record<keyof EventForm | "staff", string>>;
@@ -99,30 +137,8 @@ export function toInput(
 
   const maxTickets = parseWhole(f.maxTickets, { min: 1 });
   if (isError(maxTickets)) errors.maxTickets = maxTickets.error;
-  const vouchers = parseWhole(f.vouchersPerTicket, { min: 0 });
-  if (isError(vouchers)) errors.vouchersPerTicket = vouchers.error;
-
-  const voucherHexCodes: string[] = [];
-  if (!isError(vouchers) && vouchers.value > 0) {
-    const labels = (f.voucherCodes ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (labels.length === 0) {
-      errors.voucherCodes = "Add at least one voucher type (e.g. DRINK)";
-    } else if (labels.length > MAX_VOUCHER_CODES) {
-      errors.voucherCodes = `Use at most ${MAX_VOUCHER_CODES} voucher types`;
-    } else {
-      for (const label of labels) {
-        const hex = api.encodeVoucherCode(label);
-        if (hex.length / 2 > MAX_VOUCHER_CODE_BYTES) {
-          errors.voucherCodes = `Each voucher type must be at most ${MAX_VOUCHER_CODE_BYTES} characters`;
-          break;
-        }
-        voucherHexCodes.push(hex);
-      }
-    }
-  }
+  const vouchers = readVouchers(f.vouchers);
+  if ("error" in vouchers) errors.vouchers = vouchers.error;
 
   const maxLots = isError(maxTickets) ? MAX_LOTS : Math.min(maxTickets.value, MAX_LOTS);
   let lotCount: number | undefined;
@@ -140,9 +156,9 @@ export function toInput(
 
   const eventDate = parseLocalDate(f.eventDate);
   const distributionDate = parseLocalDate(f.distributionDate);
-  if (Number.isNaN(eventDate)) errors.eventDate = "Pick a date";
-  else if (eventDate <= now) errors.eventDate = "Pick a day from tomorrow on";
-  if (Number.isNaN(distributionDate)) errors.distributionDate = "Pick a date";
+  if (Number.isNaN(eventDate)) errors.eventDate = "Pick a date and time";
+  else if (eventDate < now + MIN_NOTICE_MS) errors.eventDate = "Pick a time at least 10 minutes from now";
+  if (Number.isNaN(distributionDate)) errors.distributionDate = "Pick a date and time";
   else if (!Number.isNaN(eventDate) && distributionDate < eventDate) errors.distributionDate = "The payout date can't be before the event date";
 
   const seen = new Set<string>();
@@ -173,8 +189,7 @@ export function toInput(
     resaleFee: (royalty as { bp: number }).bp,
     maxTickets: (maxTickets as { value: number }).value,
     lotCount,
-    vouchersPerTicket: (vouchers as { value: number }).value,
-    vouchers: voucherHexCodes,
+    ...(vouchers as VoucherList),
     staff,
     eventDate,
     distributionDate,
@@ -194,7 +209,7 @@ export function loadDraft(pkh: string): EventForm | null {
     const raw = window.localStorage.getItem(draftKey(pkh));
     if (!raw) return null;
     const d = JSON.parse(raw) as Partial<EventForm>;
-    return { ...emptyForm(), ...d, staff: Array.isArray(d.staff) ? d.staff : [] };
+    return { ...emptyForm(), ...d, staff: Array.isArray(d.staff) ? d.staff : [], vouchers: Array.isArray(d.vouchers) ? d.vouchers : emptyForm().vouchers };
   } catch {
     return null;
   }

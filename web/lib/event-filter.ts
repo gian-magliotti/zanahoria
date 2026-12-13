@@ -22,13 +22,14 @@ export const ticketsLeft = (e: api.EventDto): number | null =>
 export const isOver = (e: api.EventDto, now: number): boolean =>
   (e.status !== null && e.status !== "OnSale") || (e.eventDate !== null && e.eventDate < now);
 
+/** The events one can still go to that match the filter. */
 export function filterEvents(events: api.EventDto[], f: EventFilter, now: number) {
   const words = plain(f.text).split(/\s+/).filter(Boolean);
   const matches = events.filter((e) => {
     const haystack = plain(`${e.name} ${e.location ?? ""} ${e.description ?? ""}`);
     return words.every((w) => haystack.includes(w));
   });
-  const upcoming = matches
+  return matches
     .filter((e) => !isOver(e, now))
     .filter((e) => f.when === "any" || (e.eventDate !== null && e.eventDate - now <= WINDOW[f.when]))
     .filter((e) => !f.available || ticketsLeft(e) !== 0)
@@ -37,6 +38,4 @@ export function filterEvents(events: api.EventDto[], f: EventFilter, now: number
         ? Number(BigInt(a.ticketPrice ?? 0) - BigInt(b.ticketPrice ?? 0))
         : (a.eventDate ?? Infinity) - (b.eventDate ?? Infinity),
     );
-  const past = matches.filter((e) => isOver(e, now)).sort((a, b) => (b.eventDate ?? 0) - (a.eventDate ?? 0));
-  return { upcoming, past };
 }

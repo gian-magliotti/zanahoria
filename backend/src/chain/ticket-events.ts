@@ -1,6 +1,5 @@
 // Source of on-chain ticket events for the history indexer (L4.5).
-// The real source (Koios/Yaci + L3 decoders, classifying by redeemer, EC-L4-08)
-// plugs in here when L3 ships; until then the mock chain records the events of
+// The real chain's is in cardano-events.ts; the mock chain records the events of
 // every submitted tx.
 import type { CarrotClient, Party, TxPlan } from "zanahoria-shared";
 
@@ -12,7 +11,10 @@ export interface TicketChainEvent {
   ownerPkh: string;
   status: TicketEventStatus;
   txHash: string;
+  /** Orders the events: the block height on the real chain. */
   slot: number;
+  /** When it happened, POSIX ms; the time it was indexed if missing. */
+  at?: number;
 }
 
 export interface TicketEventSource {

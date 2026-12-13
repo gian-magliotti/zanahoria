@@ -2,6 +2,7 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { errorText } from "./format";
+import { ask, keptData, open, type Source } from "./page-data";
 import { colorsOf, type PassColors } from "./palette";
 
 /** Reads the main color of a picture once it loads, as CSS variables for whatever is around it. */
@@ -17,9 +18,13 @@ export function usePictureColors() {
   };
 }
 
-/** Loads data on mount (and on `reload()`), with an optional polling interval. */
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[], opts: { pollMs?: number } = {}) {
-  const [data, setData] = useState<T | null>(null);
+/**
+ * Loads data on mount (and on `reload()`), with an optional polling interval.
+ * A `Source` (lib/page-data.ts) is remembered: what it had is shown until the data
+ * arrives. Otherwise `first` is.
+ */
+export function useLoad<T>(load: (() => Promise<T>) | Source<T>, deps: unknown[], opts: { pollMs?: number; first?: () => T | null } = {}) {
+  const [data, setData] = useState<T | null>(() => (typeof load === "function" ? null : keptData(load)) ?? opts.first?.() ?? null);
   const [error, setError] = useState<string | null>(null);
   /** HTTP status of the last failed call (403 = not allowed), null otherwise. */
   const [status, setStatus] = useState<number | null>(null);
@@ -27,9 +32,10 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[], opts: { poll
   const loader = useRef(load);
   loader.current = load;
 
-  const reload = useCallback(async () => {
+  const run = useCallback(async (how: typeof ask) => {
     try {
-      setData(await loader.current());
+      const l = loader.current;
+      setData(await (typeof l === "function" ? l() : how(l)));
       setError(null);
       setStatus(null);
     } catch (e) {
@@ -39,10 +45,11 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[], opts: { poll
       setLoading(false);
     }
   }, []);
+  const reload = useCallback(() => run(ask), [run]);
 
   useEffect(() => {
     setLoading(true);
-    void reload();
+    void run(open);
     if (!opts.pollMs) return;
     const id = setInterval(() => void reload(), opts.pollMs);
     return () => clearInterval(id);
@@ -66,7 +73,10 @@ export function useAction() {
       if (success) setMessage(success);
       return r;
     } catch (e) {
+      console.error(e); // the details, for whoever looks into it
       setError(errorText(e));
+      // The button may be far below the message.
+      setTimeout(() => document.querySelector(".notice.error")?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
       return undefined;
     } finally {
       setBusy(false);

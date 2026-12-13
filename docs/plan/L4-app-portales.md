@@ -213,11 +213,11 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just -f b
 | EC-L4-05 | Perfil de staff para un PKH que no está en el staff on-chain | 422 |
 | EC-L4-06 | Doble scan concurrente, staff ausente, QR de otro evento, sin conexión | PK de `check_ins`, chequeo on-chain del staff, cola offline con resolución de conflictos |
 | EC-L4-07 | Rollbacks, duplicados y reinicios del indexador | k confirmaciones, upsert idempotente, cursor persistido |
-| EC-L4-08 | Estado de historial mal inferido | Clasificar por redeemer y salidas de la tx, no por heurística de montos |
+| EC-L4-08 | Estado de historial mal inferido | Clasificar comparando quién tenía la entrada (token 222 y datum) antes y después de la tx, no por heurística de montos |
 | EC-L4-09 | El usuario rechaza la firma, wallet bloqueada, red equivocada, sin colateral o sin fondos | Errores tipados de L3 con mensajes y acciones (cargar fondos, crear colateral) |
 | EC-L4-10 | Login social (UTXOS) sin `signData` o con latencia al crear la wallet | Resultado del spike; fallback documentado |
 | EC-L4-11 | On-ramp sin testnet, KYC, fondos que tardan | Sandbox o mock en preview; estado "pending funds" |
-| EC-L4-12 | QR capturado y compartido | Vence en segundos + antireplay en `check_ins` |
+| EC-L4-12 | QR capturado y compartido | La API da al dueño con sesión un código nuevo cada 15 s, que vence a los 30 s; el scan confirma el dueño en la cadena + antireplay en `check_ins` |
 | EC-L4-13 | Cámara sin permisos o sin HTTPS | Mensaje y carga manual del código como fallback |
 | EC-L4-14 | Zonas horarias en las fechas del evento | POSIX ms UTC en la cadena; el input del organizador lleva TZ explícita; display local |
 | EC-L4-15 | `bigint` en JSON | Strings en los DTOs; conversión centralizada en `shared/src/api` |

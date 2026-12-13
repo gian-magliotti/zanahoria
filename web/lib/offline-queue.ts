@@ -1,4 +1,6 @@
 // Check-ins scanned without connection wait here and sync in a batch later.
+import { ApiError } from "./api";
+
 export interface QueuedScan {
   qr: string;
   scannedAt: number;
@@ -27,4 +29,4 @@ export function clearQueue(policy: string): void {
 
 /** True when the error looks like "no connection" rather than an API answer. */
 export const isOffline = (e: unknown): boolean =>
-  (typeof navigator !== "undefined" && navigator.onLine === false) || (e instanceof TypeError && /fetch|network/i.test(e.message));
+  (typeof navigator !== "undefined" && navigator.onLine === false) || (e instanceof ApiError && e.status === 0);

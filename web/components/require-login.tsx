@@ -4,9 +4,9 @@
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
 import { useWallet } from "@/lib/wallet";
-import { Loading } from "./ui";
+import { PageSkeleton } from "./skeletons";
 
-export function RequireLogin({ children }: { children: ReactNode; why?: string }) {
+export function RequireLogin({ children, skeleton = <PageSkeleton /> }: { children: ReactNode; skeleton?: ReactNode; why?: string }) {
   const { user, loading } = useWallet();
   const router = useRouter();
   const path = usePathname();
@@ -19,6 +19,6 @@ export function RequireLogin({ children }: { children: ReactNode; why?: string }
     }
   }, [loading, user, path, router]);
 
-  if (loading || !user) return <Loading what="Checking your session" />;
+  if (loading || !user) return skeleton;
   return <>{children}</>;
 }

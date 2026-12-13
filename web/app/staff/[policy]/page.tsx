@@ -6,12 +6,15 @@ import { useEffect, useRef, useState } from "react";
 import { FlowIcon } from "@/components/art";
 import { RequireLogin } from "@/components/require-login";
 import { Scanner } from "@/components/scanner";
-import { Loading, Notice, Stat, StatusBadge } from "@/components/ui";
+import { PageSkeleton } from "@/components/skeletons";
+import { Notice, Stat, StatusBadge } from "@/components/ui";
 import { ApiError, http } from "@/lib/api";
 import { ada, date, errorText, pct } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { clearQueue, isOffline, pushQueue, type QueuedScan, readQueue } from "@/lib/offline-queue";
+import { chain } from "@/lib/chain";
 import { CHAIN_MODE } from "@/lib/config";
+import { eventData } from "@/lib/page-data";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
@@ -36,7 +39,7 @@ function StaffApp() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
   const me = useLoad(() => http.staffMe(policy), [policy], { pollMs: 15_000 });
-  const ev = useLoad(() => http.event(policy), [policy]);
+  const ev = useLoad(eventData(policy), [policy]);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [manual, setManual] = useState("");
   const [queue, setQueue] = useState<QueuedScan[]>([]);
@@ -56,8 +59,8 @@ function StaffApp() {
         setQueue(pushQueue(policy, { qr: qr.trim(), scannedAt: Date.now() }));
         setResult({ color: "yellow", text: "Offline: queued", detail: "It will be checked when the connection is back." });
       } else {
-        const msg = e instanceof ApiError ? e.message : errorText(e);
-        setResult({ color: "red", text: REASONS[msg] ?? msg });
+        const msg = e instanceof ApiError ? e.message : "";
+        setResult({ color: "red", text: REASONS[msg] ?? errorText(e) });
       }
     } finally {
       setBusy(false);
@@ -76,7 +79,7 @@ function StaffApp() {
     }
   }
 
-  if (me.loading && !me.data) return <Loading />;
+  if (me.loading && !me.data) return <PageSkeleton what="the event" />;
   if (!me.data && me.status === 403)
     return <Forbidden why="Only the staff of this event can scan its tickets. Ask the organizer to add you." />;
   if (!me.data) return <Notice kind="error">{me.error ?? "You are not staff of this event."}</Notice>;
@@ -166,7 +169,7 @@ function StaffApp() {
               ]}
             />
           </div>
-          {s.active ? <Redemptions policy={policy} onSubmit={wallet.submit} /> : <Notice kind="warn">Absent staff cannot confirm vouchers.</Notice>}
+          {s.active ? <Redemptions policy={policy} sign={wallet.signPartial} /> : <Notice kind="warn">Absent staff cannot confirm vouchers.</Notice>}
         </section>
       )}
 
@@ -194,7 +197,7 @@ const REDEEM_ERRORS: Record<string, string> = {
  * Bar: scan the guest's voucher code → the guest approves on their phone →
  * this app co-signs and submits on its own (the scan was the staff's OK).
  */
-function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: string, o?: { partial?: boolean }) => Promise<string> }) {
+function Redemptions({ policy, sign }: { policy: string; sign: (tx: string) => Promise<string> }) {
   const list = useLoad(() => http.pendingRedemptions(policy), [policy], { pollMs: 2_000 });
   const act = useAction();
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -214,8 +217,8 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
       setResult({ color: "yellow", text: `Ticket #${r.ticketNumber}: ${voucherText(r)}`, detail: "Waiting for the guest to approve on their phone…" });
       await list.reload();
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : errorText(e);
-      setResult({ color: "red", text: REDEEM_ERRORS[msg] ?? msg });
+      const msg = e instanceof ApiError ? e.message : "";
+      setResult({ color: "red", text: REDEEM_ERRORS[msg] ?? errorText(e) });
     } finally {
       setBusy(false);
       setManual("");
@@ -226,9 +229,11 @@ function Redemptions({ policy, onSubmit }: { policy: string; onSubmit: (tx: stri
     if (working.current.has(r.id)) return;
     working.current.add(r.id);
     const ok = await act.run(async () => {
-      await http.takeRedemption(r.id);
       // Co-sign the owner's tx and submit it; the validator checks both signatures.
-      const txHash = await onSubmit(r.unsignedTx, { partial: true });
+      // Signing goes first: if it is cancelled, the request stays open to try again.
+      const signed = await sign(r.unsignedTx);
+      await http.takeRedemption(r.id);
+      const txHash = await chain.submit(signed);
       await http.completeRedemption(r.id, { txHash, bodyHash: await sha256Hex(r.unsignedTx) });
       return true;
     });

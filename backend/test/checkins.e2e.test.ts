@@ -65,6 +65,48 @@ describe("check-ins", () => {
     expect(res.body.message).toBe("not_owner");
   });
 
+  describe("the code the guest's phone renews by itself", () => {
+    const codeOf = async (pkh: string) =>
+      (await (await t.as(pkh)).get(`/events/${policy}/check-ins/${number}/code`).expect(200)).body.qr as string;
+    const scan = async (code: string) => (await t.as(DOOR)).post(`/events/${policy}/check-ins`).send({ qr: code });
+
+    it("lets the owner in, once", async () => {
+      await expect(scan(await codeOf(ALICE))).resolves.toMatchObject({ status: 201 });
+      await expect(scan(await codeOf(ALICE))).resolves.toMatchObject({ status: 409 });
+    });
+
+    it("a screenshot stops working after a few seconds", async () => {
+      const code = await codeOf(ALICE);
+      t.advance(31_000);
+      await expect(scan(code)).resolves.toMatchObject({ status: 400, body: { message: "expired" } });
+    });
+
+    it("someone who doesn't own the ticket gets a useless code", async () => {
+      await expect(scan(await codeOf(BOB))).resolves.toMatchObject({ status: 400, body: { message: "not_owner" } });
+    });
+
+    it("stops working for whoever resold the ticket", async () => {
+      const code = await codeOf(ALICE);
+      await run(t, t.client.listTicket(policy, number, 1_000_000n));
+      await run(t, t.client.buyResale(policy, number, { pkh: BOB, address: "y" }));
+      await expect(scan(code)).resolves.toMatchObject({ status: 400, body: { message: "not_owner" } });
+      await expect(scan(await codeOf(BOB))).resolves.toMatchObject({ status: 201 });
+    });
+
+    it("can't be edited to last longer or to open another ticket", async () => {
+      const [head, event, n, issued, seal] = (await codeOf(ALICE)).split(".");
+      const other = (await run(t, t.client.buyTicket(policy, { pkh: ALICE, address: "x" }))).number;
+      const later = (parseInt(issued!, 36) + 1_000).toString(36);
+      for (const code of [[head, event, n, later, seal], [head, event, other, issued, seal]]) {
+        await expect(scan(code.join("."))).resolves.toMatchObject({ status: 400, body: { message: "not_owner" } });
+      }
+    });
+
+    it("needs a session", async () => {
+      await t.http.get(`/events/${policy}/check-ins/${number}/code`).expect(401);
+    });
+  });
+
   it("the ticket owner sees whether their ticket already got in", async () => {
     const alice = await t.as(ALICE);
     const before = await alice.get(`/events/${policy}/check-ins/${number}`).expect(200);
@@ -79,6 +121,14 @@ describe("check-ins", () => {
   it("someone else can't ask about a ticket that isn't theirs → 403", async () => {
     const bob = await t.as(BOB);
     await bob.get(`/events/${policy}/check-ins/${number}`).expect(403);
+  });
+
+  it("a ticket that got in and is on sale is reported, so nobody buys it", async () => {
+    const used = async () => (await t.http.get(`/events/${policy}/used-tickets`).expect(200)).body.numbers;
+    await (await t.as(DOOR)).post(`/events/${policy}/check-ins`).send({ qr: await qr() }).expect(201);
+    expect(await used()).toEqual([]);
+    await run(t, t.client.listTicket(policy, number, 1_000_000n));
+    expect(await used()).toEqual([number]);
   });
 
   it("offline batch reports conflicts", async () => {

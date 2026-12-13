@@ -36,20 +36,6 @@ export class DevChainController {
     return api.toWire({ result: result ?? null });
   }
 
-  /**
-   * Signed entry QR for a demo identity (no CIP-30 wallet to sign with): the
-   * mock checks that the signing key is the ticket owner, so the session's
-   * pkh signs. Real wallets sign with CIP-8 in the browser (L3.13).
-   */
-  @Post("ticket-qr")
-  @HttpCode(200)
-  @UseGuards(AuthGuard)
-  async ticketQr(@CurrentUser() user: SessionUser, @ZBody(api.ticketQrRequest) body: api.TicketQrRequest) {
-    this.guard();
-    const signer = { signData: async () => ({ signature: "demo", key: user.pkh }) };
-    return { qr: await this.client.createTicketQr(signer, body.policy, body.number) };
-  }
-
   /** Mock stand-in for the Settings propose/apply flow of the admin portal: platform key only. */
   @Post("platform")
   @HttpCode(200)

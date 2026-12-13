@@ -190,6 +190,35 @@ export const recordTicketEventRequest = z
   .strict();
 export type RecordTicketEventRequest = z.infer<typeof recordTicketEventRequest>;
 
+// ---------- my transactions ----------
+/** What a transaction meant for the signed-in person. */
+export const transactionKind = z.enum([
+  ...ticketAction.options,
+  "refunded",
+  "vouchers",
+  "event_created",
+  "event_cancelled",
+  "event_changed",
+  "payout_started",
+  "lots_closed",
+  "paid",
+  "fee",
+]);
+export type TransactionKind = z.infer<typeof transactionKind>;
+
+export const transactionDto = z.object({
+  txHash: z.string(),
+  kind: transactionKind,
+  eventPolicy: policy.nullable(),
+  eventName: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  tickets: z.array(z.number()),
+  /** What came into the wallet minus what left, in lovelace; null on the mock chain. */
+  net: z.string().nullable(),
+  at: z.string(),
+});
+export type TransactionDto = z.infer<typeof transactionDto>;
+
 // ---------- check-ins ----------
 export const checkInRequest = z.object({ qr: z.string().min(10).max(4000) }).strict();
 export type CheckInRequest = z.infer<typeof checkInRequest>;
@@ -205,6 +234,14 @@ export type CheckInDto = z.infer<typeof checkInDto>;
 /** The ticket owner's view: did this ticket already get in? */
 export const checkInStatusDto = z.object({ checkedIn: z.boolean(), checkedInAt: z.string().nullable() });
 export type CheckInStatusDto = z.infer<typeof checkInStatusDto>;
+
+/** Tickets listed for resale whose holder already got in: nobody should buy them. */
+export const usedTicketsDto = z.object({ numbers: z.array(z.number()) });
+export type UsedTicketsDto = z.infer<typeof usedTicketsDto>;
+
+/** The entry code the ticket owner's phone shows; it lasts seconds. */
+export const ticketCodeDto = z.object({ qr: z.string() });
+export type TicketCodeDto = z.infer<typeof ticketCodeDto>;
 
 export const checkInBatchRequest = z
   .object({ items: z.array(z.object({ qr: z.string().min(10).max(4000), scannedAt: z.number().int() })).min(1).max(200) })
@@ -321,8 +358,6 @@ export const CHAIN_RPC_METHODS = [
   "submit",
 ] as const;
 export type ChainRpcMethod = (typeof CHAIN_RPC_METHODS)[number];
-export const ticketQrRequest = z.object({ policy, number: z.number().int().min(1) }).strict();
-export type TicketQrRequest = z.infer<typeof ticketQrRequest>;
 export const chainRpcRequest = z.object({ method: z.enum(CHAIN_RPC_METHODS), args: z.array(z.unknown()).max(6) }).strict();
 /** Mock stand-in for Settings propose/apply: fee and pause changes, bigints as {"$bigint"}. */
 export const devPlatformRequest = z.object({ method: z.literal("setPlatformConfig"), args: z.array(z.unknown()).max(1) }).strict();
@@ -345,6 +380,10 @@ export const lookupUserRequest = z
   .object({ email: z.string().trim().toLowerCase().pipe(z.string().email().max(254)) })
   .strict();
 export type LookupUserRequest = z.input<typeof lookupUserRequest>;
+export const walletParams = z.object({ pkh });
+/** Where to pay someone: the address their wallet shows. Null if they never signed in. */
+export const payoutAddressDto = z.object({ address: z.string().nullable() });
+export type PayoutAddressDto = z.infer<typeof payoutAddressDto>;
 export const lookupUserDto = z.object({ walletPkh: pkh, displayName: z.string().nullable(), email: z.string() });
 export type LookupUserDto = z.infer<typeof lookupUserDto>;
 

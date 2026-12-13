@@ -92,6 +92,11 @@ export class PeopleService {
     return this.view(await this.get(token));
   }
 
+  async payoutAddress(pkh: string): Promise<api.PayoutAddressDto> {
+    const [user] = await this.db.select({ address: users.walletAddress }).from(users).where(eq(users.walletPkh, pkh));
+    return { address: user?.address ?? null };
+  }
+
   async accept(token: string, pkh: string): Promise<api.InviteDto> {
     const i = await this.get(token);
     if (i.createdByPkh === pkh) throw new UnprocessableEntityException("You created this invite. Send the link to the person you want on your staff.");
@@ -128,6 +133,13 @@ export class PeopleController {
   @UseGuards(AuthGuard)
   lookup(@ZBody(api.lookupUserRequest) body: z.output<typeof api.lookupUserRequest>) {
     return this.people.lookup(body.email);
+  }
+
+  /** Payments go to this address: the contracts only know the key hash, and wallets may not show what arrives without the rest. */
+  @Get("users/:pkh/address")
+  @UseGuards(AuthGuard)
+  address(@ZParams(api.walletParams) p: { pkh: string }): Promise<api.PayoutAddressDto> {
+    return this.people.payoutAddress(p.pkh);
   }
 
   @Post("invites")

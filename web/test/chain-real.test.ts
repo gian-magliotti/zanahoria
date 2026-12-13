@@ -7,6 +7,7 @@ import {
   initRealBrowserClient,
   resetRealClient,
   setBrowserWallet,
+  waitForTx,
 } from "@/lib/chain";
 
 const SAMPLE_DEPLOYMENT = {
@@ -48,6 +49,18 @@ describe("real browser chain client (L4.12)", () => {
     const client = await initRealBrowserClient({ deployment: SAMPLE_DEPLOYMENT, providerKind, network: "preprod" });
     await client.listEvents();
     expect(asked[0]).toBe("http://localhost:3000/api/chain/provider");
+  });
+
+  it("waits until a sent transaction is in a block", async () => {
+    const { createCarrotProvider } = await import("zanahoria-off-chain");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ network: "preprod", deployment: SAMPLE_DEPLOYMENT, provider: "koios" }));
+    const proto = Object.getPrototypeOf(createCarrotProvider({ kind: "koios", network: "preprod", token: "" }));
+    const lookup = vi.spyOn(proto, "fetchUTxOs").mockRejectedValueOnce(new Error("not indexed")).mockResolvedValueOnce([]).mockResolvedValue([{}]);
+    expect(await waitForTx("ab".repeat(32), 1_000, 1)).toBe(true);
+    expect(lookup).toHaveBeenCalledTimes(3);
+
+    lookup.mockReset().mockResolvedValue([]);
+    expect(await waitForTx("ab".repeat(32), 20, 5)).toBe(false);
   });
 
   it("constructs a real Koios CarrotClient (or throws BlueprintMissingError when plutus.json is absent)", async () => {

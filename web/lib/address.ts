@@ -71,3 +71,9 @@ export function readAddress(text: string): { networkId: number; paymentKeyHash: 
   if (!(type <= 3 || type === 6 || type === 7)) return null;
   return { networkId: d.bytes[0]! & 0x0f, paymentKeyHash: type % 2 === 0 ? toHex(d.bytes.slice(1, 29)) : null };
 }
+
+/** Stake key hash of a base address, null for the other kinds. */
+export function stakeKeyHash(text: string): string | null {
+  const d = bech32Decode(text);
+  return d && d.bytes.length === 57 && d.bytes[0]! >> 4 <= 1 ? toHex(d.bytes.slice(29)) : null;
+}

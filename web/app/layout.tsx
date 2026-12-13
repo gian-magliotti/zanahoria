@@ -3,8 +3,10 @@ import { JetBrains_Mono, League_Spartan } from "next/font/google";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { GridBackground } from "@/components/grid-background";
+import { Prefetch } from "@/components/prefetch";
 import { Header } from "@/components/header";
 import { Scrollbar } from "@/components/scrollbar";
+import { WalletStatus } from "@/components/wallet-status";
 import { DESCRIPTION, pageMetadata, SITE_URL } from "@/lib/site";
 import { WalletProvider } from "@/lib/wallet";
 import "./globals.css";
@@ -43,7 +45,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to content
         </a>
         <WalletProvider>
+          <Prefetch />
           <Header />
+          <WalletStatus />
           <main id="content" tabIndex={-1} className="container">{children}</main>
           <footer className="footer">
             <div className="container">

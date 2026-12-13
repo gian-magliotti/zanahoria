@@ -2,23 +2,45 @@
 import { api } from "zanahoria-shared";
 import Link from "next/link";
 import { RequireLogin } from "@/components/require-login";
+import { SoldNotice } from "@/components/sold-notice";
 import { TicketHistory } from "@/components/ticket-history";
 import { TicketPass } from "@/components/ticket-pass";
-import { Loading, Notice, StatusBadge } from "@/components/ui";
-import { http } from "@/lib/api";
+import { TicketsSkeleton } from "@/components/skeletons";
+import { Notice, StatusBadge } from "@/components/ui";
 import { ada, date, short } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { myTicketsData } from "@/lib/page-data";
+import { useWallet } from "@/lib/wallet";
+
+const Title = () => (
+  <div>
+    <h1 style={{ marginBottom: 8 }}>My tickets</h1>
+    <p className="muted" style={{ margin: 0 }}>Tap a ticket to show its entry QR, use vouchers or resell it.</p>
+  </div>
+);
+
+const Loading = () => (
+  <div className="stack" style={{ gap: 32 }}>
+    <Title />
+    <section className="stack">
+      <h2 className="board-title">
+        <span>Upcoming</span>
+      </h2>
+      <TicketsSkeleton />
+    </section>
+  </div>
+);
 
 function MyTickets() {
-  const { data, error, loading } = useLoad(() => http.myTickets(), []);
-  if (loading && !data) return <Loading what="Loading your tickets" />;
+  const { user } = useWallet();
+  // Cardano takes a moment: a ticket bought just now appears by itself.
+  const { data, error, loading } = useLoad(myTicketsData(user!.walletPkh), [], { pollMs: 15_000 });
+  if (loading && !data) return <Loading />;
   return (
     <div className="stack" style={{ gap: 32 }}>
-      <div>
-        <h1 style={{ marginBottom: 8 }}>My tickets</h1>
-        <p className="muted" style={{ margin: 0 }}>Tap a ticket to show its entry QR, use vouchers or resell it.</p>
-      </div>
+      <Title />
       <Notice kind="error">{error}</Notice>
+      {data && <SoldNotice history={data.history} />}
       {data?.current.some((t) => t.refundable) && (
         <Notice kind="warn">
           An event you have a ticket for was cancelled. Open the ticket to claim your refund
@@ -86,7 +108,7 @@ function MyTickets() {
 
 export default function Page() {
   return (
-    <RequireLogin why="Your tickets are tied to your wallet.">
+    <RequireLogin skeleton={<Loading />}>
       <MyTickets />
     </RequireLogin>
   );

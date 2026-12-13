@@ -2,12 +2,15 @@
 import Link from "next/link";
 import { EventCard } from "@/components/event-card";
 import { RequireLogin } from "@/components/require-login";
-import { Loading, Notice } from "@/components/ui";
-import { http } from "@/lib/api";
+import { EventCardsSkeleton } from "@/components/skeletons";
+import { Notice } from "@/components/ui";
 import { useLoad } from "@/lib/hooks";
+import { myEventsData } from "@/lib/page-data";
+import { useWallet } from "@/lib/wallet";
 
 function Organizer() {
-  const { data, error, loading } = useLoad(() => http.myEvents(), []);
+  const { user } = useWallet();
+  const { data, error, loading } = useLoad(myEventsData(user!.walletPkh), []);
   return (
     <div className="stack" style={{ gap: 24 }}>
       <div className="row between">
@@ -18,7 +21,7 @@ function Organizer() {
       </div>
       <Notice kind="error">{error}</Notice>
       {loading && !data ? (
-        <Loading />
+        <EventCardsSkeleton />
       ) : data?.organizing.length ? (
         <div className="grid">
           {data.organizing.map((e) => (

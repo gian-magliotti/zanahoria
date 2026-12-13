@@ -5,11 +5,13 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { Forbidden } from "@/components/forbidden";
 import { RequireLogin } from "@/components/require-login";
-import { Loading, Notice, Progress, Stat, StatusBadge } from "@/components/ui";
+import { PageSkeleton } from "@/components/skeletons";
+import { Notice, Progress, Stat, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
 import { ada, date, pct, short } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
+import { eventData } from "@/lib/page-data";
 
 /** Escrow UTxOs L3 spends per release tx (spec §6.3). */
 const RELEASE_BATCH_SIZE = 30;
@@ -20,13 +22,13 @@ function Manage() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
   const me = wallet.user!;
-  const ev = useLoad(() => http.event(policy), [policy], { pollMs: 10_000 });
+  const ev = useLoad(eventData(policy), [policy], { pollMs: 10_000 });
   const checkIns = useLoad(() => http.checkIns(policy), [policy], { pollMs: 10_000 });
   const act = useAction();
   const [released, setReleased] = useState<{ done: number; total: bigint } | null>(null);
   const [releaseDone, setReleaseDone] = useState(false);
 
-  if (ev.loading && !ev.data) return <Loading />;
+  if (ev.loading && !ev.data) return <PageSkeleton what="the event" />;
   if (!ev.data) return <Notice kind="error">{ev.error ?? "Event not found"}</Notice>;
   const e = ev.data;
   if (e.organizerPkh !== me.walletPkh) 

@@ -5,7 +5,8 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { http } from "@/lib/api";
 import { Icon } from "./icons";
 import { chain } from "@/lib/chain";
-import { useLoad } from "@/lib/hooks";
+import { useAction, useLoad } from "@/lib/hooks";
+import { myEventsData, open } from "@/lib/page-data";
 import { useWallet } from "@/lib/wallet";
 
 type Role = "everyone" | "signedIn" | "staff" | "platform";
@@ -20,7 +21,7 @@ const LINKS: { href: string; label: string; role: Role }[] = [
 
 /** Which menu entries this wallet gets: Staff only if it works an event, Platform only for the platform key. */
 function useRoles(pkh: string | null) {
-  const mine = useLoad(() => (pkh ? http.myEvents() : Promise.resolve(null)), [pkh]);
+  const mine = useLoad(() => (pkh ? open(myEventsData(pkh)) : Promise.resolve(null)), [pkh]);
   const config = useLoad(() => (pkh ? chain.getPlatformConfig() : Promise.resolve(null)), [pkh]);
   return (role: Role) =>
     role === "everyone" ||
@@ -48,7 +49,7 @@ function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: ()
 
 export function Header() {
   const path = usePathname();
-  const { user, walletName, logout } = useWallet();
+  const { user, logout, refresh } = useWallet();
   const can = useRoles(user?.walletPkh ?? null);
   // Phones only: the sections live behind a menu button, so the header is one thin row.
   const [menu, setMenu] = useState(false);
@@ -76,8 +77,14 @@ export function Header() {
         </nav>
         {user ? (
           <AccountMenu
-            name={user.displayName ?? user.email ?? walletName ?? "Wallet"}
+            // Extensions give no name or email: the address says more than "lace".
+            name={user.displayName ?? user.email ?? `${user.walletAddress.slice(0, 4)}…${user.walletAddress.slice(-6)}`}
+            named={!!user.displayName}
             address={user.walletAddress}
+            onRename={async (displayName) => {
+              await http.updateMe({ displayName });
+              await refresh();
+            }}
             onSignOut={() => void logout()}
           />
         ) : (
@@ -100,13 +107,33 @@ export function Header() {
   );
 }
 
-/** Account chip: initial + name; opens a small menu with the address and sign out. */
-function AccountMenu({ name, address, onSignOut }: { name: string; address: string; onSignOut: () => void }) {
+interface AccountMenuProps {
+  name: string;
+  /** Whether `name` is one they chose, and not their email or address. */
+  named: boolean;
+  address: string;
+  onRename: (name: string) => Promise<void>;
+  onSignOut: () => void;
+}
+
+/** Account chip: initial + name; opens a small menu with the address, the name and sign out. */
+function AccountMenu({ name, named, address, onRename, onSignOut }: AccountMenuProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const rename = useAction();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useDismiss(open, ref, () => setOpen(false));
+  useDismiss(open, ref, () => {
+    setOpen(false);
+    setDraft(null);
+  });
+
+  const save = () =>
+    rename.run(async () => {
+      await onRename(draft!.trim());
+      setDraft(null);
+    });
 
   async function copy() {
     await navigator.clipboard.writeText(address);
@@ -135,6 +162,35 @@ function AccountMenu({ name, address, onSignOut }: { name: string; address: stri
           <button role="menuitem" onClick={() => void copy()}>
             {copied ? "Address copied ✓" : "Copy my address"}
           </button>
+          <Link role="menuitem" href="/me/transactions" onClick={() => setOpen(false)}>
+            My transactions
+          </Link>
+          {draft === null ? (
+            <button role="menuitem" onClick={() => setDraft(named ? name : "")}>
+              {named ? "Change my name" : "Set my name"}
+            </button>
+          ) : (
+            <form
+              className="account-rename"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <input
+                autoFocus
+                aria-label="Your name"
+                placeholder="Your name"
+                maxLength={60}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <button type="submit" disabled={rename.busy || !draft.trim()}>
+                Save
+              </button>
+              {rename.error && <span className="small">{rename.error}</span>}
+            </form>
+          )}
           <button role="menuitem" className="danger" onClick={onSignOut}>
             Sign out
           </button>
