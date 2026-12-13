@@ -211,12 +211,7 @@ export function EventView() {
               </p>
             ) : market.data && market.data.length > 0 ? (
               market.data.map((t) => (
-                <div key={t.number} className="row between">
-                  <span>
-                    #{t.number} · <strong>{ada(t.listed)}</strong>
-                  </span>
-                  <ResaleButton t={t} disabled={!me || t.owner === me.walletPkh || buy.busy} onBuy={buyResale} />
-                </div>
+                <ResaleOffer key={t.number} t={t} me={me?.walletPkh ?? null} busy={buy.busy} onBuy={buyResale} />
               ))
             ) : (
               <p className="small muted">No tickets listed for resale.</p>
@@ -299,18 +294,39 @@ function Rule({ term, value }: { term: string; value: string }) {
   );
 }
 
-function ResaleButton({ t, disabled, onBuy }: { t: TicketView; disabled: boolean; onBuy: (t: TicketView) => void }) {
-  const fees = useLoad(() => chain.quoteResale(t.eventPolicy, t.number), [t.eventPolicy, t.number, t.listed]);
+interface ResaleOfferProps {
+  t: TicketView;
+  /** Key hash of who is looking, null if signed out. */
+  me: string | null;
+  busy: boolean;
+  onBuy: (t: TicketView) => void;
+}
+
+const CENT = 10_000n;
+
+/** A ticket someone resells, with what the buyer pays in all (to the next cent: the wallet shows it exact). */
+export function ResaleOffer({ t, me, busy, onBuy }: ResaleOfferProps) {
+  const q = useLoad(() => chain.quoteResale(t.eventPolicy, t.number), [t.eventPolicy, t.number, t.listed]).data;
   return (
-    <span className="row">
-      {fees.data && (
-        <span className="small muted" title="price + organizer royalty + platform fee">
-          {ada(fees.data.resalePrice)} + {ada(fees.data.organizerFee)} + {ada(fees.data.platformFee)} = {ada(fees.data.total)}
-        </span>
+    <div className="resale-offer">
+      <span className="perk-icon" aria-hidden="true">
+        <Icon name="ticket" size={22} />
+      </span>
+      <div>
+        <strong>Ticket #{t.number}</strong>
+        <span className="small muted">{q ? `${ada(((q.total + CENT - 1n) / CENT) * CENT)}, fees included` : "…"}</span>
+      </div>
+      {me === null ? (
+        <Link className="btn small blue" href={`/login?next=/events/${t.eventPolicy}`}>
+          Sign in
+        </Link>
+      ) : t.owner === me ? (
+        <span className="badge">Yours</span>
+      ) : (
+        <button className="btn small blue" disabled={busy || !q} onClick={() => onBuy(t)}>
+          Buy
+        </button>
       )}
-      <button className="btn small blue" disabled={disabled} onClick={() => onBuy(t)}>
-        Buy
-      </button>
-    </span>
+    </div>
   );
 }
