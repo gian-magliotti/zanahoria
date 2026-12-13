@@ -12,7 +12,7 @@ The project (`zanahoria`) was built for the [alwaystrue hackathon](https://alway
 starting from [cardano-init](https://github.com/input-output-hk/cardano-init),
 with the platform's fees and emergency pause kept in IOG's
 [contracts-library](https://github.com/input-output-hk/contracts-library).
-The business case is in the [pitch](docs/pitch/carrot-pitch.pdf).
+The business case is in the [pitch](carrot-pitch.pdf).
 
 ## Table of Contents
 
@@ -100,7 +100,7 @@ Carrot earns a fee on every sale, paid in the same transaction as the sale:
 | 200 resales (3% of 20 ADA each) | 120 ADA |
 | **Platform revenue for the event** | **920 ADA** |
 
-The [pitch](docs/pitch/carrot-pitch.pdf) covers the market, the competition and
+The [pitch](carrot-pitch.pdf) covers the market, the competition and
 the plan, with a source for every figure.
 
 ## Try it

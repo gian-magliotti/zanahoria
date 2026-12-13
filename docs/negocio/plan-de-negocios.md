@@ -48,7 +48,7 @@ Carrot es una plataforma de venta de entradas para eventos en la que las reglas 
 * Reglas garantizadas por contrato y verificables por cualquiera: tope de reventa, regalía del organizador, escrow, reembolso ante cancelación y reparto al staff (`spec/carrot.md` §7 y §10).
 * La plataforma nunca puede mover entradas ni fondos de los usuarios, y pausar las ventas no congela valor de nadie (`spec/carrot.md` §10, invariantes 5 y 6). Esto reduce el riesgo de contraparte frente a una ticketera tradicional.
 * Costo marginal on-chain nulo para la plataforma: el comprador paga la comisión de red (`README.md`, *Business model*).
-* Producto funcional y probado: seis validadores Aiken, 939 tests en la rama principal, SDK con tests de punta a punta y portales desplegados contra *preprod*, donde el ciclo completo (venta, reventa, canje, reparto y reembolsos) se ejecutó de punta a punta (`docs/pitch/carrot-pitch.html`, `docs/deploy/preprod.md`).
+* Producto funcional y probado: seis validadores Aiken, 939 tests en la rama principal, SDK con tests de punta a punta y portales desplegados contra *preprod*, donde el ciclo completo (venta, reventa, canje, reparto y reembolsos) se ejecutó de punta a punta (`carrot-pitch.pdf`, `docs/deploy/preprod.md`).
 * Resuelve de forma nativa el pago porcentual al staff, un caso que las ticketeras generalistas no contemplan.
 
 ### **Oportunidades**
@@ -111,7 +111,7 @@ La competencia debe analizarse en cuatro niveles: ticketeras primarias tradicion
 
 ## **a. Beneficio Principal**
 
-Carrot permite a cualquier organizador vender entradas cuyas reglas (tope de reventa, regalías, reembolsos y pagos al staff) están garantizadas por un contrato de Cardano, por una comisión de plataforma baja y conocida de antemano (`docs/pitch/carrot-pitch.html`, *Company purpose*).
+Carrot permite a cualquier organizador vender entradas cuyas reglas (tope de reventa, regalías, reembolsos y pagos al staff) están garantizadas por un contrato de Cardano, por una comisión de plataforma baja y conocida de antemano (`carrot-pitch.pdf`, portada).
 
 Lo que se comercializa es **confianza sin intermediario**. El organizador, el staff y el fan no necesitan confiar entre sí ni en la plataforma: el dinero de cada venta queda en un escrow hasta la fecha de distribución elegida por el organizador; después de esa fecha cualquiera puede ejecutar el reparto, y si el evento se cancela cada tenedor recupera el precio de su entrada (`README.md`, *What Carrot does*). La plataforma solo puede ajustar sus comisiones y pausar nuevas ventas; nunca puede mover entradas ni fondos (`spec/carrot.md` §10).
 
@@ -251,7 +251,7 @@ Las siguientes fuentes son **propuestas** para etapas posteriores. No están imp
 **Intelectuales:**
 
 * **Protocolo y contratos inteligentes:** seis validadores en Aiken (Plutus V3) —`event_policy`, `event`, `lot`, `tickets`, `ticket_reference` y `escrow`— con su especificación formal, fórmulas compartidas e invariantes (`spec/carrot.md`). Es el núcleo del producto y de su diferenciación.
-* **Suite de pruebas:** 939 tests en Aiken (894 unitarios y 45 de propiedades), vectores de codificación CBOR verificados tanto en los contratos como en el código off-chain, y tests de punta a punta en un *devnet* local (`docs/pitch/carrot-pitch.html`, `spec/vectors/`).
+* **Suite de pruebas:** 939 tests en Aiken (894 unitarios y 45 de propiedades), vectores de codificación CBOR verificados tanto en los contratos como en el código off-chain, y tests de punta a punta en un *devnet* local (`aiken check`, `spec/vectors/`).
 * **SDK off-chain y aplicación:** SDK en MeshJS para construir todas las transacciones del protocolo, API en NestJS con Postgres y portales en Next.js (`README.md`, *Architecture*).
 * **Marca e identidad visual:** nombre Carrot e identidad gráfica (`docs/identidad.jpeg`).
 * **Código abierto:** el proyecto se publica bajo licencia MIT (`README.md`, *License*). La ventaja competitiva no reside en el secreto del código sino en la ejecución, la marca y la red de organizadores.
@@ -475,7 +475,7 @@ El análisis completo, con los supuestos, el punto de equilibrio completo, los e
 * `README.md` — descripción, modelo de negocio, despliegue en *preprod*, equipo y seguridad.
 * `spec/carrot.md` — actores (§2), reglas de los validadores (§7), fórmulas (§8), invariantes (§10) y extensiones (§11).
 * `docs/Carrot - Análisis y Diseño.md` — funcionalidades, costo de gestión, staff, reventa y funcionalidades futuras.
-* `docs/pitch/carrot-pitch.html` — propósito, mercado, competencia, estado del proyecto y fuentes del pitch.
+* `carrot-pitch.pdf` — el pitch: problema, propuesta de valor, competencia, modelo de negocio, punto de equilibrio y estado del proyecto.
 * `docs/plan/README.md` — líneas de trabajo y arquitectura.
 * `off-chain/src/cli.ts` — valores por defecto de las comisiones al desplegar.
 * `on-chain/lib/carrot/utils.ak` — precio mínimo de entrada (`min_ticket_price`).
