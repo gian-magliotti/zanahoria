@@ -70,5 +70,12 @@ describe("events & staff", () => {
     const res = await door.get("/events/mine").expect(200);
     expect(res.body.organizing).toHaveLength(0);
     expect(res.body.staffing).toHaveLength(1);
+
+    // Absent: nothing to scan there any more, and the page can say why.
+    const { eventPolicy } = res.body.staffing[0];
+    await t.client.submit((await t.client.markAbsent(eventPolicy, DOOR)).unsignedTxHex);
+    t.advance(60_000);
+    expect((await door.get("/events/mine").expect(200)).body.staffing).toHaveLength(0);
+    expect((await door.get(`/events/${eventPolicy}/staff/me`).expect(200)).body).toMatchObject({ active: false, expectedShare: "0" });
   });
 });

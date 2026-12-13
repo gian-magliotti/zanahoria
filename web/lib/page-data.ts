@@ -1,7 +1,8 @@
 // What each page loads, remembered by this tab. Links ask for it when the pointer
 // gets to them (components/prefetch.tsx), and going back to a page shows what it had
 // while it asks again. Personal data is kept under its owner's key hash.
-import { http } from "./api";
+import type { TicketView } from "zanahoria-shared";
+import { ApiError, http } from "./api";
 import { chain } from "./chain";
 import { loadEvents } from "./known-events";
 
@@ -43,9 +44,36 @@ export async function open<T>(s: Source<T>): Promise<T> {
 
 export const eventsData = (): Source<Awaited<ReturnType<typeof http.events>>> => ({ key: "events", load: loadEvents });
 export const eventData = (policy: string) => ({ key: `event:${policy}`, load: () => http.event(policy) });
+/** A ticket in its owner's wallet is out of the contract's sight: our API remembers it. */
+async function inWallet(policy: string, number: number): Promise<TicketView | null> {
+  const mine = await http.myTickets().catch((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401) return null;
+    throw e;
+  });
+  const t = mine?.current.find((x) => x.eventPolicy === policy && x.number === number && x.location === "wallet");
+  if (!t) return null;
+  return {
+    eventPolicy: policy,
+    number,
+    owner: t.owner,
+    organizer: "",
+    currency: { policy: "", name: "" },
+    originalPrice: BigInt(t.originalPrice),
+    maxPrice: BigInt(t.maxPrice),
+    resaleFee: 0,
+    resaleClose: t.resaleClose,
+    withdrawFrom: t.withdrawFrom,
+    listed: null,
+    vouchers: t.voucherTypes,
+    vouchersRemaining: t.vouchers,
+    suspicious: t.suspicious,
+    withdrawn: true,
+  };
+}
+
 export const ticketData = (policy: string, number: number) => ({
   key: `ticket:${policy}:${number}`,
-  load: () => chain.getTicket(policy, number),
+  load: async () => (await chain.getTicket(policy, number)) ?? inWallet(policy, number),
 });
 export const myEventsData = (pkh: string) => ({ key: `my-events:${pkh}`, load: () => http.myEvents() });
 export const myTicketsData = (pkh: string) => ({ key: `my-tickets:${pkh}`, load: () => http.myTickets() });

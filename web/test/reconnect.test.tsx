@@ -68,11 +68,24 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   delete (window as unknown as { cardano?: object }).cardano;
   delete (navigator as unknown as { userActivation?: object }).userActivation;
 });
 
 describe("after a page reload", () => {
+  it("keeps following the purchase that was being confirmed", async () => {
+    sessionStorage.setItem("carrot:sent-tx", JSON.stringify({ hash: TX, at: Date.now() }));
+    let confirm!: (ok: boolean) => void;
+    m.waitForTx.mockImplementationOnce(() => new Promise<boolean>((done) => (confirm = done)));
+    open();
+    await screen.findByText("Sent to Cardano");
+    await waitFor(() => expect(m.waitForTx).toHaveBeenCalledWith(TX));
+    confirm(true);
+    await screen.findByText("Confirmed on Cardano");
+    expect(sessionStorage.getItem("carrot:sent-tx")).toBeNull();
+  });
+
   it("brings back the Google wallet without a popup, reading its funds through our API", async () => {
     m.user = { loginType: "social", walletAddress: ADDRESS, walletPkh: PKH, email: "ana@example.com" };
     open();

@@ -9,8 +9,12 @@ export function EventCard({ event, href, cta, heading: Heading = "h3" }: { event
     <Link href={href ?? `/events/${event.eventPolicy}`} className="card event-card">
       <div className="art">
         {event.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={event.imageUrl} alt={`Cover of ${event.name}`} className="event-photo" />
+          <picture>
+            {/* On a phone the card is a row: the square picture fits it without cutting the name drawn on the cover. */}
+            {event.ticketImageUrl && <source media="(max-width: 640px)" srcSet={event.ticketImageUrl} />}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={event.imageUrl} alt={`Cover of ${event.name}`} className="event-photo" />
+          </picture>
         ) : (
           <EventArt seed={event.eventPolicy} />
         )}

@@ -58,6 +58,7 @@ describe("errorText", () => {
     ["event closed", new CarrotError("INVALID_EVENT_STATE", "Event a7e15c2514322dc8eeeecdd0 is Cancelled, not OnSale."), /status changed/],
     ["too late to cancel", new CarrotError("INVALID_EVENT_STATE", "Cannot Cancel at or after eventDate (D-6)."), /already started/],
     ["request already used", new ApiError(409, "request is expired"), /no longer open/],
+    ["mistyped link", new ApiError(400, "validation failed (policy: must be a 28-byte hex policy id)"), /link isn't valid/],
     ["server error", new ApiError(500, "unexpected error"), /^Something went wrong/],
     ["nothing at all", undefined, /^Something went wrong/],
   ])("%s", (_, e, text) => {

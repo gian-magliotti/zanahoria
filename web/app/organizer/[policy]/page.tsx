@@ -3,6 +3,7 @@ import type { api } from "zanahoria-shared";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { EventPictures } from "@/components/event-pictures";
 import { Forbidden } from "@/components/forbidden";
 import { RequireLogin } from "@/components/require-login";
 import { PageSkeleton } from "@/components/skeletons";
@@ -102,6 +103,8 @@ function Manage() {
       </div>
       <Notice kind="error">{act.error}</Notice>
       <Notice kind="ok">{act.message}</Notice>
+
+      <EventPictures event={e} onSaved={ev.reload} />
 
       <section className="card stack">
         <TitleWithInfo

@@ -31,11 +31,46 @@ const Loading = () => (
   </div>
 );
 
+function Pass({ ticket: t }: { ticket: api.TicketDto }) {
+  return (
+    <TicketPass
+      eventPolicy={t.eventPolicy}
+      href={`/me/tickets/${t.eventPolicy}/${t.number}`}
+      name={t.eventName ?? `Event ${short(t.eventPolicy)}`}
+      when={date(t.resaleClose)}
+      number={t.number}
+      image={t.ticketImageUrl}
+      faded={t.location !== "contract" || t.eventStatus !== "OnSale"}
+      status={t.eventStatus}
+      stamp={t.refundable ? "Claim your refund" : t.location === "wallet" ? (t.eventStatus === "Cancelled" ? "Refunded" : "Souvenir") : undefined}
+      badges={
+        <>
+          <StatusBadge status={t.eventStatus} />
+          {t.voucherTypes.length > 0
+            ? t.voucherTypes.map((v) => (
+                <span key={v.code} className="badge">
+                  {v.amount} × {api.decodeVoucherLabel(v.code)}
+                </span>
+              ))
+            : t.vouchers > 0 && (
+                <span className="badge">
+                  {t.vouchers} voucher{t.vouchers === 1 ? "" : "s"}
+                </span>
+              )}
+          {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
+        </>
+      }
+    />
+  );
+}
+
 function MyTickets() {
   const { user } = useWallet();
   // Cardano takes a moment: a ticket bought just now appears by itself.
   const { data, error, loading } = useLoad(myTicketsData(user!.walletPkh), [], { pollMs: 30_000 });
   if (loading && !data) return <Loading />;
+  const upcoming = data?.current.filter((t) => t.eventStatus === "OnSale") ?? [];
+  const past = data?.current.filter((t) => t.eventStatus !== "OnSale") ?? [];
   return (
     <div className="stack" style={{ gap: 32 }}>
       <Title />
@@ -51,42 +86,15 @@ function MyTickets() {
         <h2 className="board-title">
           <span>Upcoming</span>
         </h2>
-        {data?.current.length ? (
+        {upcoming.length ? (
           <div className="tickets-grid">
-            {data.current.map((t) => (
-              <TicketPass
-                key={`${t.eventPolicy}-${t.number}`}
-                eventPolicy={t.eventPolicy}
-                href={`/me/tickets/${t.eventPolicy}/${t.number}`}
-                name={t.eventName ?? `Event ${short(t.eventPolicy)}`}
-                when={date(t.resaleClose)}
-                number={t.number}
-                image={t.ticketImageUrl}
-                faded={t.location !== "contract" || t.eventStatus !== "OnSale"}
-                stamp={t.refundable ? "Refund available" : t.location === "wallet" ? "Souvenir" : undefined}
-                badges={
-                  <>
-                    <StatusBadge status={t.eventStatus} />
-                    {t.voucherTypes.length > 0
-                      ? t.voucherTypes.map((v) => (
-                          <span key={v.code} className="badge">
-                            {v.amount} × {api.decodeVoucherLabel(v.code)}
-                          </span>
-                        ))
-                      : t.vouchers > 0 && (
-                          <span className="badge">
-                            {t.vouchers} voucher{t.vouchers === 1 ? "" : "s"}
-                          </span>
-                        )}
-                    {t.listed !== null && <span className="badge">Listed {ada(t.listed)}</span>}
-                  </>
-                }
-              />
+            {upcoming.map((t) => (
+              <Pass key={`${t.eventPolicy}-${t.number}`} ticket={t} />
             ))}
           </div>
         ) : (
           <div className="card stack" style={{ justifyItems: "start" }}>
-            <strong>No tickets yet.</strong>
+            <strong>{past.length ? "No upcoming tickets." : "No tickets yet."}</strong>
             <span className="muted small">When you buy one, it shows up here.</span>
             <Link className="btn primary" href="/events">
               Browse events
@@ -94,6 +102,18 @@ function MyTickets() {
           </div>
         )}
       </section>
+      {past.length > 0 && (
+        <section className="stack">
+          <h2 className="board-title">
+            <span>Past and cancelled</span>
+          </h2>
+          <div className="tickets-grid past">
+            {past.map((t) => (
+              <Pass key={`${t.eventPolicy}-${t.number}`} ticket={t} />
+            ))}
+          </div>
+        </section>
+      )}
       {data?.history.length ? (
         <section className="stack">
           <h2 className="board-title">

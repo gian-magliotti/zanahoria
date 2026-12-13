@@ -39,6 +39,11 @@ export async function readSession(token: string, cfg: AppConfig): Promise<Sessio
   }
 }
 
+export async function sessionOf(req: Request, cfg: AppConfig): Promise<SessionUser | null> {
+  const token = (req.cookies as Record<string, string> | undefined)?.[SESSION_COOKIE];
+  return token ? readSession(token, cfg) : null;
+}
+
 type AuthedRequest = Request & { user?: SessionUser };
 
 @Injectable()
@@ -47,8 +52,7 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();
-    const token = (req.cookies as Record<string, string> | undefined)?.[SESSION_COOKIE];
-    const user = token ? await readSession(token, this.cfg) : null;
+    const user = await sessionOf(req, this.cfg);
     if (!user) throw new UnauthorizedException("sign in first");
     req.user = user;
     return true;

@@ -5,7 +5,7 @@ const m = vi.hoisted(() => ({ myTickets: vi.fn(), event: vi.fn(), getTicket: vi.
 vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), http: { myTickets: m.myTickets, event: m.event } }));
 vi.mock("@/lib/chain", () => ({ chain: { getTicket: m.getTicket } }));
 
-import { ask, dataOf, keptData, myTicketsData, open, prefetch } from "@/lib/page-data";
+import { ask, dataOf, keptData, myTicketsData, open, prefetch, ticketData } from "@/lib/page-data";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -48,4 +48,14 @@ it("a slow answer doesn't replace a newer one", async () => {
 it("knows what each page needs", () => {
   expect(dataOf("/me/tickets/abc/7", "ana").map((s) => s.key)).toEqual(["event:abc", "ticket:abc:7"]);
   expect(dataOf("/organizer/new", "ana")).toEqual([]);
+});
+
+it("finds a ticket that its owner moved to their wallet", async () => {
+  m.getTicket.mockResolvedValue(null);
+  m.myTickets.mockResolvedValue({
+    current: [{ eventPolicy: "p", number: 3, owner: "ana", location: "wallet", originalPrice: "2000000", maxPrice: "2000000", voucherTypes: [], vouchers: 0 }],
+    history: [],
+  });
+  expect(await ticketData("p", 3).load()).toMatchObject({ number: 3, owner: "ana", withdrawn: true, originalPrice: 2_000_000n });
+  expect(await ticketData("p", 4).load()).toBeNull();
 });

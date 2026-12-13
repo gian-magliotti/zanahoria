@@ -1664,11 +1664,11 @@ th {
     padding: 20px;
   }
   .hero .art {
-    min-height: 350px;
-    padding: 16px;
+    min-height: 190px;
+    padding: 8px;
   }
   .hero-carrot {
-    max-width: 230px;
+    max-width: 170px;
   }
   .hero .row .btn {
     flex: 1 1 auto;
@@ -1777,6 +1777,11 @@ a.pass:hover {
   -webkit-line-clamp: 3;
   overflow: hidden;
   text-wrap: balance;
+}
+.pass-name a {
+  color: inherit;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 .pass-number {
   font-family: var(--font-mono);
@@ -1920,15 +1925,40 @@ a.pass:hover {
 .with-picture .pass-stamp {
   right: 14px;
 }
-.pass.faded .pass-picture img {
-  filter: grayscale(1);
+/* No longer opens the door: it keeps its colors, with the picture a little darker. */
+.pass.faded :is(.pass-picture img, .pass-art) {
+  filter: saturate(0.75) brightness(0.72);
 }
-.pass.faded .pass-paper {
-  background: #cfc9bd;
-  color: #1a1a1a;
+/* Tape across the picture: the event was cancelled or is over. */
+.pass-tape {
+  position: absolute;
+  right: -24px;
+  top: 34%;
+  width: calc(46% + 24px);
+  padding: calc(9px + var(--optical)) 24px calc(9px - var(--optical)) 0;
+  background: var(--carrot-blue);
+  color: #fffdf7;
+  border-block: 3px solid #1a1a1a;
+  box-shadow: 0 -3px 0 #fffdf7, 0 3px 0 #fffdf7;
+  font-size: clamp(1.2rem, 2.6vw, 1.75rem);
+  font-weight: 900;
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: rotate(-9deg);
 }
-.pass.faded .pass-art {
-  filter: grayscale(1) opacity(0.55);
+.pass-tape.Cancelled {
+  background: var(--carrot-vermilion);
+}
+.with-picture .pass-tape {
+  width: calc(var(--stub) + 40px);
+}
+.pass-stamp.strong {
+  font-size: 0.95rem;
+}
+.with-picture .pass-stamp.strong {
+  background: var(--carrot-mustard);
 }
 .tickets-grid {
   display: grid;
@@ -2035,7 +2065,7 @@ a.pass:hover {
   background: #fffdf7;
   color: #1a1a1a;
 }
-.history-thumb .mark.bought {
+.history-thumb .mark:is(.bought, .refunded) {
   background: var(--carrot-mustard);
 }
 .history-thumb .mark.listed {
@@ -2095,8 +2125,12 @@ a.pass:hover {
     font-size: 1.3rem;
     font-weight: 700;
   }
-  .pass.faded .pass-picture {
-    background: #b9b3a7;
+  .pass-tape {
+    font-size: 1.05rem;
+    padding-block: calc(6px + var(--optical)) calc(6px - var(--optical));
+  }
+  .pass-stamp.strong {
+    font-size: 0.72rem;
   }
   .with-picture .pass-name {
     font-size: 1.2rem;
@@ -3193,5 +3227,107 @@ main:focus {
   .events-filter .check,
   .events-sort {
     flex: 1 1 0;
+  }
+}
+
+/* ---------- phones: rows instead of tall cards, so lists need less scrolling ---------- */
+@media (max-width: 640px) {
+  .event-card {
+    flex-direction: row;
+  }
+  .event-card .art {
+    flex: 0 0 38%;
+    aspect-ratio: auto;
+    min-height: 136px;
+    position: relative;
+    border-bottom: 0;
+    border-right: var(--border);
+  }
+  .event-card .art > *,
+  .event-card .event-photo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .event-card .body {
+    flex: 1;
+    min-width: 0;
+    padding: 12px 14px;
+    gap: 5px;
+    align-content: center;
+  }
+  .event-card .h3 {
+    font-size: 1.1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .steps {
+    gap: 10px;
+  }
+  .step {
+    grid-template-columns: 36px minmax(0, 1fr);
+    column-gap: 14px;
+    row-gap: 2px;
+    padding: 14px;
+  }
+  .step-n {
+    grid-row: span 2;
+  }
+
+  .how-steps {
+    gap: 14px;
+  }
+  .how-steps .card {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+  .how-steps .card > svg {
+    width: 100%;
+    height: 100%;
+    border-bottom: 0;
+    border-right: var(--border);
+  }
+  .how-step {
+    padding: 12px 14px;
+  }
+
+  /* Tickets that no longer open a door: a thin strip with what happened to them. */
+  .tickets-grid.past {
+    gap: 14px;
+  }
+  .past .pass-paper {
+    min-height: 124px;
+  }
+  .past .pass.with-picture .pass-paper {
+    --stub: 40%;
+  }
+  .past .pass-body {
+    padding-block: 16px 12px;
+  }
+  .past .pass-name {
+    max-width: 50%;
+    -webkit-line-clamp: 2;
+    font-size: 1.1rem;
+  }
+  .past .with-picture .pass-name {
+    max-width: none;
+  }
+  .past .pass-meta {
+    margin-top: 4px;
+  }
+  .past .pass-picture img {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+  .past :is(.pass-badges, .pass-stub-no) {
+    display: none;
+  }
+  .past .pass-tape {
+    top: 24%;
+  }
+  .past .pass-stamp {
+    bottom: 14px;
   }
 }

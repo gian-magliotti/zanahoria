@@ -67,7 +67,8 @@ export async function registerNewEvent(body: api.RegisterEventRequest, tries = 1
 }
 
 export const http = {
-  me: () => call<api.UserDto>("GET", "/me"),
+  /** Null when nobody is signed in. */
+  me: () => call<api.UserDto | null>("GET", "/me"),
   updateMe: (body: api.UpdateMeRequest) => call<api.UserDto>("PATCH", "/me", body),
   nonce: (address: string) => call<api.NonceResponse>("POST", "/auth/nonce", { address }),
   verify: (body: api.VerifyRequest) => call<api.UserDto>("POST", "/auth/verify", body),

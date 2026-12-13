@@ -50,8 +50,8 @@ describe("wallet auth", () => {
     expect(me.body.id).toBe(res.body.id);
   });
 
-  it("GET /me without a session → 401", async () => {
-    await t.http.get("/me").expect(401);
+  it("GET /me without a session answers that there is nobody, not an error", async () => {
+    expect((await t.http.get("/me").expect(200)).text).toBe("");
   });
 
   it("a reused nonce → 401", async () => {

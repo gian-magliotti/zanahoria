@@ -13,6 +13,7 @@ const ACTIONS: Record<api.TicketAction, { label: string; icon: IconName }> = {
   unlisted: { label: "Taken off resale", icon: "close" },
   resold: { label: "Resold", icon: "check" },
   withdrawn: { label: "Moved to your wallet", icon: "wallet" },
+  refunded: { label: "Refund claimed", icon: "check" },
   burned: { label: "Burned", icon: "close" },
 };
 const FIRST = 6;

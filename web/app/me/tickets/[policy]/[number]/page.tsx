@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { api, type TicketView } from "zanahoria-shared";
 import { Icon } from "@/components/icons";
 import { Forbidden } from "@/components/forbidden";
@@ -28,8 +29,11 @@ function TicketDetail() {
   const ticket = useLoad<TicketView | null>(ticketData(policy, number), [policy, number]);
   const ev = useLoad(eventData(policy), [policy], { first: () => knownEvent(policy) });
   const [inside, setInside] = useState<string | null>(null);
-  // Poll until the door scans this ticket, then the page switches to vouchers.
-  const checkIn = useLoad(() => http.myCheckIn(policy, number), [policy, number], { pollMs: inside ? 0 : 4_000 });
+  // Poll until the door scans this ticket, then the page switches to vouchers. Only its owner may ask, and only a ticket in the contract can enter.
+  const mine = ticket.data?.owner === me.walletPkh && !ticket.data.withdrawn;
+  const checkIn = useLoad(() => (mine ? http.myCheckIn(policy, number) : Promise.resolve(null)), [policy, number, mine], {
+    pollMs: mine && !inside ? 4_000 : 0,
+  });
   useEffect(() => {
     if (checkIn.data?.checkedIn) setInside(checkIn.data.checkedInAt);
   }, [checkIn.data]);
@@ -44,7 +48,19 @@ function TicketDetail() {
 
   if ((ticket.loading && !ticket.data) || (ev.loading && !ev.data)) return <TicketSkeleton />;
   const t = ticket.data;
-  if (!t) return <Notice kind="error">{ticket.error ?? "Ticket not found."}</Notice>;
+  if (!t) {
+    // Burned, or on its way to the wallet: what was just done matters more than not finding it.
+    return (
+      <div className="stack">
+        <Notice kind="ok">{act.message}</Notice>
+        <Notice kind="error">{act.error}</Notice>
+        {!act.message && !act.error && <Notice kind="error">{ticket.error ?? "Ticket not found."}</Notice>}
+        <Link className="btn" style={{ justifySelf: "start" }} href="/me/tickets">
+          My tickets
+        </Link>
+      </div>
+    );
+  }
   if (t.owner !== me.walletPkh) 
     return <Forbidden why="This ticket belongs to another wallet." href="/me/tickets" back="My tickets" />;
   const e = ev.data;
@@ -73,13 +89,14 @@ function TicketDetail() {
   async function claimAndBurn() {
     await act.run(async () => {
       await wallet.submit((await chain.claimRefund(policy, number)).unsignedTxHex);
-      // The burn spends what the refund leaves in the wallet, so wait until it is there.
-      for (let i = 0; !(await chain.getTicket(policy, number))?.withdrawn; i++) {
+      // The burn spends what the refund leaves in the wallet, so wait until the
+      // contract no longer has the ticket.
+      for (let i = 0; (await chain.getTicket(policy, number))?.withdrawn === false; i++) {
         if (i === 60) throw new Error("Refund claimed. The network is slow, so burn the ticket in a few minutes.");
         await new Promise((r) => setTimeout(r, 3_000));
       }
       await wallet.submit((await chain.burnTicket(policy, number)).unsignedTxHex);
-    }, "Refund claimed and ticket burned: you also recovered its deposits.");
+    }, `Refund claimed and ticket burned: ${ada(t!.originalPrice)} and its deposits went back to your wallet, minus the network fees.`);
     await ticket.reload();
     await pendingRefund.reload();
   }
@@ -93,12 +110,14 @@ function TicketDetail() {
       <TicketPass
         eventPolicy={policy}
         name={e?.name ?? short(policy)}
+        eventHref={`/events/${policy}`}
         when={date(e?.eventDate)}
         where={e?.location}
         number={t.number}
         image={e?.ticketImageUrl}
         faded={!inContract || eventStatus !== "OnSale"}
-        stamp={eventStatus === "Cancelled" ? "Cancelled" : t.withdrawn ? "Souvenir" : inside ? "Checked in" : undefined}
+        status={eventStatus}
+        stamp={refundable ? "Claim your refund" : t.withdrawn ? (eventStatus === "Cancelled" ? "Refunded" : "Souvenir") : inside ? "Checked in" : undefined}
         badges={
           <>
             <StatusBadge status={eventStatus} />
@@ -151,7 +170,7 @@ function TicketDetail() {
               <button
                 className="btn primary block"
                 disabled={act.busy || t.listed !== null}
-                onClick={() => void tx(chain.claimRefund(policy, number), "Refund claimed. The ticket is in your wallet.")}
+                onClick={() => void tx(chain.claimRefund(policy, number), `Refund claimed: ${ada(t.originalPrice)} went back to your wallet, minus the network fee. You keep the ticket as a souvenir.`)}
               >
                 Claim refund ({ada(t.originalPrice)})
               </button>
@@ -161,7 +180,7 @@ function TicketDetail() {
               <span className="small muted">Burning also recovers the ADA deposits of the ticket. Your wallet asks you to sign twice.</span>
             </>
           ) : (
-            !askRefund || pendingRefund.data !== null ? <p className="muted" style={{ margin: 0 }}>You already claimed the refund of this ticket.</p> : <Notice kind="warn">{pendingRefund.error}</Notice>
+            !askRefund || pendingRefund.data !== null ? <Notice kind="ok">Refunded: {ada(t.originalPrice)} went back to your wallet, minus the network fee. Carrot&apos;s fee isn&apos;t refunded.</Notice> : <Notice kind="warn">{pendingRefund.error}</Notice>
           )}
         </div>
       )}
@@ -260,9 +279,11 @@ function TicketDetail() {
               { term: "Burn and recover deposits", text: "Destroys the ticket once it is in your wallet and gives you back the small ADA deposits it held. Optional: do it only if you don't want to keep it." },
             ]}
           />
-          <button className="btn" disabled={act.busy || !canWithdraw} onClick={() => void tx(chain.withdrawTicket(policy, number), "The ticket is in your wallet.")}>
-            Keep it in my wallet
-          </button>
+          {inContract && (
+            <button className="btn" disabled={act.busy || !canWithdraw} onClick={() => void tx(chain.withdrawTicket(policy, number), "The ticket is in your wallet.")}>
+              Keep it in my wallet
+            </button>
+          )}
           {!canWithdraw && inContract && <span className="small muted">Available from {date(t.withdrawFrom)}.</span>}
           <button
             className="btn"

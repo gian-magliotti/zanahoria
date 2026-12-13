@@ -264,7 +264,30 @@ test("a cancelled event: no resale, the seller unlists, then refund and burn tog
   await expect(seller.getByRole("button", { name: /^Claim refund \(/ })).toBeDisabled();
   await seller.getByRole("button", { name: "Unlist my ticket" }).click();
   await seller.getByRole("button", { name: "Claim refund and burn the ticket" }).click();
-  await expect(seller.getByText(/Refund claimed and ticket burned|Ticket not found/)).toBeVisible();
+  await expect(seller.getByText(/Refund claimed and ticket burned/)).toBeVisible();
   await seller.goto("/me/tickets");
   await expect(seller.getByText("Burned", { exact: true })).toBeVisible();
+});
+
+test("the organizer changes the event's cover, and everyone sees the new one", async ({ browser }) => {
+  const org = await signInAs(browser, "Organizer");
+  await org.goto("/organizer");
+  await org.getByRole("link", { name: /Ghost Arcade/ }).first().click();
+  await org.waitForURL(/\/organizer\/[0-9a-f]+/);
+  const policy = new URL(org.url()).pathname.split("/")[2]!;
+  const cover = org.getByRole("img", { name: "Event cover preview" });
+  const before = await cover.getAttribute("src");
+  await expect(org.getByRole("button", { name: "Save pictures" })).toBeDisabled();
+  await org.getByLabel("Change event cover").setInputFiles("public/apple-touch-icon.png");
+  await org.getByRole("button", { name: "Save pictures" }).click();
+  await expect(org.getByText(/Saved\. Everyone sees the change/)).toBeVisible();
+  await expect(cover).not.toHaveAttribute("src", before!);
+  const after = (await cover.getAttribute("src"))!;
+  expect(after).toContain("/image?v=");
+
+  const guest = await signInAs(browser, "Participant A");
+  await guest.goto(`/events/${policy}`);
+  await expect(guest.locator(`img[src="${after}"]`)).toBeVisible();
+  await org.setViewportSize({ width: 375, height: 812 });
+  if (process.env.SHOT) await org.screenshot({ path: process.env.SHOT, fullPage: true });
 });
