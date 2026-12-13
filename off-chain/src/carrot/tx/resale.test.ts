@@ -350,4 +350,28 @@ describe("resale tx builders (L3.10)", () => {
       InvalidEventStateError,
     );
   });
+  it("buyResale rejects a buyer key that is not 28 bytes (tickets does not check it on-chain)", () => {
+    const listed: TicketDatum = { ...BASE_TICKET, listed: 5_000_000n };
+    const build = (pkh: string) =>
+      buildBuyResaleParts({
+        ticket: listed,
+        ticketUtxo: makeTicketUtxo(listed),
+        settingsUtxo: SETTINGS_UTXO,
+        config: BASE_CONFIG,
+        event: ON_SALE_EVENT,
+        eventUtxo: makeEventUtxo(ON_SALE_EVENT),
+        buyer: { pkh },
+        sellerAddress: KEY_ADDR_1,
+        organizerAddress: KEY_ADDR_2,
+        platformAddress: KEY_ADDR_3,
+        scripts: SCRIPTS,
+        now: RESALE_CLOSE - 60_000,
+      });
+    // A new owner that can never sign would lock the ticket for good.
+    expect(() => build("ab".repeat(27))).toThrow(ValidationError);
+    expect(() => build("ab".repeat(29))).toThrow(ValidationError);
+    expect(() => build("zz".repeat(28))).toThrow(ValidationError);
+    expect(() => build("AB".repeat(28))).toThrow(ValidationError);
+    expect(() => build(PKH_BUYER)).not.toThrow();
+  });
 });
