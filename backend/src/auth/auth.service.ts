@@ -1,6 +1,5 @@
 // Sign in with a Cardano wallet: nonce → signData → verify → session.
 import {
-  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -83,11 +82,14 @@ export class AuthService {
     if (!row) throw new UnauthorizedException("nonce expired, already used or issued for another address");
     const ok = await this.verifier.verify(utf8Hex(row.message), { signature: req.signature, key: req.key }, addr.bech32);
     if (!ok) throw new UnauthorizedException("invalid signature");
+    // The email (social sign-in) is whatever the browser sent: UTXOS gives the
+    // client no token the backend could check. Stored as unverified display data,
+    // it can't be looked up and doesn't block anyone else using the same email.
     const user = await this.upsertUser({
       walletAddress: addr.bech32,
       walletPkh: addr.paymentKeyHash!,
       loginType: req.loginType,
-      email: req.email ?? null,
+      email: req.email?.trim().toLowerCase() || null,
     });
     return { user, session: { id: user.id, pkh: user.walletPkh, address: user.walletAddress } };
   }
@@ -104,7 +106,10 @@ export class AuthService {
     return { user, session: { id: user.id, pkh: user.walletPkh, address: user.walletAddress } };
   }
 
-  /** The same wallet signing in again (by extension or social) reuses its user (EC-L4-03). */
+  /**
+   * The same wallet signing in again (by extension or social) reuses its user (EC-L4-03).
+   * `email` is always stored unverified (EC-L4-20).
+   */
   private async upsertUser(u: {
     walletAddress: string;
     walletPkh: string;
@@ -112,10 +117,6 @@ export class AuthService {
     email: string | null;
     displayName?: string | null;
   }): Promise<UserRow> {
-    if (u.email) {
-      const [other] = await this.db.select().from(users).where(eq(users.email, u.email));
-      if (other && other.walletPkh !== u.walletPkh) throw new ConflictException("email already linked to another wallet");
-    }
     const [existing] = await this.db.select().from(users).where(eq(users.walletPkh, u.walletPkh));
     if (existing) {
       const [updated] = await this.db

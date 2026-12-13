@@ -250,7 +250,8 @@ AccionMinteo =
 -- 1. users: social-login (UTXOS) and extension (Lace) users
 users (
   id uuid primary key,
-  email text unique,                    -- null for extension users
+  email text,                           -- null for extension users; sent by the browser on social login
+  email_verified boolean not null default false, -- only verified emails are unique and searchable for staff
   display_name text,
   wallet_address text not null unique,  -- addr_test1... (UTXOS-generated or Lace)
   wallet_pkh text not null unique,      -- the same PKH used in datums

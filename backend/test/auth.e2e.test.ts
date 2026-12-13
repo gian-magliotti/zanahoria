@@ -2,8 +2,10 @@
 import { MeshWallet } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { eq } from "drizzle-orm";
 import { parseAddress } from "../src/common/address.js";
-import { makeApp, type TestApp } from "./helpers.js";
+import { users } from "../src/db/schema.js";
+import { makeApp, pkhOf, type TestApp } from "./helpers.js";
 
 async function wallet() {
   const w = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
@@ -91,11 +93,39 @@ describe("wallet auth", () => {
     expect(res.body.message).toMatch(/network/);
   });
 
-  it("social login with an email already linked to another wallet → 409", async () => {
-    const a = await signIn(alice, undefined, { loginType: "social", email: "alice@carrot.test" });
-    expect(a.res.status).toBe(200);
-    const m = await signIn(mallory, undefined, { loginType: "social", email: "alice@carrot.test" });
-    expect(m.res.status).toBe(409);
+  // The social email comes from the browser and the backend can't verify it:
+  // it is stored as unverified, can't be looked up and blocks nobody.
+  it("a social email is stored unverified and can't be found by the organizer", async () => {
+    const m = await signIn(mallory, undefined, { loginType: "social", email: "victim@carrot.test" });
+    expect(m.res.status).toBe(200);
+    const [row] = await t.db.select().from(users).where(eq(users.walletPkh, parseAddress(mallory.address)!.paymentKeyHash!));
+    expect(row).toMatchObject({ email: "victim@carrot.test", emailVerified: false });
+    const org = await t.as(pkhOf("a"));
+    await org.post("/users/lookup").send({ email: "victim@carrot.test" }).expect(404);
+  });
+
+  it("someone who claimed an email first doesn't lock its real owner out (no 409)", async () => {
+    const [squatter, owner] = [await wallet(), await wallet()];
+    const m = await signIn(squatter, undefined, { loginType: "social", email: "owner@carrot.test" });
+    expect(m.res.status).toBe(200);
+    const o = await signIn(owner, undefined, { loginType: "social", email: "owner@carrot.test" });
+    expect(o.res.status).toBe(200);
+    expect(o.res.body).toMatchObject({ walletPkh: parseAddress(owner.address)!.paymentKeyHash, email: "owner@carrot.test" });
+  });
+
+  it("a social sign-in can't take over an email that is already verified", async () => {
+    await t.db.insert(users).values({
+      email: "verified@carrot.test",
+      walletAddress: "addr_test1verified",
+      walletPkh: pkhOf("9"),
+      loginType: "social",
+      emailVerified: true,
+    });
+    const m = await signIn(mallory, undefined, { loginType: "social", email: "verified@carrot.test" });
+    expect(m.res.status).toBe(200);
+    const org = await t.as(pkhOf("a"));
+    const r = await org.post("/users/lookup").send({ email: "verified@carrot.test" }).expect(200);
+    expect(r.body.walletPkh).toBe(pkhOf("9"));
   });
 
   it("the same wallet signing in again reuses its user", async () => {

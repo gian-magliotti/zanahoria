@@ -65,7 +65,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just -f b
   - Las migraciones suben y bajan.
   - Constraints:
     - `users.wallet_pkh` y `wallet_address` únicos.
-    - `email` único cuando no es nulo.
+    - `email` único solo cuando está verificado (`email_verified`); los no verificados se pueden repetir (EC-L4-20).
     - `check_ins` con PK (`event_policy`, `ticket_number`): un segundo insert falla.
     - `tickets.status` es un enum (`locked`, `listed`, `resold`, `retired`, `burned`).
     - `auth_nonces.expires_at` es obligatorio.
@@ -87,7 +87,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just -f b
     - Firma de otra dirección → 401.
     - El PKH de la key no coincide con la dirección → 401.
     - Dos verify concurrentes del mismo nonce: exactamente uno gana (`UPDATE … WHERE used = false RETURNING`).
-    - Login social con email ya usado por otra wallet → 409.
+    - Login social con un email que ya usó otra wallet → 200: el email se guarda sin verificar, no bloquea al dueño real y no se puede buscar (EC-L4-20).
   - `GET /me` con y sin sesión.
 - **Green:**
   - `AuthModule`. El mensaje firmado incluye dominio, nonce y expiración.
@@ -225,6 +225,7 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just -f b
 | EC-L4-17 | DB y cadena desincronizadas | La UI siempre muestra el estado on-chain para decidir acciones; la DB solo para display |
 | EC-L4-18 | La fee de plataforma no se reembolsa al cancelar (EC-L2-23) | Texto explícito en la compra y en la cancelación |
 | EC-L4-19 | Entradas "suspicious" (datum inconsistente, EC-L3-20) | No se listan en reventa; aviso en el detalle |
+| EC-L4-20 | Alguien entra por login social con el email de otra persona (el email lo manda el navegador; UTXOS no da un token verificable) y el organizador lo agrega al staff buscándolo por email | El email del login social se guarda como no verificado (`email_verified = false`): no es único, no bloquea al dueño real y `POST /users/lookup` lo ignora. Solo un email verificado es buscable. El resto entra por link de invitación, y la UI muestra la wallet encontrada (nombre y PKH abreviado) y pide confirmarla |
 
 ## Definition of Done
 - [ ] Todos los endpoints validan con Zod (test de cobertura en verde) y tienen tests e2e de sus casos de error.
