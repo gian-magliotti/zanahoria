@@ -1,8 +1,8 @@
-// Adding staff without key hashes: find a Carrot user by email, or send an invite
-// link that fills in their wallet when they accept it.
+// Adding staff without key hashes: find a Carrot user by verified email, or send
+// an invite link that fills in their wallet when they accept it.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { users } from "../src/db/schema.js";
-import { ALICE, BOB, HOUR, makeApp, ORG, type TestApp } from "./helpers.js";
+import { ALICE, BOB, HOUR, makeApp, ORG, pkhOf, type TestApp } from "./helpers.js";
 
 let t: TestApp;
 beforeEach(async () => {
@@ -13,6 +13,7 @@ beforeEach(async () => {
     walletAddress: "addr_test1juan",
     walletPkh: ALICE,
     loginType: "social",
+    emailVerified: true,
   });
 });
 afterEach(() => t.close());
@@ -32,6 +33,34 @@ describe("find staff by email", () => {
     const org = await t.as(ORG);
     const r = await org.post("/users/lookup").send({ email: "nobody@example.com" }).expect(404);
     expect(r.body.message).toMatch(/invite link/);
+  });
+
+  // Social sign-in sends the email from the browser: anyone can claim any email.
+  // An unverified email must never lead an organizer to a stranger's wallet.
+  it("never returns a user whose email is not verified", async () => {
+    await t.db.insert(users).values({
+      email: "maria@example.com",
+      displayName: "Maria",
+      walletAddress: "addr_test1mallory",
+      walletPkh: BOB,
+      loginType: "social",
+    });
+    const org = await t.as(ORG);
+    const r = await org.post("/users/lookup").send({ email: "maria@example.com" }).expect(404);
+    expect(r.body.message).toMatch(/invite link/);
+  });
+
+  it("finds the verified owner even when someone else claimed the same email unverified", async () => {
+    await t.db.insert(users).values({
+      email: "juan@example.com",
+      displayName: "Not Juan",
+      walletAddress: "addr_test1mallory",
+      walletPkh: pkhOf("f"),
+      loginType: "social",
+    });
+    const org = await t.as(ORG);
+    const r = await org.post("/users/lookup").send({ email: "juan@example.com" }).expect(200);
+    expect(r.body.walletPkh).toBe(ALICE);
   });
 
   it("rejects text that is not an email", async () => {
@@ -59,6 +88,15 @@ describe("staff invite links", () => {
     expect(r.body).toMatchObject({ status: "accepted", walletPkh: ALICE });
     // accepting twice is fine for the same person
     await juan.post(`/invites/${body.token}/accept`).send({}).expect(200);
+  });
+
+  it("the organizer never sees an unverified email as the name of who accepted", async () => {
+    await t.db.insert(users).values({ email: "boss@example.com", walletAddress: "addr_test1bob", walletPkh: BOB, loginType: "social" });
+    const org = await t.as(ORG);
+    const { body } = await org.post("/invites").send({}).expect(201);
+    await (await t.as(BOB)).post(`/invites/${body.token}/accept`).send({}).expect(200);
+    const r = await org.get(`/invites/${body.token}/result`).expect(200);
+    expect(r.body).toMatchObject({ status: "accepted", walletPkh: BOB, displayName: null });
   });
 
   it("only one person can accept an invite", async () => {

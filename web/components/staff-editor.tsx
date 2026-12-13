@@ -1,8 +1,10 @@
 "use client";
 // Staff rows of the create-event form. The organizer never types a key hash:
-// they enter the person's email (if they already use Carrot) or wallet address,
-// or send an invite link that fills the wallet in when it is accepted.
+// they enter the person's email (only found if Carrot verified it) or wallet
+// address, or send an invite link that fills the wallet in when it is accepted.
+// A wallet found by email is shown and must be confirmed before it is used.
 import { useEffect, useRef, useState } from "react";
+import type { api } from "zanahoria-shared";
 import { http } from "@/lib/api";
 import { NETWORK } from "@/lib/config";
 import type { StaffRow } from "@/lib/event-form";
@@ -87,11 +89,13 @@ function StaffRowEditor({
 }) {
   const [looking, setLooking] = useState(false);
   const [found, setFound] = useState<string | null>(null);
+  const [candidate, setCandidate] = useState<api.LookupUserDto | null>(null);
   const [copied, setCopied] = useState(false);
   const [inviting, setInviting] = useState(false);
 
   function typed(text: string) {
     setFound(null);
+    setCandidate(null);
     const c = classifyStaffInput(text, NETWORK_ID);
     if (c.kind === "wallet") onPatch({ who: text, pkh: c.pkh, issue: undefined });
     else onPatch({ who: text, pkh: "", issue: c.kind === "invalid" ? c.error : undefined });
@@ -103,13 +107,23 @@ function StaffRowEditor({
     setLooking(true);
     try {
       const u = await http.lookupUser(c.email);
-      setFound(u.displayName ? `${u.displayName} (${u.email})` : u.email);
-      onPatch({ pkh: u.walletPkh, name: row.name || u.displayName || "", issue: undefined });
+      // Not added yet: the organizer checks the wallet first.
+      setCandidate(u);
+      onPatch({ pkh: "", issue: undefined });
     } catch (e) {
+      setCandidate(null);
       onPatch({ pkh: "", issue: errorText(e) });
     } finally {
       setLooking(false);
     }
+  }
+
+  function confirmCandidate() {
+    if (!candidate) return;
+    const who = candidate.displayName ? `${candidate.displayName} (${candidate.email})` : candidate.email;
+    setFound(`${who} · wallet ${short(candidate.walletPkh, 6)}`);
+    onPatch({ pkh: candidate.walletPkh, name: row.name || candidate.displayName || "", issue: undefined });
+    setCandidate(null);
   }
 
   async function invite() {
@@ -169,6 +183,20 @@ function StaffRowEditor({
               </button>
             </div>
             {looking && <span className="small muted">Looking up…</span>}
+            {!looking && candidate && !row.pkh && (
+              <span className="row small" style={{ gap: 8 }}>
+                <span>
+                  Found <strong>{candidate.displayName ?? candidate.email}</strong>
+                  {candidate.displayName ? ` (${candidate.email})` : ""} · wallet{" "}
+                  <span className="mono" title={candidate.walletPkh}>
+                    {short(candidate.walletPkh, 6)}
+                  </span>
+                </span>
+                <button className="btn small" type="button" onClick={confirmCandidate}>
+                  Add this wallet
+                </button>
+              </span>
+            )}
             {!looking && row.pkh && (
               <span className="small">
                 <strong>✓ {found ?? `Wallet ${short(row.pkh, 6)}`}</strong>

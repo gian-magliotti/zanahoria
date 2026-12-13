@@ -582,3 +582,19 @@ Para los invariantes se usó el filtro `carrot/tests/invariants`.
   `q <= 0` conservan el comportamiento porque el ledger omite entradas de
   mint con cantidad cero. `Redeem` con `amount >= 0` sigue exigiendo un
   mint exacto con una entrada de cantidad cero, que no existe en el ledger.
+
+## Fix · Staff buscado por un email sin verificar (L4, EC-L4-20)
+
+- **Hallazgo.** El login social (UTXOS) manda el email desde el navegador y el
+  backend lo guardaba como propio de la wallet, sin verificarlo. UTXOS no da
+  un token firmado (ni ID token de Google) que el backend pueda chequear. Un
+  atacante podía entrar primero con el email de un empleado: el organizador lo
+  buscaba con `POST /users/lookup`, recibía la wallet del atacante y la ponía
+  como staff (cobro en `Release` y co-firma de canjes). Además, el dueño real
+  recibía 409 al entrar.
+- **Fix.** Columna `users.email_verified` (migración `0007`). El email del
+  login social queda sin verificar: no es único, no bloquea a nadie y el lookup
+  lo ignora. La UI del organizador muestra la wallet encontrada y pide
+  confirmarla; el camino normal es el link de invitación. Tests en
+  `backend/test/people.e2e.test.ts`, `auth.e2e.test.ts`, `db.test.ts` y
+  `web/test/staff-editor.test.tsx`.
