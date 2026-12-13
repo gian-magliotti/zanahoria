@@ -136,3 +136,57 @@ Mediciones reales sumadas por transacción a partir de `tx_info` de Koios:
 Márgenes reales medidos en las tandas grandes respecto de los límites de protocolo de preprod (17 500 000 mem / 10 000 000 000 pasos / 16 384 B):
 - `B.release.batch1` (40 escrows + 1 withdraw): **41,8 % mem**, **35,7 % pasos**, **17,1 % tamaño**.
 - `B.closeLots.batch1` (16 lotes + 1 mint): **58,4 % mem**, **32,0 % pasos**, **8,3 % tamaño**.
+
+## M2 y M3: resultados por criterio
+
+### ✅ M2 · Retirar después de la fecha y quemar el par 222 + 100
+
+El retiro por fecha se confirmó en cadena dos veces, sobre el **Evento A**
+(`46f1db02…cdd7`). El evento estaba `Distributing`, nunca `Cancelled`, así que
+el camino que pasó es `after(withdraw_from)`. Ninguna de las dos txs de
+`Withdraw` lleva el UTxO del evento como reference input: el único reference
+input es el script `tickets` (`273c9d42…#0`). Por eso el validador no pudo
+pasar por la rama de evento cancelado. Las dos tienen un lower bound de
+validez (`invalid_before` = slot 141 427 938).
+
+| Entrada | Paso | Tx | Redeemers (mem / pasos) | Fee (tADA) | Bytes |
+|---|---|---|---|---:|---:|
+| #2 (sin vouchers, corrida completa) | `Withdraw` | [`1a46d219…74f8`](https://preprod.cardanoscan.io/transaction/1a46d2190f1bbc8fb39fc8639a55a2e425937aac0fab5e8aefc48d5dff9b74f8) | `tickets` spend 134 598 / 47 314 365 | 0,275878 | 615 |
+| #2 | `BurnReference` + `BurnTicket` | [`d092fcf7…34bd`](https://preprod.cardanoscan.io/transaction/d092fcf7a93f4cccb717eeb72c312008703e667f173255a47058ffb248b834bd) | `ticket_reference` 146 859 / 48 116 637; mint 140 915 / 40 554 630 | 0,281608 | 570 |
+| #1 (con 1 `VOUCHER_DRINK` restante, 2026-12-13) | `Withdraw` | [`1c4252b0…197b`](https://preprod.cardanoscan.io/transaction/1c4252b06876d926373aa5d900040f7e69e88491cffd74687ae02739e5dc197b) | `tickets` spend 130 404 / 44 688 888 | 0,276107 | 630 |
+| #1 | `BurnReference` + `BurnTicket` (222, 100 y el voucher) | [`e94c3b53…caf5`](https://preprod.cardanoscan.io/transaction/e94c3b532e7c6614d434b79ae6396698b6ec01b919adbfb701dad77327fccaf5) | `ticket_reference` 139 071 / 42 961 683; mint 154 499 / 44 123 085 | 0,282488 | 585 |
+
+- La entrada #1 se había revendido. La retiró su dueño según el datum
+  (`buyer2`, cuenta 3), y el 222 llegó a su wallet junto con el voucher.
+- La segunda tx de cada par quema `222(n) −1` y `100(n) −1`. En la #1 también
+  quema `VOUCHER_DRINK −1`, el último voucher de la entrada. El 100 sale de
+  `ticket_reference` con `BurnReference`, y el 222 se gasta desde la wallet.
+- Koios (`asset_addresses`) confirma que no hay tenedores de `000de14031`,
+  `000643b031`, `000de14032`, `000643b032` ni `VOUCHER_DRINK` de esa policy.
+  `asset_history` muestra el mint `+1` y la quema `−1` de cada nombre.
+  `policy_asset_info` todavía muestra `total_supply` 1 porque su caché está
+  desactualizada. No hay que usarlo para esta verificación.
+
+### Corrida anterior de M3 (2026-12-12)
+
+Es una corrida previa, con otros eventos: el **B'** (`aeaa3911…`, 44 entradas,
+20 lotes) y el **C'** (`36c453c2…`, cancelación y reembolsos). Todas las txs
+están confirmadas en Koios. Los valores salen de `tx_info`.
+
+| Paso | Tx | Redeemers | Memoria | Pasos (CPU) | Fee (tADA) | Bytes |
+|---|---|---:|---:|---:|---:|---:|
+| B' `MarkAbsent` | [`d9edf635…bdd0`](https://preprod.cardanoscan.io/transaction/d9edf635a3b258d8350bac30142b05a72debafcccf6ecc779b10cc26517bcdd0) | 1 | 231 554 | 86 392 833 | 0,494960 | 4985 |
+| B' `Distribute` | [`fb50fc84…94ba`](https://preprod.cardanoscan.io/transaction/fb50fc848a1f43e7466b5b888a001ca889c062ac3c86946f319dc3b973d894ba) | 1 | 204 554 | 76 953 880 | 0,489906 | 4921 |
+| B' `Release` tanda 1 (40 escrows + withdraw) | [`22d83862…fcda`](https://preprod.cardanoscan.io/transaction/22d838629d9e5ccf7a32cfaf34a6c45b1cdcf948c2f08d719c68bcd2ab16fcda) | 41 | 7 365 870 | 3 600 860 040 | 1,063890 | 2803 |
+| B' `Release` tanda 2 (4 escrows + withdraw) | [`79ed1873…6e38`](https://preprod.cardanoscan.io/transaction/79ed187348343359c554e601e985087cd8f1ae4da6c409ffa6f13a6c0a6f6e38) | 5 | 678 168 | 250 798 803 | 0,350142 | 838 |
+| B' `CloseLot` de los 20 lotes en una tx | [`052aad9b…e060`](https://preprod.cardanoscan.io/transaction/052aad9bddce39ea714354a87fe5d84b6729b920440ccd9ee10e607c1726e060) | 21 | 14 791 862 | 4 641 247 853 | 1,553586 | 1584 |
+| C' `Cancel` | [`1f22ce72…cbd4`](https://preprod.cardanoscan.io/transaction/1f22ce72d1185c7f52c14f759995c43eb0534f508780070e179fa7a88cbacbd4) | 1 | 212 221 | 77 745 817 | 0,490361 | 4920 |
+| C' `Refund` después de una reventa | [`3807e50c…dc3f`](https://preprod.cardanoscan.io/transaction/3807e50c4de19ef953f0511d3661e09811c593fc16cc01c5dd3d4344139edc3f) | 2 | 391 156 | 133 036 128 | 0,401718 | 714 |
+| C' `Refund` | [`c7496508…4723`](https://preprod.cardanoscan.io/transaction/c7496508cdefc82b37f1b5ececbd082fb93531a8f92c32c4156b06cecd6a4723) | 2 | 359 633 | 118 140 499 | 0,398825 | 714 |
+| C' `Refund` (222 desde la wallet) | [`48bc7efa…5964`](https://preprod.cardanoscan.io/transaction/48bc7efadac72f99f8c18eb5330f1beb978d3fdcc0c829d1fda5825ba4065964) | 1 | 153 512 | 50 957 113 | 0,293097 | 560 |
+| C' `Withdraw` por cancelación | [`5ac38507…7fb6`](https://preprod.cardanoscan.io/transaction/5ac385076fa75ebefe4803f1e151b89ece4cbcd44db009ed5d792b8fe73a7fb6) | 1 | 215 411 | 72 730 438 | 0,346783 | 661 |
+| C' `BurnReference` + `BurnTicket` | [`4dacd5be…85b5`](https://preprod.cardanoscan.io/transaction/4dacd5be87f88da3df527633034e41a601e2e537117bb8ee8fe73b6f9b4d85b5) | 2 | 293 570 | 87 084 768 | 0,282488 | 585 |
+
+El cierre de los 20 lotes en una sola tx usó el 84,5 % de la memoria máxima
+por tx (17 500 000). Por eso el SDK cierra en tandas de 16 lotes (§7.3 del
+spec; `B.closeLots.batch1` arriba: 58,4 %).
