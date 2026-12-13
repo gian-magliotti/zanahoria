@@ -15,13 +15,20 @@ import {
 } from "zanahoria-shared/domain";
 
 import { decodeEventDatum, decodeLotDatum, decodeTicketDatum } from "./codec.js";
-import { maxPrice, releaseShares, userTokenName } from "./formulas.js";
+import {
+  maxPrice,
+  parseReferenceTokenNumber,
+  releaseShares,
+  userTokenName,
+} from "./formulas.js";
 import { type RetryOptions, withRetry } from "./provider.js";
 
 export type QueryAddresses = {
   eventAddress: string;
   lotAddress: string;
   ticketsAddress: string;
+  /** CIP-68 reference NFT script address (`100(n)`). Keeps `soldCount` accurate after lots are closed. */
+  ticketReferenceAddress?: string;
 };
 
 function assetQuantity(utxo: UTxO, unit: string): bigint {
@@ -120,17 +127,54 @@ function parseLotUtxos(utxos: UTxO[]): Map<PolicyId, LotDatum[]> {
   return grouped;
 }
 
-function toEventView(ev: EventDatum, lots: LotDatum[]): EventView {
+function parseReferenceTicketNumbers(utxos: UTxO[]): Map<PolicyId, Set<number>> {
+  const grouped = new Map<PolicyId, Set<number>>();
+  for (const utxo of utxos) {
+    for (const a of utxo.output.amount) {
+      if (a.unit === "lovelace" || a.unit.length <= 56) continue;
+      if (BigInt(a.quantity) !== 1n) continue;
+      const policy = a.unit.slice(0, 56);
+      const assetNameHex = a.unit.slice(56);
+      const num = parseReferenceTokenNumber(assetNameHex);
+      if (num === null) continue;
+      let set = grouped.get(policy);
+      if (!set) {
+        set = new Set<number>();
+        grouped.set(policy, set);
+      }
+      set.add(num);
+    }
+  }
+  return grouped;
+}
+
+function toEventView(
+  ev: EventDatum,
+  lots: LotDatum[],
+  refTicketNumbers?: ReadonlySet<number>,
+): EventView {
   const lotViews = lots.map((l) => ({
     ...l,
     remaining: Math.max(0, l.last - l.first + 1 - l.sold),
   }));
-  const soldCount = lotViews.reduce((acc, l) => acc + l.sold, 0);
+  const openSold = lotViews.reduce((acc, l) => acc + l.sold, 0);
+  // Tickets minted in lots that have since been closed still have their
+  // authentic CIP-68 `100(n)` reference token locked at `ticketReferenceAddress`.
+  let closedSold = 0;
+  if (refTicketNumbers) {
+    for (const n of refTicketNumbers) {
+      if (n < 1 || n > ev.maxTickets) continue;
+      const inOpenLot = lots.some((l) => n >= l.first && n <= l.last);
+      if (!inOpenLot) closedSold += 1;
+    }
+  }
+  const soldCount = openSold + closedSold;
+  const remainingCount = lotViews.reduce((acc, l) => acc + l.remaining, 0);
   return {
     ...ev,
     lots: lotViews,
     soldCount,
-    remainingCount: Math.max(0, ev.maxTickets - soldCount),
+    remainingCount,
     maxResalePrice: maxPrice(ev.ticketPrice, ev.maxResaleSurcharge),
   };
 }
@@ -141,15 +185,24 @@ export async function listEvents(
   addresses: QueryAddresses,
   retry?: RetryOptions,
 ): Promise<EventView[]> {
-  const [eventUtxos, lotUtxos] = await Promise.all([
+  const [eventUtxos, lotUtxos, refUtxos] = await Promise.all([
     withRetry(() => fetcher.fetchAddressUTxOs(addresses.eventAddress), retry),
     withRetry(() => fetcher.fetchAddressUTxOs(addresses.lotAddress), retry),
+    addresses.ticketReferenceAddress
+      ? withRetry(
+          () => fetcher.fetchAddressUTxOs(addresses.ticketReferenceAddress!),
+          retry,
+        )
+      : Promise.resolve<UTxO[]>([]),
   ]);
   const events = parseEventUtxos(eventUtxos);
   const lotsByEvent = parseLotUtxos(lotUtxos);
+  const refsByEvent = parseReferenceTicketNumbers(refUtxos);
   const views: EventView[] = [];
   for (const [policy, ev] of events.entries()) {
-    views.push(toEventView(ev, lotsByEvent.get(policy) ?? []));
+    views.push(
+      toEventView(ev, lotsByEvent.get(policy) ?? [], refsByEvent.get(policy)),
+    );
   }
   return views;
 }

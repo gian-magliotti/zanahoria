@@ -91,6 +91,8 @@ interface WalletState {
   socialPending: { email?: string } | null;
   /** Step 2: opens the signing popup (call from a click) and signs in. */
   confirmSocial(): Promise<void>;
+  /** Step 2 alternative: signs out of UTXOS so the next Continue with Google lets the user pick another account. */
+  switchSocialAccount(): Promise<void>;
   /** Opens the on-ramp for social wallets (null when not available). */
   addFunds: (() => Promise<void>) | null;
   devLogin(pkh: string, displayName?: string): Promise<void>;
@@ -141,6 +143,14 @@ function googleSigning(w: GoogleWallet, address: string, name: string): Signing 
     signData: (a, p) => w.signData(a, p),
     signTx: (tx) => w.signTx(tx, true),
   };
+}
+
+/** Ask UTXOS to drop its session on utxos.dev so the next Google login lets the user pick an account. */
+async function disableSocialSession(): Promise<void> {
+  if (!UTXOS_PROJECT_ID) return;
+  const { openWindow } = await import("@utxos/sdk");
+  if (typeof openWindow !== "function") return;
+  await openWindow({ method: "disable", projectId: UTXOS_PROJECT_ID });
 }
 
 const Ctx = createContext<WalletState | null>(null);
@@ -235,6 +245,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setSocial(null);
   }, [social]);
 
+  const switchSocialAccount = useCallback(async () => {
+    if (!UTXOS_PROJECT_ID) return;
+    try {
+      await fromWindow(disableSocialSession(), "Account switch cancelled.");
+    } finally {
+      setSocial(null);
+    }
+  }, [fromWindow]);
+
   const devLogin = useCallback(async (pkh: string, displayName?: string) => {
     setUser(await http.devLogin({ pkh, displayName }));
     const { setBrowserWallet } = await import("./chain");
@@ -280,6 +299,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [loading, user, reconnect]);
 
   const logout = useCallback(async () => {
+    const isSocial = user?.loginType === "social" || cip30?.kind === "social" || social !== null;
+    if (isSocial && UTXOS_PROJECT_ID) {
+      // Open the UTXOS disable popup before awaiting the API so the browser allows it from the click.
+      try {
+        await fromWindow(disableSocialSession(), "Disconnect cancelled.");
+      } catch {
+        // Always complete Carrot sign-out even if the UTXOS popup was closed or blocked.
+      }
+    }
     await http.logout();
     rememberedWallet.clear();
     sentTx.clear();
@@ -287,7 +315,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setBrowserWallet(null);
     setUser(null);
     setCip30(null);
-  }, []);
+    setSocial(null);
+  }, [user, cip30, social, fromWindow]);
 
   /** The Google wallet signs in a popup, and preparing the transaction can outlast the click that allows one. */
   const sign = useCallback(async (signing: Signing, txHex: string): Promise<string> => {
@@ -359,6 +388,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       connectSocial,
       socialPending: social ? { email: social.pending.email } : null,
       confirmSocial,
+      switchSocialAccount,
       addFunds: cip30?.onramp ?? null,
       devLogin,
       logout,
@@ -370,7 +400,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       submit,
       signPartial,
     }),
-    [user, loading, restoring, reconnect, approval, lastTx, dismissTx, cip30, networkWarning, connect, connectSocial, social, confirmSocial, devLogin, logout, refresh, submit, signPartial],
+    [user, loading, restoring, reconnect, approval, lastTx, dismissTx, cip30, networkWarning, connect, connectSocial, social, confirmSocial, switchSocialAccount, devLogin, logout, refresh, submit, signPartial],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

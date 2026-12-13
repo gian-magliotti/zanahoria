@@ -82,6 +82,7 @@ export class EventsService {
       ticketPrice: view ? view.ticketPrice.toString() : null,
       maxTickets: view?.maxTickets ?? null,
       soldCount: view?.soldCount ?? null,
+      remainingCount: view?.remainingCount ?? null,
       vouchersPerTicket: view?.vouchersPerTicket ?? null,
       vouchers: view?.vouchers ?? [],
       resaleFee: view?.resaleFee ?? null,

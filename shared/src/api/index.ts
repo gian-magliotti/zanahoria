@@ -99,6 +99,8 @@ export const eventDto = z.object({
   ticketPrice: lovelace.nullable(),
   maxTickets: z.number().nullable(),
   soldCount: z.number().nullable(),
+  /** Tickets still available across currently open lots (0 once all lots are closed). */
+  remainingCount: z.number().nullable().optional(),
   vouchersPerTicket: z.number().nullable(),
   /** Event voucher codes (lowercase hex, L2.12). */
   vouchers: z.array(z.string()).default([]),

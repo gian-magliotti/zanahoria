@@ -345,4 +345,48 @@ describe("createMockCarrotClient (L3.1 contract)", () => {
       client.buildRedeem(ev0.eventPolicy, 1, 1, PKH_STAFF),
     ).rejects.toThrow(ValidationError);
   });
+
+  it("preserves soldCount after closeLots and allows distribute + release", async () => {
+    let now = 1_800_000_000_000;
+    const client = createMockCarrotClient({ now: () => now });
+
+    const created = await client.createEvent({
+      organizer: PKH_ORG,
+      currency: ADA_CURRENCY,
+      ticketPrice: 10_000_000n,
+      maxResaleSurcharge: 1_000,
+      resaleFee: 500,
+      maxTickets: 10,
+      lotCount: 2,
+      vouchersPerTicket: 0,
+      vouchers: [],
+      staff: [{ pkh: PKH_STAFF, payment: { kind: "Percentage", bp: 2_000 } }],
+      eventDate: now + 86_400_000,
+      distributionDate: now + 172_800_000,
+    });
+    await client.submit(created.unsignedTxHex);
+
+    const buy = await client.buyTicket(created.eventPolicy, { pkh: PKH_BUYER_1 });
+    await client.submit(buy.unsignedTxHex);
+
+    // Move past eventDate and close all lots before distribute
+    now += 86_400_001;
+    const close = await client.closeLots(created.eventPolicy);
+    await client.submit(close.unsignedTxHex);
+
+    const afterClose = await client.getEvent(created.eventPolicy);
+    expect(afterClose?.soldCount).toBe(1);
+    expect(afterClose?.remainingCount).toBe(0);
+    expect(afterClose?.lots).toEqual([]);
+
+    // Move past distributionDate, start split, and release escrow
+    now += 86_400_000;
+    const dist = await client.distribute(created.eventPolicy);
+    await client.submit(dist.unsignedTxHex);
+
+    const rel = await client.releaseNextBatch(created.eventPolicy);
+    expect(rel).not.toBeNull();
+    await client.submit(rel!.unsignedTxHex);
+    expect(await client.releaseNextBatch(created.eventPolicy)).toBeNull();
+  });
 });

@@ -78,10 +78,11 @@ export function EventView() {
   }
 
   const soldOut = (e.soldCount ?? 0) >= (e.maxTickets ?? 0);
+  const left = e.remainingCount ?? Math.max(0, (e.maxTickets ?? 0) - (e.soldCount ?? 0));
+  const salesClosed = e.status === "OnSale" && !soldOut && e.remainingCount === 0;
   const paused = platform.data?.paused ?? false;
-  const canBuy = e.status === "OnSale" && q && !soldOut && !paused;
+  const canBuy = e.status === "OnSale" && q && !soldOut && !salesClosed && !paused;
 
-  const left = Math.max(0, (e.maxTickets ?? 0) - (e.soldCount ?? 0));
   const vouchers = e.vouchersPerTicket ?? 0;
   const when = e.eventDate === null ? null : new Date(e.eventDate);
   const contractUrl = explorerUrl("tokenPolicy", policy);
@@ -137,7 +138,7 @@ export function EventView() {
             {e.maxTickets !== null && (
               <div className="next-left">
                 <Progress label="Tickets sold" value={e.soldCount ?? 0} max={e.maxTickets} />
-                <span>{soldOut ? "Sold out" : `${left} of ${e.maxTickets} tickets left`}</span>
+                <span>{soldOut ? "Sold out" : salesClosed ? "Sales closed" : `${left} of ${e.maxTickets} tickets left`}</span>
               </div>
             )}
             {q && (
@@ -168,6 +169,7 @@ export function EventView() {
             {e.status === "Cancelled" && <Notice kind="error">This event was cancelled.</Notice>}
             {paused && <Notice kind="warn">Sales are paused for now.</Notice>}
             {soldOut && e.status === "OnSale" && <Notice kind="warn">Sold out. Check the resale market below.</Notice>}
+            {salesClosed && <Notice kind="warn">Ticket sales are closed for this event.</Notice>}
             <Notice kind="error">{buy.error}</Notice>
             <Notice kind="ok">{buy.message}</Notice>
             {bought !== null && (

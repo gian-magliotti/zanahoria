@@ -125,6 +125,7 @@ export function createCarrotClient(
     eventAddress: scripts.event.address,
     lotAddress: scripts.lot.address,
     ticketsAddress: scripts.tickets.address,
+    ticketReferenceAddress: scripts.ticketReference.address,
   };
 
   const platform = new CarrotPlatform({

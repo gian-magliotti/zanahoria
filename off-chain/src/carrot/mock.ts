@@ -70,6 +70,7 @@ type StoredEvent = {
   distributionDate: number;
   status: "OnSale" | "Cancelled" | "Distributing";
   lots: LotDatum[];
+  closedSold: number;
 };
 
 type StoredTicket = TicketView & {
@@ -186,7 +187,8 @@ export function createMockCarrotClient(
       ...l,
       remaining: l.last - l.first + 1 - l.sold,
     }));
-    const soldCount = lots.reduce((acc, l) => acc + l.sold, 0);
+    const soldCount = ev.closedSold + lots.reduce((acc, l) => acc + l.sold, 0);
+    const remainingCount = lots.reduce((acc, l) => acc + l.remaining, 0);
     return {
       organizer: ev.organizer,
       eventPolicy: ev.eventPolicy,
@@ -204,7 +206,7 @@ export function createMockCarrotClient(
       status: ev.status,
       lots,
       soldCount,
-      remainingCount: ev.maxTickets - soldCount,
+      remainingCount,
       maxResalePrice: calcMaxPrice(ev.ticketPrice, ev.maxResaleSurcharge),
     };
   }
@@ -365,6 +367,7 @@ export function createMockCarrotClient(
           distributionDate: data.distributionDate,
           status: "OnSale",
           lots,
+          closedSold: 0,
         });
       });
 
@@ -523,6 +526,7 @@ export function createMockCarrotClient(
         throw new InvalidEventStateError("No lots are eligible to be closed yet.");
       }
       return scheduleTx(`CloseLots (${closable.length}) (${eventPolicy})`, [ev.organizer], () => {
+        for (const l of closable) ev.closedSold += l.sold;
         ev.lots = ev.lots.filter((l) => !closable.includes(l));
       });
     },

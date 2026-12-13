@@ -11,7 +11,7 @@ import {
 } from "zanahoria-shared/domain";
 
 import { encodeEventDatum, encodeLotDatum, encodeTicketDatum } from "./codec.js";
-import { userTokenName } from "./formulas.js";
+import { referenceTokenName, userTokenName } from "./formulas.js";
 import {
   getEvent,
   getListedTickets,
@@ -266,5 +266,68 @@ describe("Carrot chain queries (L3.6)", () => {
 
     const listed = await getListedTickets(fetcher, ADDRESSES);
     expect(listed.map((t) => t.number)).toEqual([1]);
+  });
+
+  it("preserves soldCount from CIP-68 reference tokens after lots are closed and sets remainingCount to open capacity", async () => {
+    const refAddress = "addr_test1w_ref";
+    const addresses: QueryAddresses = {
+      ...ADDRESSES,
+      ticketReferenceAddress: refAddress,
+    };
+    const eventUtxo = makeUtxo(
+      ADDRESSES.eventAddress,
+      0,
+      [
+        { unit: "lovelace", quantity: "2000000" },
+        { unit: POLICY_E + EVENT_TOKEN_NAME, quantity: "1" },
+      ],
+      encodeEventDatum(EVENT_DATUM).cbor,
+    );
+    const refUtxos = [1, 2, 3, 6].map((n, idx) =>
+      makeUtxo(refAddress, idx, [
+        { unit: "lovelace", quantity: "2000000" },
+        { unit: POLICY_E + referenceTokenName(n), quantity: "1" },
+      ]),
+    );
+
+    // Case 1: Lot 1 (1..5, sold 3) closed; Lot 2 (6..10, sold 2) still open -> 3 + 2 = 5 sold, 3 remaining
+    const partialFetcher = {
+      fetchAddressUTxOs: async (addr: string) => {
+        if (addr === ADDRESSES.eventAddress) return [eventUtxo];
+        if (addr === ADDRESSES.lotAddress) {
+          return [
+            makeUtxo(
+              ADDRESSES.lotAddress,
+              0,
+              [
+                { unit: "lovelace", quantity: "2000000" },
+                { unit: POLICY_E + LOT_TOKEN_NAME, quantity: "1" },
+              ],
+              encodeLotDatum(LOT_2).cbor,
+            ),
+          ];
+        }
+        if (addr === refAddress) return refUtxos;
+        return [];
+      },
+    } as unknown as IFetcher;
+
+    const partial = await getEvent(partialFetcher, addresses, POLICY_E);
+    expect(partial!.soldCount).toBe(5);
+    expect(partial!.remainingCount).toBe(3);
+
+    // Case 2: All lots closed -> soldCount still reflects all 4 reference NFTs, remainingCount = 0
+    const allClosedFetcher = {
+      fetchAddressUTxOs: async (addr: string) => {
+        if (addr === ADDRESSES.eventAddress) return [eventUtxo];
+        if (addr === refAddress) return refUtxos;
+        return [];
+      },
+    } as unknown as IFetcher;
+
+    const closed = await getEvent(allClosedFetcher, addresses, POLICY_E);
+    expect(closed!.soldCount).toBe(4);
+    expect(closed!.remainingCount).toBe(0);
+    expect(closed!.lots).toEqual([]);
   });
 });
