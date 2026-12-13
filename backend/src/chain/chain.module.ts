@@ -4,16 +4,19 @@ import { Global, Logger, Module, type Provider } from "@nestjs/common";
 import { createMockCarrotClient, type MockCarrotClient } from "zanahoria-off-chain";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
-import { CARROT_CLIENT, CHAIN_PROVIDER, CLOCK, type Clock, CONFIG, TICKET_EVENT_SOURCE, WALLET_ACTIVITY } from "../tokens.js";
+import { CARROT_CLIENT, CHAIN_PROVIDER, CLOCK, type Clock, CONFIG, RECENT_CHAIN, TICKET_EVENT_SOURCE, WALLET_ACTIVITY } from "../tokens.js";
 import { CardanoTicketEvents, readerOf } from "./cardano-events.js";
 import { ChainController } from "./chain.controller.js";
 import { ProviderController } from "./provider.controller.js";
-import { createRealClient, pickProvider, type ProviderUpstream, realClientOptions, contractAddresses } from "./real-client.js";
+import { createRealClients, pickProvider, type ProviderUpstream, realClientOptions, contractAddresses } from "./real-client.js";
+import { SharingTime } from "./shared-reads.js";
 import { WalletActivity } from "./wallet-activity.js";
 import { MockChainLog, type TicketEventSource } from "./ticket-events.js";
 
 export const MOCK_ADMIN = Symbol("MOCK_ADMIN");
 const MOCK_LOG = Symbol("MOCK_LOG");
+const CLIENTS = Symbol("CLIENTS");
+type Clients = Record<"fresh" | "recent", CarrotClient>;
 
 export interface ChainOverrides {
   client?: CarrotClient;
@@ -24,6 +27,12 @@ export interface ChainOverrides {
 
 export function chainProviders(over: ChainOverrides = {}): Provider[] {
   return [
+    {
+      provide: SharingTime,
+      inject: [CONFIG],
+      // On a local devnet the web sends transactions by itself, so we don't hear of them; it has no limits either.
+      useFactory: (cfg: AppConfig) => new SharingTime(Date.now, realClientOptions(process.env, cfg.network).indexerUrl ? 1_000 : undefined),
+    },
     {
       provide: MOCK_LOG,
       inject: [CONFIG],
@@ -50,15 +59,18 @@ export function chainProviders(over: ChainOverrides = {}): Provider[] {
       },
     },
     {
-      provide: CARROT_CLIENT,
-      inject: [CONFIG, MOCK_ADMIN, MOCK_LOG, CHAIN_PROVIDER],
-      useFactory: async (cfg: AppConfig, mock: MockCarrotClient | null, log: MockChainLog | null, provider: ProviderUpstream | null): Promise<CarrotClient> => {
-        if (over.client) return over.client;
+      provide: CLIENTS,
+      inject: [CONFIG, MOCK_ADMIN, MOCK_LOG, CHAIN_PROVIDER, SharingTime],
+      useFactory: async (cfg: AppConfig, mock: MockCarrotClient | null, log: MockChainLog | null, provider: ProviderUpstream | null, sharing: SharingTime): Promise<Clients> => {
+        if (over.client) return { fresh: over.client, recent: over.client };
         // Real chain (L4.12): L3's client, built in real-client.ts.
-        if (cfg.chain === "real") return createRealClient(realClientOptions(process.env, cfg.network), provider);
-        return log && mock ? log.wrap(mock) : mock!;
+        if (cfg.chain === "real") return createRealClients(realClientOptions(process.env, cfg.network), provider, sharing);
+        const client = log && mock ? log.wrap(mock) : mock!;
+        return { fresh: client, recent: client };
       },
     },
+    { provide: CARROT_CLIENT, inject: [CLIENTS], useFactory: (c: Clients) => c.fresh },
+    { provide: RECENT_CHAIN, inject: [CLIENTS], useFactory: (c: Clients) => c.recent },
     {
       provide: WALLET_ACTIVITY,
       inject: [CONFIG, CHAIN_PROVIDER],
@@ -69,7 +81,7 @@ export function chainProviders(over: ChainOverrides = {}): Provider[] {
     },
     {
       provide: TICKET_EVENT_SOURCE,
-      inject: [CONFIG, MOCK_LOG, CHAIN_PROVIDER, CARROT_CLIENT],
+      inject: [CONFIG, MOCK_LOG, CHAIN_PROVIDER, RECENT_CHAIN],
       // A local devnet has no history: it goes away with the devnet.
       useFactory: async (
         cfg: AppConfig,
@@ -95,7 +107,7 @@ export class ChainModule {
       module: ChainModule,
       controllers: [ChainController, ProviderController],
       providers,
-      exports: [WALLET_ACTIVITY, CARROT_CLIENT, TICKET_EVENT_SOURCE, MOCK_ADMIN],
+      exports: [SharingTime, WALLET_ACTIVITY, CARROT_CLIENT, RECENT_CHAIN, TICKET_EVENT_SOURCE, MOCK_ADMIN],
     };
   }
 }

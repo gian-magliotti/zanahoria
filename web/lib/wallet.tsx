@@ -14,8 +14,9 @@ import { CHAIN_MODE, NETWORK, NETWORK_ID, UTXOS_PROJECT_ID } from "./config";
 interface Cip30Api {
   getNetworkId(): Promise<number>;
   getChangeAddress(): Promise<string>;
-  getUtxos?(amount?: string, paginate?: { page: number; limit: number }): Promise<string[] | undefined>;
-  getCollateral?(params?: { amount?: string }): Promise<string[] | undefined>;
+  getUtxos?(amount?: string, paginate?: { page: number; limit: number }): Promise<string[] | null>;
+  /** Null when the wallet has no collateral set apart. */
+  getCollateral?(params?: { amount?: string }): Promise<string[] | null>;
   signData(addr: string, payload: string): Promise<{ signature: string; key: string }>;
   signTx(tx: string, partialSign?: boolean): Promise<string>;
   submitTx(tx: string): Promise<string>;
@@ -97,8 +98,11 @@ interface WalletState {
   reconnect(): Promise<boolean>;
   /** That reconnection is running by itself, right after a reload. */
   restoring: boolean;
-  /** Set while a transaction waits for a click: browsers only open the wallet's window from one. */
-  approval: { approve(): void; cancel(): void } | null;
+  /**
+   * Set while the Google wallet has to approve: `approve` opens its window (browsers
+   * only allow it from a click) and is missing once the window is open.
+   */
+  approval: { approve?(): void; cancel(): void } | null;
   lastTx: SentTx | null;
   dismissTx(): void;
   refresh(): Promise<void>;
@@ -272,11 +276,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const [approval, setApproval] = useState<WalletState["approval"]>(null);
   /** The Google wallet signs in a popup, and preparing the transaction can outlast the click that allows one. */
-  const readyToSign = useCallback(async (signing: Signing) => {
-    if (signing.kind !== "social" || navigator.userActivation?.isActive !== false) return;
+  const sign = useCallback(async (signing: Signing, txHex: string): Promise<string> => {
+    if (signing.kind !== "social") return signing.signTx(txHex);
+    const cancelled = (reject: (e: Error) => void) => () => reject(new Error("You cancelled the signature."));
     try {
-      await new Promise<void>((approve, reject) => {
-        setApproval({ approve, cancel: () => reject(new Error("You cancelled the signature.")) });
+      if (navigator.userActivation?.isActive === false) {
+        await new Promise<void>((approve, reject) => setApproval({ approve, cancel: cancelled(reject) }));
+      }
+      // Closing that window doesn't always reach us: the page must never wait forever.
+      return await new Promise<string>((signed, reject) => {
+        signing.signTx(txHex).then(signed, reject);
+        setApproval({ cancel: cancelled(reject) });
       });
     } finally {
       setApproval(null);
@@ -291,8 +301,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const { applyWalletSignature, chain, waitForTx } = await import("./chain");
       if (CHAIN_MODE === "mock") return chain.submit(txHex);
       if (!cip30) throw new Error("Your wallet isn't connected. Connect it and try again.");
-      await readyToSign(cip30);
-      const sig = await cip30.signTx(txHex);
+      const sig = await sign(cip30, txHex);
       const signedTxHex = await applyWalletSignature(txHex, sig);
       const txHash = await chain.submit(signedTxHex);
       setLastTx({ hash: txHash, state: "sent" });
@@ -300,7 +309,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       setLastTx((t) => (t?.hash === txHash ? { ...t, state: ok ? "confirmed" : "slow" } : t));
       return txHash;
     },
-    [cip30, readyToSign],
+    [cip30, sign],
   );
 
   const signPartial = useCallback(
@@ -308,11 +317,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       if (CHAIN_MODE === "mock") return txHex;
       if (!cip30) throw new Error("Your wallet isn't connected. Connect it and try again.");
       const { applyWalletSignature } = await import("./chain");
-      await readyToSign(cip30);
-      const witness = await cip30.signTx(txHex);
+      const witness = await sign(cip30, txHex);
       return applyWalletSignature(txHex, witness);
     },
-    [cip30, readyToSign],
+    [cip30, sign],
   );
 
   const value = useMemo<WalletState>(

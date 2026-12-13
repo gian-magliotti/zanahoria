@@ -34,7 +34,7 @@ const Loading = () => (
 function MyTickets() {
   const { user } = useWallet();
   // Cardano takes a moment: a ticket bought just now appears by itself.
-  const { data, error, loading } = useLoad(myTicketsData(user!.walletPkh), [], { pollMs: 15_000 });
+  const { data, error, loading } = useLoad(myTicketsData(user!.walletPkh), [], { pollMs: 30_000 });
   if (loading && !data) return <Loading />;
   return (
     <div className="stack" style={{ gap: 32 }}>

@@ -23,9 +23,9 @@ const RETRIES = 3;
 export function EventView() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
-  const ev = useLoad(eventData(policy), [policy], { pollMs: 10_000, first: () => knownEvent(policy) });
-  const quote = useLoad<BuyQuote>(() => chain.quoteBuy(policy), [policy], { pollMs: 10_000 });
-  const platform = useLoad(() => chain.getPlatformConfig(), [], { pollMs: 30_000 });
+  const ev = useLoad(eventData(policy), [policy], { pollMs: 30_000, first: () => knownEvent(policy) });
+  const quote = useLoad<BuyQuote>(() => chain.quoteBuy(policy), [policy], { pollMs: 30_000 });
+  const platform = useLoad(() => chain.getPlatformConfig(), [], { pollMs: 60_000 });
   // Kept out of the market: suspicious tickets (datum ≠ event, EC-L4-19) and the ones that already got in.
   const market = useLoad<TicketView[]>(
     async () => {
@@ -33,7 +33,7 @@ export function EventView() {
       return listed.filter((t) => !t.suspicious && !used.includes(t.number));
     },
     [policy],
-    { pollMs: 10_000 },
+    { pollMs: 30_000 },
   );
   const buy = useAction();
   const [attempt, setAttempt] = useState(0);
@@ -213,6 +213,8 @@ export function EventView() {
               market.data.map((t) => (
                 <ResaleOffer key={t.number} t={t} me={me?.walletPkh ?? null} busy={buy.busy} onBuy={buyResale} />
               ))
+            ) : market.error && !market.data ? (
+              <Notice kind="warn">{market.error}</Notice>
             ) : (
               <p className="small muted">No tickets listed for resale.</p>
             )}

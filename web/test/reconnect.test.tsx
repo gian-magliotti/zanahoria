@@ -138,4 +138,21 @@ describe("sending a transaction", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(m.submit).not.toHaveBeenCalled();
   });
+
+  // Regression: the Google wallet's window was closed and the page kept waiting for it.
+  it("can stop waiting for the wallet's window, and a late signature isn't sent", async () => {
+    m.user = { loginType: "social", walletAddress: ADDRESS, walletPkh: PKH, email: "ana@example.com" };
+    let late!: (tx: string) => void;
+    m.signTx.mockImplementationOnce(() => new Promise((r) => (late = r)));
+    open();
+    await screen.findByText("wallet: ana@example.com");
+    fireEvent.click(screen.getByText("Buy"));
+    await screen.findByText("Waiting for your wallet");
+    expect(screen.queryByRole("button", { name: /open my wallet/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    late("84aa");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.submit).not.toHaveBeenCalled();
+  });
 });

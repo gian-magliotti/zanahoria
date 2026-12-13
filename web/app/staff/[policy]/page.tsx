@@ -38,7 +38,7 @@ const sha256Hex = async (text: string) =>
 function StaffApp() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
-  const me = useLoad(() => http.staffMe(policy), [policy], { pollMs: 15_000 });
+  const me = useLoad(() => http.staffMe(policy), [policy], { pollMs: 30_000 });
   const ev = useLoad(eventData(policy), [policy]);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [manual, setManual] = useState("");

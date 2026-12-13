@@ -131,4 +131,14 @@ describe("reference-script protection & always-fail address", () => {
     expect(selectEventSeed([refUtxo, plainUtxo])).toEqual(plainUtxo);
     expect(() => selectEventSeed([refUtxo])).toThrow(ValidationError);
   });
+
+  // Regression: wallets without collateral set apart couldn't create events.
+  it.each([null, undefined])("accepts a wallet that answers %s (CIP-30)", async (nothing) => {
+    const wallet = protectReferenceScriptsWallet({
+      getUtxos: async () => nothing,
+      getCollateral: async () => nothing,
+    } as unknown as TxWallet) as unknown as Record<"getUtxos" | "getCollateral", () => Promise<unknown>>;
+    expect(await wallet.getCollateral()).toBeUndefined();
+    expect(await wallet.getUtxos()).toBeUndefined();
+  });
 });

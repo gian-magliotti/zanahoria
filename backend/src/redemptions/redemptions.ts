@@ -29,7 +29,7 @@ import { ZBody, ZParams } from "../common/zod.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { redemptionRequests } from "../db/schema.js";
-import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
+import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB, RECENT_CHAIN } from "../tokens.js";
 
 /** Extra time for a transaction that was being sent when its request expired. */
 const TAKEN_GRACE_MS = 60_000;
@@ -60,6 +60,7 @@ export class RedemptionsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
+    @Inject(RECENT_CHAIN) private readonly recent: CarrotClient,
     @Inject(CONFIG) private readonly cfg: AppConfig,
     @Inject(CLOCK) private readonly now: Clock,
     @Inject(TicketCodes) private readonly codes: TicketCodes,
@@ -140,7 +141,7 @@ export class RedemptionsService {
 
   /** Requests on one ticket that still need the owner or the staff. Owner only. */
   async openForTicket(policy: string, number: number, pkh: string): Promise<api.RedemptionDto[]> {
-    const ticket = await this.chain.getTicket(policy, number);
+    const ticket = await this.recent.getTicket(policy, number);
     if (!ticket) throw new NotFoundException("ticket not found");
     if (ticket.owner !== pkh) throw new ForbiddenException("only the ticket owner can see its requests");
     await this.expireOld();

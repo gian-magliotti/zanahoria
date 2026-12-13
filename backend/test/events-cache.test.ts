@@ -7,7 +7,7 @@ const list = (n: number) => [{ soldCount: n }] as EventView[];
 function setup() {
   let t = 1_000;
   const read = vi.fn<() => Promise<EventView[]>>();
-  const cache = new EventsCache(read, () => t, 5_000, 120_000);
+  const cache = new EventsCache(read, () => t, () => 5_000, 120_000, 600_000);
   return { read, cache, pass: (ms: number) => void (t += ms) };
 }
 
@@ -36,8 +36,22 @@ it("keeps showing the events if the provider fails, but not for long", async () 
   await cache.list();
   pass(60_000);
   expect(await cache.list()).toEqual(list(1));
-  pass(60_000);
+  // Better old than an empty page, but not for long.
+  expect(await cache.list()).toEqual(list(1));
+  expect(await cache.current()).toEqual(list(1));
+  pass(540_000);
   await expect(cache.list()).rejects.toThrow("down");
+  await expect(cache.current()).rejects.toThrow("down");
+});
+
+it("one event's page waits for the new list instead of showing an old one", async () => {
+  const { read, cache, pass } = setup();
+  read.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2));
+  await cache.current();
+  pass(4_000);
+  expect(await cache.current()).toEqual(list(1));
+  pass(2_000);
+  expect(await cache.current()).toEqual(list(2));
 });
 
 it("whoever changed something sees it, and so does the list", async () => {

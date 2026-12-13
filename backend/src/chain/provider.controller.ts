@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ZBody, ZParams, ZQuery } from "../common/zod.js";
 import { CHAIN_PROVIDER } from "../tokens.js";
 import type { ProviderUpstream } from "./real-client.js";
+import { SharedReads, SharingTime } from "./shared-reads.js";
 
 const ROUTES = {
   koios: {
@@ -19,35 +20,65 @@ const ROUTES = {
     POST: /^(tx\/submit|utils\/txs\/evaluate\/utxos)$/,
   },
 };
-const params = z.object({ path: z.array(z.string().regex(/^\w+$/).max(200)).min(1).max(5) });
+/**
+ * Asked through `shared/…`, these answers can be some seconds old and are the same
+ * for everyone: what pages show. Transactions are built without it.
+ */
+const SHARED = "shared";
+const SHAREABLE = {
+  koios: /^(epoch_params|asset_addresses|asset_info|policy_asset_info|address_info)$/,
+  blockfrost: /^(addresses|assets|epochs|scripts)\//,
+};
+const SUBMIT = /^(submittx|tx\/submit)$/;
+const params = z.object({ path: z.array(z.string().regex(/^\w+$/).max(200)).min(1).max(6) });
 const query = z.record(z.string().max(200));
 /** JSON, or the bytes of a signed transaction. */
 const body = z.union([z.instanceof(Buffer), z.record(z.unknown())]);
 const TIMEOUT_MS = 30_000;
 
+interface Answer {
+  status: number;
+  type: string;
+  text: string;
+}
+
 @Controller("chain/provider")
 export class ProviderController {
-  constructor(@Inject(CHAIN_PROVIDER) private readonly upstream: ProviderUpstream | null) {}
+  private readonly shared: SharedReads<Answer>;
+
+  constructor(
+    @Inject(CHAIN_PROVIDER) private readonly upstream: ProviderUpstream | null,
+    @Inject(SharingTime) private readonly sharing: SharingTime,
+  ) {
+    this.shared = new SharedReads(sharing.ms);
+  }
 
   @Get("*path")
   get(@ZParams(params) p: z.infer<typeof params>, @ZQuery(query) q: z.infer<typeof query>, @Res() res: Response) {
-    return this.forward(res, "GET", p.path.join("/"), new URLSearchParams(q).toString());
+    return this.answer(res, "GET", p.path, new URLSearchParams(q).toString());
   }
 
   @Post("*path")
   post(@ZParams(params) p: z.infer<typeof params>, @ZBody(body) b: z.infer<typeof body>, @Res() res: Response) {
-    return this.forward(res, "POST", p.path.join("/"), "", b);
+    return this.answer(res, "POST", p.path, "", b);
   }
 
-  private async forward(res: Response, method: "GET" | "POST", path: string, search: string, sent?: z.infer<typeof body>) {
+  private async answer(res: Response, method: "GET" | "POST", segments: string[], search: string, sent?: z.infer<typeof body>) {
     const { upstream } = this;
+    const path = (segments[0] === SHARED ? segments.slice(1) : segments).join("/");
     if (!upstream) throw new NotFoundException("no public chain provider in use");
     if (!ROUTES[upstream.kind][method].test(path)) throw new NotFoundException("not a chain provider route");
+    const ask = () => this.forward(upstream, method, `${path}${search && `?${search}`}`, sent);
+    const share = segments[0] === SHARED && SHAREABLE[upstream.kind].test(path) && !Buffer.isBuffer(sent);
+    const a = await (share ? this.shared.get(`${path}?${search} ${JSON.stringify(sent)}`, ask, (got) => got.status === 200) : ask());
+    if (SUBMIT.test(path) && a.status < 300) this.sharing.sent();
+    res.status(a.status).type(a.type).setHeader("Cache-Control", "no-store").send(a.text);
+  }
+
+  private async forward(upstream: ProviderUpstream, method: "GET" | "POST", path: string, sent?: z.infer<typeof body>): Promise<Answer> {
     const cbor = Buffer.isBuffer(sent);
-    let answer: globalThis.Response;
-    let text: string;
     try {
-      answer = await fetch(`${upstream.url}/${path}${search && `?${search}`}`, {
+      const answer = await fetch(`${upstream.url}/${path}`, {
         method,
         headers: {
           accept: "application/json",
@@ -57,14 +88,9 @@ export class ProviderController {
         body: cbor ? new Uint8Array(sent) : sent && JSON.stringify(sent),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      text = await answer.text();
+      return { status: answer.status, type: answer.headers.get("content-type") ?? "application/json", text: await answer.text() };
     } catch {
       throw new BadGatewayException("the chain provider did not answer");
     }
-    res
-      .status(answer.status)
-      .type(answer.headers.get("content-type") ?? "application/json")
-      .setHeader("Cache-Control", "no-store")
-      .send(text);
   }
 }

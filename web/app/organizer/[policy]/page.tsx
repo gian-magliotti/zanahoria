@@ -22,7 +22,7 @@ function Manage() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
   const me = wallet.user!;
-  const ev = useLoad(eventData(policy), [policy], { pollMs: 10_000 });
+  const ev = useLoad(eventData(policy), [policy], { pollMs: 30_000 });
   const checkIns = useLoad(() => http.checkIns(policy), [policy], { pollMs: 10_000 });
   const act = useAction();
   const [released, setReleased] = useState<{ done: number; total: bigint } | null>(null);
