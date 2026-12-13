@@ -529,6 +529,29 @@ en [`docs/deploy/preprod.md`](../deploy/preprod.md).
   consumió 7 319 736 mem (41,8 %) y 3 571 979 793 pasos (35,7 %), confirmando
   en cadena real que `DEFAULT_RELEASE_MAX_INPUTS = 40` mantiene amplio margen.
 
+## L2.11 · Retiro por fecha en preprod y spec sincronizado (#2)
+
+- **Retiro por fecha y quema, con vouchers.** Se retiró y quemó la entrada #1
+  del Evento A. Tenía un `VOUCHER_DRINK` restante y había pasado por una
+  reventa. Hashes y ExUnits en
+  [`docs/deploy/preprod.md`](../deploy/preprod.md#m2-y-m3-resultados-por-criterio).
+  Sin bugs.
+- **Brecha on-chain: `BuyResale` no valida el largo de `buyer`.** `lot.Buy`
+  exige `is_pkh(buyer)`, y el comentario de `utils.is_pkh` dice que cada
+  clave guardada por un validador se chequea con esa función. `BuyResale`
+  guarda `buyer` como nuevo `owner` sin chequearlo. Con una clave que no mide
+  28 bytes, nadie puede firmar `Unlist`, `Redeem` ni `Withdraw`, y la entrada
+  queda bloqueada para siempre. Solo pierde quien paga. **No se tocó el
+  validador**, porque cambiaría el hash de `tickets` y obligaría a
+  redeployar: queda reportado en #2 y como EC-L2-24. Mitigación off-chain:
+  `buildBuyResaleParts` rechaza una clave que no sean 56 caracteres hex en
+  minúscula (`resale.test.ts`, "buyResale rejects a buyer key that is not
+  28 bytes").
+- **Spec.** Se revisaron §5, §7.1, §7.4, §7.5, §7.6, §8, §9 y §10 contra el
+  código. Los tipos, las ramas y las fórmulas coinciden. Se corrigió la
+  redacción del §7.5 y de las filas del §9 (Release, Buy resale, Redeem,
+  Withdraw y Burn ticket), y se anotó la brecha de arriba en §7.4.
+
 ## #25 · Cobertura diferida de L2.9, L2.10 y L2.12
 
 Se aplicó un mutante por vez en copias descartables de `on-chain/`. Se

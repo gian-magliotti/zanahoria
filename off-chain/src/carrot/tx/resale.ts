@@ -170,6 +170,8 @@ export function buildUnlistTicketParts(input: {
   return { parts, nextTicketDatum };
 }
 
+const BUYER_PKH_RE = /^[0-9a-f]{56}$/;
+
 /**
  * Build parts for `tickets.BuyResale` (spec §7.4, D-4, D-5):
  *   - The event UTxO is a reference input and must be `OnSale`, and the tx
@@ -211,6 +213,12 @@ export function buildBuyResaleParts(input: {
   }
   if (now >= ticket.resaleClose || now >= event.eventDate) {
     throw new InvalidEventStateError("Resale window has closed.");
+  }
+  // `tickets.BuyResale` stores `buyer` as the new owner without checking its
+  // length (lot.Buy does): a key that is not 28 bytes can never sign, so the
+  // ticket would be locked for good.
+  if (!BUYER_PKH_RE.test(buyer.pkh)) {
+    throw new ValidationError(`Buyer must be a 28-byte hex key hash, got "${buyer.pkh}".`);
   }
   if (buyer.address !== undefined) {
     assertKeyAddress(buyer.address, input.scripts.networkId);

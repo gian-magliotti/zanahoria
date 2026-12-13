@@ -118,9 +118,9 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
 - Sincronizar `spec/carrot.md` en el mismo PR.
 - **Verificación:** `just test` en verde; tabla de ExUnits en el PR.
 
-### L2.11: Integración (M2 y M3)
-- Correr los E2E de L3 en devnet. Cada fallo empieza con un test de regresión en Aiken.
-- **Verificación:** M2 y M3 del README cumplidos.
+### L2.11: Integración (M2 y M3) en preprod
+- Reemplaza al E2E en devnet (cambio de plan del 2026-12-12, #25): el runner `off-chain/src/e2e/preprod.ts` corre M2 y M3 contra el deploy de preprod. Cada fallo on-chain empieza con un test de regresión en Aiken; un fallo off-chain, con un test unitario.
+- **Verificación:** M2 y M3 del README cumplidos en preprod, con tx hashes y ExUnits en [`docs/deploy/preprod.md`](../deploy/preprod.md).
 
 ## Edge cases (L2)
 
@@ -139,9 +139,9 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
 | EC-L2-11 | Autocanje del staff con su propia entrada | D-7: staff ≠ dueño |
 | EC-L2-12 | Canje de varias entradas en una tx (la quema de vouchers es agregada) | Una entrada por tx |
 | EC-L2-13 | `Withdraw` que devuelve el 222 al contrato con otro datum | Ninguna salida en `tickets` puede tener ese 222 |
-| EC-L2-14 | **Re-depósito**: después de `Withdraw`, el dueño manda el 222 a `tickets` con un datum arbitrario | Solo es posible después del evento o con el evento cancelado. `Redeem` usa `ev.distribution_date` y `ev.status` (autenticados), no el datum. `BuyResale` también (L2.10, #31): exige `ev.status = OnSale` y `before(ev.event_date)`, así que un 222 re-depositado nunca se revende (o pasó `event_date ≤ distribution_date`, o el evento está cancelado). Sigue como riesgo aceptado solo `List`/`Unlist`/`Withdraw` sobre un datum falso, que afectan únicamente al propio dueño; los portales validan el datum contra el evento (L3/L4) |
+| EC-L2-14 | **Re-depósito**: después de `Withdraw`, el dueño manda el 222 a `tickets` con un datum arbitrario | El re-depósito solo es posible después de `withdraw_from` o con el evento cancelado. **`BuyResale` y `Redeem` están cubiertos**: leen el evento autenticado por `E."EVENT"`, no el datum. `BuyResale` exige `ev.status = OnSale` y `before(ev.event_date)` (L2.10, #31) y `Redeem` exige `ev.status = OnSale` y `before(ev.distribution_date)`. Como `event_date ≤ distribution_date`, un 222 re-depositado nunca se revende ni se canjea. Queda como riesgo aceptado `List`/`Unlist`/`Withdraw` sobre un datum falso, que solo afecta a quien re-depositó; los portales validan el datum contra el evento (L3/L4) |
 | EC-L2-15 | Reventa y después cancelación: ¿quién recibe el reembolso? | D-2: quien presenta el 222(n) |
-| EC-L2-16 | Quemar la entrada antes de reclamar el reembolso | On-chain se pierde el reclamo; L3 bloquea `burnTicket` si hay un escrow sin reclamar con el evento cancelado y ofrece refund + burn en una sola tx |
+| EC-L2-16 | Quemar la entrada antes de reclamar el reembolso | On-chain se pierde el reclamo. L3 bloquea `burnTicket` (`RefundPendingError`) si hay un escrow sin reclamar con el evento cancelado. El SDK reclama primero (`claimRefund`, con `Withdraw` si el 222 sigue en el contrato) y quema en una segunda tx (preprod: `C.refund.*` y `C.burn.afterRefund`). On-chain también se puede todo en una tx (`refund_withdraw_and_burn_in_one_tx`), pero el SDK no lo arma |
 | EC-L2-17 | Batch de `Release` que mezcla eventos o incluye UTxOs con tokens | Falla; L3 agrupa por evento y descarta basura |
 | EC-L2-18 | El ejecutor del `Release` es staff u organizador (su vuelto cuenta como pago) | Solo puede resignar **su propia** parte (agregación por PKH); no afecta a terceros |
 | EC-L2-19 | Shares menores al min-UTxO (staff de 0,5 % con un batch chico) | `≥` on-chain; L3 elige el tamaño del batch o completa con fondos del ejecutor |
@@ -149,10 +149,11 @@ Ciclo por step: **Red → Green → Verificación → PR**. Comandos: `just test
 | EC-L2-21 | Delegación o baja de la credencial del escrow | `publish` lo rechaza; nunca acumula rewards |
 | EC-L2-22 | `Release` con el evento `OnSale` (antes de `Distribute`) | Falla; L3 ejecuta `Distribute` primero |
 | EC-L2-23 | La fee de plataforma no se reembolsa al cancelar | Documentado para la UI (L4) |
+| EC-L2-24 | `BuyResale` con un `buyer` que no mide 28 bytes: nadie puede firmar por él y la entrada queda bloqueada | On-chain **no se chequea** (`lot.Buy` sí lo hace). Es una brecha reportada en #2: arreglarla cambia el hash de `tickets`. Solo pierde quien paga. El SDK rechaza esa clave desde L2.11 (`resale.test.ts`) |
 
 ## Definition of Done
 - [ ] Todas las reglas de §7.1 (ramas de entradas), §7.4, §7.5 y §7.6 tienen un test positivo y uno negativo, más los tests de composición (Buy, Withdraw+Burn, Refund todo-en-uno).
 - [ ] Los vectores de L2 están en `spec/vectors/` y se afirman en Aiken.
 - [ ] `Release` con 40 inputs y 10 de staff entra en el presupuesto con margen documentado.
 - [ ] El spec coincide con el código; `just test` en verde en `main`.
-- [ ] M2 y M3 verificados en devnet junto con L3.
+- [ ] M2 y M3 verificados en preprod junto con L3 (reemplaza al devnet, #25).
