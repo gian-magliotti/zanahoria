@@ -122,9 +122,9 @@ async function deploy(applyDelay: number): Promise<void> {
 
   const defaultConfig: PlatformConfig = {
     platformPkh: pubKeyHash,
-    feeBp: 250,
+    feeBp: 400,
     feeFixed: 0n,
-    resaleFeeBp: 100,
+    resaleFeeBp: 300,
     paused: false,
   };
 

@@ -136,9 +136,9 @@ export function createMockCarrotClient(
   const nowFn = options.now ?? (() => Date.now());
   let config: PlatformConfig = {
     platformPkh: "00".repeat(28),
-    feeBp: 250,
+    feeBp: 400,
     feeFixed: 0n,
-    resaleFeeBp: 100,
+    resaleFeeBp: 300,
     paused: false,
     ...options.platformConfig,
   };

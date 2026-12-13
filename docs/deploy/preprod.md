@@ -15,6 +15,7 @@ Deploy de Carrot en **preprod** hecho el 2026-12-12 con `CARDANO_NETWORK=preprod
 | Seed | `c51dbfed1fe038ec08b6bb79430764e9cc422c7cc4d81d2e38139619dc5a1a62#0` |
 | Clave que propone y aplica cambios | `a15ba584c068aa9e39062bf6e3c2d1cdea50eb51b685a3f4e7b6a9f7` (`applyDelay` 0) |
 | Config inicial | `platformPkh` = la wallet de arriba, `feeBp` 250 (2,5 %), `feeFixed` 0, `resaleFeeBp` 100 (1 %), `paused` false |
+| Config vigente | `platformPkh` = la wallet de arriba, `feeBp` 400 (4 %), `feeFixed` 0, `resaleFeeBp` 300 (3 %), `paused` false. Se aplicó con `platform-propose 400 0 300 false` (tx `8bb66cc9c4b1b69800b88e421687ae2af292673dc926e70417b15cd692705808`) y `platform-apply` (tx `edb6bbd16d5124dff9b8142712b7066d73b731997e75404cb22716ad8e9439ea`). Los scripts y sus hashes no cambian |
 
 ## Scripts
 

@@ -6,7 +6,7 @@ Carrot is a ticketing platform where the rules of a ticket are kept by a
 contract instead of by an intermediary: how much it can be resold for, how much
 the organizer earns from resales, when the money is released and how it is
 split between the staff and the organizer. Fans get the ticket price back if
-the event is cancelled, and the platform charges a 2.5% fee by default.
+the event is cancelled, and the platform charges a 4% fee.
 
 The project (`zanahoria`) was built for the [alwaystrue hackathon](https://alwaystrue.io/hackathon),
 starting from [cardano-init](https://github.com/input-output-hk/cardano-init),
@@ -72,7 +72,7 @@ are in the Congressional Research Service report
 
 With Carrot:
 
-- **The fee is small and known in advance**: 2.5% of the price by default, plus
+- **The fee is small and known in advance**: 4% of the price, plus
   the Cardano network fee.
 - **The organizer sets the resale rules** (maximum price and royalty), and the
   contract enforces them on every resale.
@@ -86,8 +86,8 @@ With Carrot:
 Carrot earns a fee on every sale, paid in the same transaction as the sale:
 
 - **Primary sale**: `fee_fixed + price × fee_bp / 10 000`. The platform
-  launches with 2.5% of the price and no fixed part.
-- **Resale**: 1% of the ticket's original price.
+  charges 4% of the price and no fixed part.
+- **Resale**: 3% of the ticket's original price.
 - **The buyer pays the network fee**, so a sale costs the platform nothing on
   chain. The platform admin can change the fees later: a change is proposed
   first and applies after a waiting period set when the platform is launched
@@ -96,9 +96,9 @@ Carrot earns a fee on every sale, paid in the same transaction as the sale:
 | Illustrative event (our assumptions, not a projection) | |
 |---|---|
 | 1,000 tickets × 20 ADA | 20,000 ADA sold |
-| Primary fees (2.5%) | 500 ADA |
-| 200 resales (1% of 20 ADA each) | 40 ADA |
-| **Platform revenue for the event** | **540 ADA** |
+| Primary fees (4%) | 800 ADA |
+| 200 resales (3% of 20 ADA each) | 120 ADA |
+| **Platform revenue for the event** | **920 ADA** |
 
 The [pitch](docs/pitch/carrot-pitch.pdf) covers the market, the competition and
 the plan, with a source for every figure.
@@ -154,7 +154,7 @@ its execution units. The events of the last full run:
 | `a9d06e5368c004a097b4a52cabc131ab2898e87b2d33a95a6ca2d9ae` | M3: 44 tickets in 20 lots, paid out from 44 escrows in 2 batches |
 | `4544bdedd0704ab4a26527327fe285715f16873e74e897f979b0b903` | M3: cancellation and refunds, one of them after a resale |
 
-The platform runs with `fee_bp = 250`, `fee_fixed = 0`, `resale_fee_bp = 100`
+The platform runs with `fee_bp = 400`, `fee_fixed = 0`, `resale_fee_bp = 300`
 and sales not paused. Any of these can be looked up on
 [Cardanoscan preprod](https://preprod.cardanoscan.io).
 
