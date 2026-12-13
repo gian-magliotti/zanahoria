@@ -5,6 +5,7 @@
 // `carrot.deployment.json`, and the connected browser wallet (CIP-30 or UTXOS).
 import { api, type CarrotClient, CarrotError, type PlatformConfig } from "zanahoria-shared";
 import { API_DOWN, parseJson } from "./api";
+import { payoutAddress } from "./payout-address";
 import {
   CHAIN_MODE,
   INDEXER_URL,
@@ -42,9 +43,6 @@ function remoteMockClient(): CarrotClient {
   for (const m of api.CHAIN_RPC_METHODS) {
     client[m] = (...args: unknown[]) => rpc("chain", m, args);
   }
-  // Demo identities have no CIP-30 wallet: the backend signs for the session's pkh.
-  client.createTicketQr = async (_signer: unknown, policy: string, number: number) =>
-    (JSON.parse(await post("ticket-qr", JSON.stringify({ policy, number }))) as { qr: string }).qr;
   client.verifyTicketQr = () => Promise.reject(new CarrotError("UNAUTHORIZED", "QRs are verified by the API"));
   return client as unknown as CarrotClient;
 }
@@ -130,12 +128,37 @@ async function loadBrowserDeployment(): Promise<ResolvedDeployment> {
  * sends no CORS headers, so the browser can't call it. Mesh takes a base URL in
  * place of Koios's network.
  */
-function providerThroughApi(offChain: typeof import("zanahoria-off-chain"), kind: ProviderKind) {
+function providerThroughApi(offChain: OffChain, kind: ProviderKind) {
   const origin = typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
   const url = `${origin}/api/chain/provider`;
   return kind === "blockfrost"
     ? offChain.createBlockfrostProvider(url)
     : offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" });
+}
+
+type OffChain = typeof import("zanahoria-off-chain");
+
+const browserProvider = (offChain: OffChain, d: Pick<ResolvedDeployment, "indexerUrl" | "provider">) =>
+  d.indexerUrl ? offChain.createCarrotProvider({ kind: "yaci", url: d.indexerUrl }) : providerThroughApi(offChain, d.provider);
+
+/**
+ * Waits until a sent transaction is in a block, so what comes next sees its result.
+ * False if it takes too long: it was sent anyway and may still be confirmed.
+ */
+export async function waitForTx(txHash: string, timeoutMs = 180_000, everyMs = 4_000): Promise<boolean> {
+  const provider = browserProvider(await import("zanahoria-off-chain"), await loadBrowserDeployment());
+  for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((r) => setTimeout(r, everyMs))) {
+    // Providers fail or answer nothing until they see the transaction.
+    const outputs = await provider.fetchUTxOs(txHash).catch(() => []);
+    if (outputs.length > 0) return true;
+  }
+  return false;
+}
+
+/** What an address can spend, for wallets that can't read the chain (Google's). */
+export async function addressUtxos(address: string) {
+  const provider = browserProvider(await import("zanahoria-off-chain"), await loadBrowserDeployment());
+  return provider.fetchAddressUTxOs(address);
 }
 
 export interface RealBrowserClientOptions {
@@ -164,9 +187,7 @@ export async function initRealBrowserClient(
 
   const net = opts.network ?? NETWORK;
 
-  const provider = resolved.indexerUrl
-    ? offChain.createCarrotProvider({ kind: "yaci", url: resolved.indexerUrl })
-    : providerThroughApi(offChain, resolved.provider);
+  const provider = browserProvider(offChain, resolved);
 
   const networkInput = resolved.indexerUrl
     ? await offChain.resolveYaciDevnetNetwork(provider)
@@ -181,6 +202,7 @@ export async function initRealBrowserClient(
     wallet: wallet ?? undefined,
     network: networkInput,
     deployment: resolved.deployment as Parameters<typeof offChain.createCarrotClient>[0]["deployment"],
+    resolveAddress: (pkh) => payoutAddress(pkh, net === "mainnet" ? 1 : 0),
   });
 }
 

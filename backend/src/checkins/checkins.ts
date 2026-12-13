@@ -6,6 +6,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   HttpCode,
   Inject,
   Injectable,
@@ -21,6 +22,7 @@ import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { checkIns } from "../db/schema.js";
 import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
+import { TicketCodes } from "./ticket-code.js";
 
 const toDto = (r: typeof checkIns.$inferSelect): api.CheckInDto => ({
   eventPolicy: r.eventPolicy,
@@ -38,6 +40,7 @@ export class CheckInsService {
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
     @Inject(CONFIG) private readonly cfg: AppConfig,
     @Inject(CLOCK) private readonly now: Clock,
+    @Inject(TicketCodes) private readonly codes: TicketCodes,
   ) {}
 
   /** Only active staff of the event may scan (on-chain check, EC-L4-06). */
@@ -66,7 +69,7 @@ export class CheckInsService {
   }
 
   private async attempt(policy: string, staffPkh: string, qr: string, at: number): Promise<Outcome> {
-    const check = await this.chain.verifyTicketQr(qr, { now: at, maxAgeMs: this.cfg.qrMaxAgeMs, skewMs: this.cfg.qrSkewMs });
+    const check = await this.codes.verify(qr, at);
     if (!check.valid) return { ok: false, status: 400, reason: check.reason };
     if (check.eventPolicy !== policy) return { ok: false, status: 400, reason: "ticket of another event" };
     const inserted = await this.db
@@ -102,6 +105,14 @@ export class CheckInsService {
     return result;
   }
 
+  /** Only the ones on sale: who went to an event is nobody else's business. */
+  async usedOnSale(policy: string): Promise<number[]> {
+    const rows = await this.db.select({ number: checkIns.ticketNumber }).from(checkIns).where(eq(checkIns.eventPolicy, policy));
+    if (rows.length === 0) return [];
+    const used = new Set(rows.map((r) => r.number));
+    return (await this.chain.getListedTickets(policy)).map((t) => t.number).filter((n) => used.has(n));
+  }
+
   async list(policy: string): Promise<api.CheckInDto[]> {
     const rows = await this.db.select().from(checkIns).where(eq(checkIns.eventPolicy, policy)).orderBy(desc(checkIns.checkedInAt));
     return rows.map(toDto);
@@ -113,7 +124,10 @@ type EventParams = z.infer<typeof api.eventParams>;
 @Controller("events/:policy/check-ins")
 @UseGuards(AuthGuard)
 export class CheckInsController {
-  constructor(@Inject(CheckInsService) private readonly svc: CheckInsService) {}
+  constructor(
+    @Inject(CheckInsService) private readonly svc: CheckInsService,
+    @Inject(TicketCodes) private readonly codes: TicketCodes,
+  ) {}
 
   @Post()
   @HttpCode(201)
@@ -140,9 +154,27 @@ export class CheckInsController {
     return this.svc.statusForOwner(p.policy, p.number, user.pkh);
   }
 
+  /** The code the guest shows, renewed by their phone while it is on screen. */
+  @Get(":number/code")
+  @Header("cache-control", "no-store")
+  code(@CurrentUser() user: SessionUser, @ZParams(api.ticketParams) p: z.infer<typeof api.ticketParams>): api.TicketCodeDto {
+    return { qr: this.codes.issue(p.policy, p.number, user.pkh) };
+  }
+
   @Get()
   async list(@CurrentUser() user: SessionUser, @ZParams(api.eventParams) p: EventParams) {
     await this.svc.assertStaffOrOrganizer(p.policy, user.pkh);
     return this.svc.list(p.policy);
+  }
+}
+
+/** Public, like the resale market. */
+@Controller("events/:policy/used-tickets")
+export class UsedTicketsController {
+  constructor(@Inject(CheckInsService) private readonly svc: CheckInsService) {}
+
+  @Get()
+  async used(@ZParams(api.eventParams) p: EventParams): Promise<api.UsedTicketsDto> {
+    return { numbers: await this.svc.usedOnSale(p.policy) };
   }
 }

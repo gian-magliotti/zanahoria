@@ -2,6 +2,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
+import { http } from "@/lib/api";
 import { UTXOS_PROJECT_ID } from "@/lib/config";
 import { useAction } from "@/lib/hooks";
 import { canUseDemo, DEMO_IDENTITIES, type InstalledWallet, installedWallets, useWallet } from "@/lib/wallet";
@@ -10,9 +11,13 @@ import { GoogleLogo } from "@/components/google-logo";
 function LoginInner() {
   const router = useRouter();
   const next = useSearchParams().get("next") || "/";
-  const { connect, connectSocial, confirmSocial, socialPending, devLogin, user, networkWarning } = useWallet();
+  const { connect, connectSocial, confirmSocial, socialPending, devLogin, user, refresh, networkWarning } = useWallet();
   const [wallets, setWallets] = useState<InstalledWallet[]>([]);
   const { busy, error, run } = useAction();
+  const [name, setName] = useState("");
+  const [skipped, setSkipped] = useState(false);
+  // Extensions only tell us an address, and nobody wants to be called "addr_test1…".
+  const nameless = user?.loginType === "extension" && !user.displayName && !user.email && !skipped;
 
   // Extensions inject window.cardano after load.
   useEffect(() => {
@@ -23,8 +28,46 @@ function LoginInner() {
   }, []);
 
   useEffect(() => {
-    if (user) router.replace(next.startsWith("/") ? next : "/");
-  }, [user, next, router]);
+    if (user && !nameless) router.replace(next.startsWith("/") ? next : "/");
+  }, [user, nameless, next, router]);
+
+  const saveName = () =>
+    run(async () => {
+      await http.updateMe({ displayName: name.trim() });
+      await refresh();
+    });
+
+  if (nameless) {
+    return (
+      <div className="auth-page">
+        <section className="card auth-card">
+          <form
+            className="stack auth-body"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveName();
+            }}
+          >
+            <h2 style={{ margin: 0 }}>What&apos;s your name?</h2>
+            <p className="small muted" style={{ margin: 0 }}>
+              Your wallet only shares its address. Organizers and staff will see this name.
+            </p>
+            <Notice kind="error">{error}</Notice>
+            <label>
+              Name
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="name" autoFocus />
+            </label>
+            <button className="btn block primary" type="submit" disabled={busy || !name.trim()}>
+              Continue
+            </button>
+            <button className="btn block" type="button" disabled={busy} onClick={() => setSkipped(true)}>
+              Not now
+            </button>
+          </form>
+        </section>
+      </div>
+    );
+  }
 
   const google = UTXOS_PROJECT_ID ? (
     socialPending ? (

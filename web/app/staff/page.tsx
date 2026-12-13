@@ -1,15 +1,16 @@
 "use client";
 import { RequireLogin } from "@/components/require-login";
 import { StaffBadge } from "@/components/staff-badge";
-import { Loading, Notice } from "@/components/ui";
-import { http } from "@/lib/api";
+import { PageSkeleton } from "@/components/skeletons";
+import { Notice } from "@/components/ui";
 import { date } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { myEventsData } from "@/lib/page-data";
 import { useWallet } from "@/lib/wallet";
 
 function StaffHome() {
   const { user } = useWallet();
-  const { data, error, loading } = useLoad(() => http.myEvents(), []);
+  const { data, error, loading } = useLoad(myEventsData(user!.walletPkh), []);
   return (
     <div className="stack" style={{ gap: 24 }}>
       <div>
@@ -18,7 +19,7 @@ function StaffHome() {
       </div>
       <Notice kind="error">{error}</Notice>
       {loading && !data ? (
-        <Loading />
+        <PageSkeleton what="your events" />
       ) : data?.staffing.length ? (
         <div className="lanyards">
           {data.staffing.map((e) => {

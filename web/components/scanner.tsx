@@ -38,7 +38,11 @@ export function Scanner({ id, onScan, paused }: { id: string; onScan: (text: str
           scanner.clear();
         };
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Camera unavailable: use the manual code below.");
+        setError(
+          /permission|notallowed/i.test(String(e))
+            ? "Carrot can't use your camera. Allow it in your browser's settings for this site and try again."
+            : "Couldn't start the camera. Close other apps that use it and try again.",
+        );
         setOn(false);
       }
     })();

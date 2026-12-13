@@ -7,11 +7,14 @@ import { useEffect, useState } from "react";
 import { RequireLogin } from "@/components/require-login";
 import { TicketPass } from "@/components/ticket-pass";
 import { TicketQr } from "@/components/ticket-qr";
-import { Loading, Notice, StatusBadge } from "@/components/ui";
+import { TicketSkeleton } from "@/components/skeletons";
+import { Notice, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
 import { ada, date, parseAda, short } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
+import { knownEvent } from "@/lib/known-events";
+import { eventData, ticketData } from "@/lib/page-data";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
@@ -21,8 +24,8 @@ function TicketDetail() {
   const number = Number(params.number);
   const wallet = useWallet();
   const me = wallet.user!;
-  const ticket = useLoad<TicketView | null>(() => chain.getTicket(policy, number), [policy, number]);
-  const ev = useLoad(() => http.event(policy), [policy]);
+  const ticket = useLoad<TicketView | null>(ticketData(policy, number), [policy, number]);
+  const ev = useLoad(eventData(policy), [policy], { first: () => knownEvent(policy) });
   const [inside, setInside] = useState<string | null>(null);
   // Poll until the door scans this ticket, then the page switches to vouchers.
   const checkIn = useLoad(() => http.myCheckIn(policy, number), [policy, number], { pollMs: inside ? 0 : 4_000 });
@@ -38,9 +41,9 @@ function TicketDetail() {
   const act = useAction();
   const [price, setPrice] = useState("");
 
-  if ((ticket.loading && !ticket.data) || (ev.loading && !ev.data)) return <Loading what="Loading ticket" />;
+  if ((ticket.loading && !ticket.data) || (ev.loading && !ev.data)) return <TicketSkeleton />;
   const t = ticket.data;
-  if (!t) return <Notice kind="error">Ticket not found.</Notice>;
+  if (!t) return <Notice kind="error">{ticket.error ?? "Ticket not found."}</Notice>;
   if (t.owner !== me.walletPkh) 
     return <Forbidden why="This ticket belongs to another wallet." href="/me/tickets" back="My tickets" />;
   const e = ev.data;
@@ -200,7 +203,7 @@ function TicketDetail() {
         </div>
       )}
 
-      {canEnter && (
+      {(canEnter || (inside && inContract && t.listed !== null)) && (
         <div className="card stack">
           <TitleWithInfo
             title="Can't go? Resell it"
@@ -216,6 +219,7 @@ function TicketDetail() {
               This ticket&apos;s data does not match its event, so it can&apos;t be resold here. Contact the organizer.
             </Notice>
           )}
+          {inside && <Notice kind="warn">This ticket was already used, so nobody can buy it. Unlist it to use your vouchers.</Notice>}
           {t.listed !== null ? (
             <div className="row between">
               <span>
@@ -419,7 +423,7 @@ function RedeemVouchers({
 
 export default function Page() {
   return (
-    <RequireLogin>
+    <RequireLogin skeleton={<TicketSkeleton />}>
       <TicketDetail />
     </RequireLogin>
   );

@@ -25,16 +25,6 @@ describe("dev bridge", () => {
     expect(cfg.platformPkh).toBe(PLATFORM); // only fees and pause can change
   });
 
-  it("ticket QR is signed for the session's wallet only", async () => {
-    const { eventPolicy } = await createEvent(t);
-    const { number } = await run(t, t.client.buyTicket(eventPolicy, { pkh: ALICE, address: "x" }));
-    const alice = await t.as(ALICE);
-    const res = await alice.post("/dev/ticket-qr").send({ policy: eventPolicy, number }).expect(200);
-    const ok = await t.client.verifyTicketQr(res.body.qr, { now: t.now(), maxAgeMs: 30_000, skewMs: 5_000 });
-    expect(ok.valid).toBe(true);
-    await t.http.post("/dev/ticket-qr").send({ policy: eventPolicy, number }).expect(401);
-  });
-
   it("only exposed CarrotClient methods can be called", async () => {
     await t.http.post("/dev/chain").send({ method: "verifyTicketQr", args: [] }).expect(400);
   });

@@ -23,8 +23,11 @@ async function manualCode(scope: Page | Locator): Promise<string> {
 test("clicking the empty page selects nothing, and text can still be selected", async ({ page }) => {
   await page.goto("/");
   const selected = () => page.evaluate(() => window.getSelection()?.toString() ?? "");
-  await page.mouse.dblclick(20, 300);
-  expect(await selected()).toBe("");
+  // Retried: right after the load, the page may not be listening to clicks yet.
+  await expect(async () => {
+    await page.mouse.dblclick(20, 300);
+    expect(await selected()).toBe("");
+  }).toPass({ timeout: 10_000 });
   await page.locator("main p").first().dblclick({ position: { x: 20, y: 10 } });
   expect(await selected()).not.toBe("");
   await page.mouse.click(20, 300);
@@ -96,11 +99,12 @@ test("organizer creates an event and sees it in their portal", async ({ browser 
   await org.getByLabel("Name").fill("E2E Party");
   await org.getByLabel(/Ticket price/).fill("10");
   await org.getByLabel(/Tickets for sale/).fill("50");
-  await org.getByLabel(/Vouchers per ticket/).fill("2");
-  await org.getByLabel(/Voucher types/).fill("DRINK, MERCH");
+  await org.getByRole("button", { name: "+ MERCH" }).click();
+  await org.getByLabel("Amount of voucher 1").fill("2");
+  await expect(org.getByText("Every ticket includes 2 × DRINK, 1 × MERCH.")).toBeVisible();
   const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
-  await org.getByLabel("Event date").fill(day(5));
-  await org.getByLabel("Payout date").fill(day(6));
+  await org.getByLabel("Event date").fill(`${day(5)}T21:00`);
+  await org.getByLabel("Payout date").fill(`${day(6)}T21:00`);
   await org.getByRole("button", { name: /Create event/ }).click();
   await expect(org.getByRole("heading", { name: "E2E Party" })).toBeVisible({ timeout: 15_000 });
   await org.goto("/organizer");
@@ -123,8 +127,8 @@ test("organizer adds staff with an invite link, staff accepts, event is created"
   await org.getByLabel(/Ticket price/).fill("10");
   await org.getByLabel(/Tickets for sale/).fill("20");
   const day = (d: number) => new Date(Date.now() + d * 86_400_000).toLocaleDateString("en-CA");
-  await org.getByLabel("Event date").fill(day(5));
-  await org.getByLabel("Payout date").fill(day(6));
+  await org.getByLabel("Event date").fill(`${day(5)}T21:00`);
+  await org.getByLabel("Payout date").fill(`${day(6)}T21:00`);
   await org.getByLabel("Choose event cover").setInputFiles("../backend/assets/demo/wild-crumb-cover.jpg");
   await org.getByLabel("Choose ticket image").setInputFiles("../backend/assets/demo/wild-crumb-ticket.jpg");
   await expect(org.getByAltText("Ticket image preview")).toBeVisible();

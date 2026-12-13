@@ -3,11 +3,13 @@ import { Controller, Get, Inject, Injectable, UseGuards } from "@nestjs/common";
 import type { api, CarrotClient, EventStatus, TicketView } from "zanahoria-shared";
 import { asc, eq } from "drizzle-orm";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
+import type { WalletActivity } from "../chain/wallet-activity.js";
 import type { TicketEventStatus } from "../chain/ticket-events.js";
 import { NoInput } from "../common/zod.js";
 import type { Db } from "../db/db.js";
 import { events, tickets } from "../db/schema.js";
-import { CARROT_CLIENT, DB } from "../tokens.js";
+import { CARROT_CLIENT, DB, WALLET_ACTIVITY } from "../tokens.js";
+import { EventsService } from "../events/events.service.js";
 import { IndexerService } from "./indexer.service.js";
 
 @Injectable()
@@ -16,13 +18,14 @@ export class TicketsService {
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
     @Inject(IndexerService) private readonly indexer: IndexerService,
+    @Inject(EventsService) private readonly onChain: EventsService,
   ) {}
 
-  private metadata = async () =>
+  metadata = async () =>
     new Map(
       (
         await this.db
-          .select({ policy: events.eventPolicy, name: events.name, ticketImageUrl: events.ticketImageUrl })
+          .select({ policy: events.eventPolicy, name: events.name, ticketImageUrl: events.ticketImageUrl, imageUrl: events.imageUrl })
           .from(events)
       ).map((e) => [e.policy, e]),
     );
@@ -51,12 +54,12 @@ export class TicketsService {
   }
 
   async mine(pkh: string): Promise<api.MyTicketsDto> {
-    await this.indexer.tick(); // cheap catch-up so the history reflects the last action
+    const caughtUp = this.indexer.catchUp(); // so the history reflects the last action
     const [current, rows, meta, evs] = await Promise.all([
       this.chain.getTicketsByOwner(pkh),
-      this.db.select().from(tickets).where(eq(tickets.ownerPkh, pkh)).orderBy(asc(tickets.slot)),
+      caughtUp.then(() => this.db.select().from(tickets).where(eq(tickets.ownerPkh, pkh)).orderBy(asc(tickets.slot))),
       this.metadata(),
-      this.chain.listEvents(),
+      this.onChain.views(),
     ]);
     const statusOf = new Map(evs.map((e) => [e.eventPolicy, e.status]));
     // Every move, newest first. "locked" is a purchase unless the owner had just listed it.
@@ -80,6 +83,49 @@ export class TicketsService {
       current: current.map((t) => TicketsService.toDto(t, meta.get(t.eventPolicy), statusOf.get(t.eventPolicy) ?? "OnSale")),
       history,
     };
+  }
+}
+
+/** Everything the signed-in wallet did, newest first. */
+@Controller("me/transactions")
+export class TransactionsController {
+  constructor(
+    @Inject(WALLET_ACTIVITY) private readonly activity: WalletActivity | null,
+    @Inject(TicketsService) private readonly tickets: TicketsService,
+  ) {}
+
+  @Get()
+  @UseGuards(AuthGuard)
+  @NoInput()
+  async mine(@CurrentUser() user: SessionUser): Promise<api.TransactionDto[]> {
+    if (!this.activity) {
+      // The mock chain only keeps what happened to the tickets.
+      const { history } = await this.tickets.mine(user.pkh);
+      return history.map((h) => ({
+        txHash: h.txHash,
+        kind: h.action,
+        eventPolicy: h.eventPolicy,
+        eventName: h.eventName,
+        imageUrl: h.ticketImageUrl,
+        tickets: [h.number],
+        net: null,
+        at: h.updatedAt,
+      }));
+    }
+    const [moves, events] = await Promise.all([this.activity.of(user.address), this.tickets.metadata()]);
+    return moves.map((m) => {
+      const event = m.eventPolicy ? events.get(m.eventPolicy) : undefined;
+      return {
+        txHash: m.txHash,
+        kind: m.kind,
+        eventPolicy: m.eventPolicy,
+        eventName: event?.name ?? null,
+        imageUrl: event?.ticketImageUrl ?? event?.imageUrl ?? null,
+        tickets: m.tickets,
+        net: m.net.toString(),
+        at: new Date(m.at).toISOString(),
+      };
+    });
   }
 }
 

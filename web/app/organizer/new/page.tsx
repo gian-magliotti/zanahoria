@@ -1,12 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlowIcon } from "@/components/art";
 import { AutoTextarea } from "@/components/auto-textarea";
 import { RequireLogin } from "@/components/require-login";
 import { Notice } from "@/components/ui";
-import { http } from "@/lib/api";
+import { http, registerNewEvent } from "@/lib/api";
 import { chain } from "@/lib/chain";
+import { CHAIN_MODE } from "@/lib/config";
 import { ada } from "@/lib/format";
 import type { Photo } from "@/lib/image";
 import { PhotoPicker } from "@/components/photo-picker";
@@ -15,6 +16,7 @@ import { StaffEditor } from "@/components/staff-editor";
 import { useAction } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
+import { VoucherEditor } from "@/components/voucher-editor";
 
 function NewEvent() {
   const router = useRouter();
@@ -45,28 +47,34 @@ function NewEvent() {
   const [cover, setCover] = useState<Photo | null>(null);
   const [ticketImage, setTicketImage] = useState<Photo | null>(null);
 
+  /** Already on chain: if saving its name or pictures fails, trying again must not create another event. */
+  const created = useRef<{ eventPolicy: string; txHash: string } | null>(null);
+
   async function submit() {
     setTouched(true);
     if (!input) return;
     const policy = await act.run(async () => {
-      const plan = await chain.createEvent(input);
-      const txHash = await wallet.submit(plan.unsignedTxHex);
-      await http.registerEvent({
-        eventPolicy: plan.eventPolicy,
+      if (!created.current) {
+        const plan = await chain.createEvent(input);
+        created.current = { eventPolicy: plan.eventPolicy, txHash: await wallet.submit(plan.unsignedTxHex) };
+      }
+      const { eventPolicy, txHash } = created.current;
+      await registerNewEvent({
+        eventPolicy,
         name: f.name.trim(),
         description: f.description.trim() || undefined,
         location: f.location.trim() || undefined,
         createdTxHash: /^[0-9a-f]{64}$/.test(txHash) ? txHash : undefined,
       });
       for (const [kind, p] of [["cover", cover], ["ticket", ticketImage]] as const) {
-        if (p) await http.uploadEventImage(plan.eventPolicy, { kind, contentType: p.contentType, data: p.data });
+        if (p) await http.uploadEventImage(eventPolicy, { kind, contentType: p.contentType, data: p.data });
       }
       for (const s of f.staff) {
         if (s.name.trim()) {
-          await http.putStaff(plan.eventPolicy, s.pkh.trim().toLowerCase(), { displayName: s.name.trim(), role: s.role.trim() || "staff" });
+          await http.putStaff(eventPolicy, s.pkh.trim().toLowerCase(), { displayName: s.name.trim(), role: s.role.trim() || "staff" });
         }
       }
-      return plan.eventPolicy;
+      return eventPolicy;
     });
     if (policy) {
       clearDraft(me.walletPkh);
@@ -146,11 +154,11 @@ function NewEvent() {
               items={[
                 { term: "Ticket price", text: "What each buyer pays, in ADA (at least 2). The platform fee is added on top of it." },
                 { term: "Tickets for sale", text: "The total number of tickets. Nobody can ever sell more, not even you." },
-                { term: "Vouchers per ticket", text: "Extras included with each ticket: a drink, food, merch… The guest shows them to the staff to use them. 0 for none." },
+                { term: "Included vouchers", text: "Extras every ticket comes with: a drink, food, merch… The guest shows them to the staff to use them." },
                 { term: "Your cut of resales", text: "Each time a ticket is resold, you get this share of the price." },
                 { term: "Max resale markup", text: "How much above the original price a ticket can be resold. 20% on a 10 ADA ticket means 12 ADA at most." },
-                { term: "Event date", text: "The day of the event. Resale closes at 00:00 that day." },
-                { term: "Payout date", text: "From 00:00 that day anyone can start the payout, so the money can't be held back. It can't be before the event." },
+                { term: "Event date", text: "When the event starts. Resale closes then." },
+                { term: "Payout date", text: "From then on anyone can start the payout, so the money can't be held back. Vouchers work until then. It can't be before the event starts." },
                 { term: "Simultaneous purchases", text: "How many buyers can pay at the exact same moment. Leave it blank and Carrot picks (up to 10)." },
               ]}
             />
@@ -166,10 +174,12 @@ function NewEvent() {
           <div className="form-grid">
             {field("price", "Ticket price (ADA)", { inputMode: "decimal", placeholder: "10" })}
             {field("maxTickets", "Tickets for sale", { inputMode: "numeric", placeholder: "120" })}
-            {field("vouchersPerTicket", "Vouchers per ticket", { inputMode: "numeric", placeholder: "0" })}
-            {f.vouchersPerTicket.trim() !== "0" &&
-              field("voucherCodes", "Voucher types (comma-separated)", { placeholder: "DRINK, DRINK, MERCH" })}
           </div>
+        </div>
+
+        <div className="rule-group">
+          <h3>Included vouchers</h3>
+          <VoucherEditor rows={f.vouchers} error={err("vouchers")} onChange={(v) => set("vouchers", v)} />
         </div>
 
         <div className="rule-group">
@@ -183,8 +193,8 @@ function NewEvent() {
         <div className="rule-group">
           <h3>Dates</h3>
           <div className="form-grid">
-            {field("eventDate", "Event date", { type: "date" })}
-            {field("distributionDate", "Payout date", { type: "date" })}
+            {field("eventDate", "Event date and time", { type: "datetime-local" })}
+            {field("distributionDate", "Payout date and time", { type: "datetime-local" })}
           </div>
         </div>
 
@@ -226,6 +236,12 @@ function NewEvent() {
       </section>
 
       <Notice kind="error">{act.error}</Notice>
+      {act.error && created.current && (
+        <Notice kind="info">Your event is on Cardano, but its name or pictures weren&apos;t saved. Press the button again to finish: it won&apos;t create another one.</Notice>
+      )}
+      {act.busy && CHAIN_MODE === "real" && (
+        <Notice kind="info">Cardano takes about a minute to confirm your event. Keep this page open until it is saved.</Notice>
+      )}
       <div className="row between">
         <span>{input ? <>Buyers pay {ada(input.ticketPrice)} + management cost per ticket.</> : <span className="muted">Fill the form to continue.</span>}</span>
         <button className="btn primary" disabled={act.busy || (touched && !input)} onClick={() => void submit()}>

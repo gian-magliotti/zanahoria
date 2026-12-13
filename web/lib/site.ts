@@ -9,11 +9,14 @@ export const DESCRIPTION =
 
 const SHARE_IMAGE = { url: "/brand/carrot-compartir.png", width: 1200, height: 630, alt: "Carrot, built on Cardano" };
 
+/** What the browser tab says. */
+export const tabTitle = (title: string) => `${title} · ${SITE_NAME}`;
+
 /** Title, description, canonical URL and large link preview of a public page. */
 export function pageMetadata(p: { title?: string; description: string; path: string; image?: boolean }): Metadata {
   const shareTitle = p.title ?? `${SITE_NAME} · ${TAGLINE}`;
   return {
-    title: p.title ? `${p.title} · ${SITE_NAME}` : SITE_NAME,
+    title: p.title ? tabTitle(p.title) : SITE_NAME,
     description: p.description,
     alternates: { canonical: p.path },
     openGraph: {

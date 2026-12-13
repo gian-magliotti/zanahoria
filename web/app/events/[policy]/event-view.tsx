@@ -6,11 +6,15 @@ import { useParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { EventArt } from "@/components/art";
 import { Icon, type IconName } from "@/components/icons";
+import { EventPageSkeleton } from "@/components/skeletons";
 import { Loading, Notice, Progress, StatusBadge } from "@/components/ui";
 import { http } from "@/lib/api";
 import { chain } from "@/lib/chain";
-import { ada, date, day, pct } from "@/lib/format";
+import { explorerUrl } from "@/lib/explorer";
+import { ada, date, day, isContention, pct } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
+import { knownEvent } from "@/lib/known-events";
+import { eventData } from "@/lib/page-data";
 import { useWallet } from "@/lib/wallet";
 import { TitleWithInfo } from "@/components/info-tip";
 
@@ -19,12 +23,15 @@ const RETRIES = 3;
 export function EventView() {
   const { policy } = useParams<{ policy: string }>();
   const wallet = useWallet();
-  const ev = useLoad(() => http.event(policy), [policy], { pollMs: 10_000 });
+  const ev = useLoad(eventData(policy), [policy], { pollMs: 10_000, first: () => knownEvent(policy) });
   const quote = useLoad<BuyQuote>(() => chain.quoteBuy(policy), [policy], { pollMs: 10_000 });
   const platform = useLoad(() => chain.getPlatformConfig(), [], { pollMs: 30_000 });
-  // Suspicious tickets (datum ≠ event, EC-L4-19) are kept out of the market.
+  // Kept out of the market: suspicious tickets (datum ≠ event, EC-L4-19) and the ones that already got in.
   const market = useLoad<TicketView[]>(
-    async () => (await chain.getListedTickets(policy)).filter((t) => !t.suspicious),
+    async () => {
+      const [listed, used] = await Promise.all([chain.getListedTickets(policy), http.usedTickets(policy)]);
+      return listed.filter((t) => !t.suspicious && !used.includes(t.number));
+    },
     [policy],
     { pollMs: 10_000 },
   );
@@ -32,8 +39,9 @@ export function EventView() {
   const [attempt, setAttempt] = useState(0);
   const [bought, setBought] = useState<number | null>(null);
 
-  if (ev.loading && !ev.data) return <Loading what="Loading event" />;
-  if (ev.error || !ev.data) return <Notice kind="error">{ev.error ?? "Event not found"}</Notice>;
+  if (ev.loading && !ev.data) return <EventPageSkeleton />;
+  // Keep the page when a refresh fails: the buyer may be in the middle of something.
+  if (!ev.data) return <Notice kind="error">{ev.error ?? "Event not found"}</Notice>;
   const e = ev.data;
   const q = quote.data;
   const me = wallet.user;
@@ -50,7 +58,7 @@ export function EventView() {
           setBought(plan.number);
           return;
         } catch (err) {
-          if (i === RETRIES || !(err instanceof Error) || !/retry|just sold/i.test(err.message)) throw err;
+          if (i === RETRIES || !isContention(err)) throw err;
         }
       }
     });
@@ -61,6 +69,8 @@ export function EventView() {
   async function buyResale(t: TicketView) {
     if (!me) return;
     await buy.run(async () => {
+      // The contract doesn't know who got in, and they may have entered since the list loaded.
+      if ((await http.usedTickets(policy)).includes(t.number)) throw new Error("This ticket was already used to get in. Pick another one.");
       const plan = await chain.buyResale(policy, t.number, { pkh: me.walletPkh, address: me.walletAddress });
       await wallet.submit(plan.unsignedTxHex);
     }, `Ticket #${t.number} is yours.`);
@@ -74,6 +84,7 @@ export function EventView() {
   const left = Math.max(0, (e.maxTickets ?? 0) - (e.soldCount ?? 0));
   const vouchers = e.vouchersPerTicket ?? 0;
   const when = e.eventDate === null ? null : new Date(e.eventDate);
+  const contractUrl = explorerUrl("tokenPolicy", policy);
 
   return (
     <div className="stack" style={{ gap: 28 }}>
@@ -117,6 +128,8 @@ export function EventView() {
                   {ada(q.ticketPrice)}
                   <span className="small muted"> + {ada(q.managementCost)} fees</span>
                 </div>
+              ) : quote.error ? (
+                <Notice kind="error">{quote.error}</Notice>
               ) : (
                 <Loading what="Quoting" />
               )}
@@ -246,11 +259,16 @@ export function EventView() {
             <dl className="rules">
               <Rule term="Tickets for sale" value={String(e.maxTickets ?? "—")} />
               <Rule term="Vouchers per ticket" value={String(vouchers)} />
-              <Rule term="Event date" value={day(e.eventDate)} />
+              <Rule term="Event date" value={date(e.eventDate)} />
               <Rule term="Resale fee" value={pct(e.resaleFee)} />
               <Rule term="Max resale markup" value={pct(e.maxResaleSurcharge)} />
-              <Rule term="Payout date" value={day(e.distributionDate)} />
+              <Rule term="Payout date" value={date(e.distributionDate)} />
             </dl>
+            {contractUrl && (
+              <a href={contractUrl} target="_blank" rel="noreferrer">
+                Check this event on Cardanoscan
+              </a>
+            )}
           </details>
         </section>
       </div>

@@ -11,6 +11,9 @@ import { indexerCursor, tickets } from "../db/schema.js";
 import { CONFIG, DB, TICKET_EVENT_SOURCE } from "../tokens.js";
 
 const NAME = "tickets";
+/** On the real chain: at most one reading this often, and how long a page waits for it. */
+const REFRESH_MS = 15_000;
+const WAIT_MS = 3_000;
 
 @Injectable()
 export class IndexerService implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -31,8 +34,38 @@ export class IndexerService implements OnApplicationBootstrap, OnApplicationShut
 
   onApplicationBootstrap() {
     if (!this.source || process.env.VITEST) return;
-    const interval = this.cfg.chain === "mock" ? 1_000 : 20_000;
-    this.timer = setInterval(() => void this.tick().catch((e) => this.log.warn(String(e))), interval);
+    if (this.cfg.chain === "mock") {
+      this.timer = setInterval(() => void this.tick().catch((e) => this.log.warn(String(e))), 1_000);
+    } else {
+      // Afterwards it reads when someone looks: public providers limit how much one can ask.
+      void this.read();
+    }
+  }
+
+  private lastRead = 0;
+  private reading: Promise<void> | null = null;
+
+  private read(): Promise<void> {
+    if (!this.reading && Date.now() - this.lastRead >= REFRESH_MS) {
+      this.reading = this.tick()
+        .then(() => void (this.lastRead = Date.now()))
+        .catch((e) => this.log.warn(String(e)))
+        .finally(() => (this.reading = null));
+    }
+    return this.reading ?? Promise.resolve();
+  }
+
+  /**
+   * Before showing someone's history. On the real chain a move is only indexed some
+   * blocks later, so the page doesn't wait for it: it shows up the next time it asks.
+   * Only the very first reading holds it, for a moment.
+   */
+  async catchUp(): Promise<void> {
+    if (this.cfg.chain === "mock") return void (await this.tick());
+    if ((await this.cursor()) !== null) return void this.read();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.read(), new Promise<void>((done) => (timer = setTimeout(done, WAIT_MS)))]);
+    clearTimeout(timer);
   }
 
   onApplicationShutdown() {
@@ -69,6 +102,7 @@ export class IndexerService implements OnApplicationBootstrap, OnApplicationShut
                 status: e.status,
                 txHash: e.txHash,
                 slot: e.slot,
+                ...(e.at ? { updatedAt: new Date(e.at) } : {}),
               })),
             )
             .onConflictDoNothing();

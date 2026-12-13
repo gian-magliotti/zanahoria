@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { api } from "zanahoria-shared";
+import { explorerUrl } from "@/lib/explorer";
 import { day, short } from "@/lib/format";
 import { Icon, type IconName } from "./icons";
 
@@ -26,6 +27,7 @@ export function TicketHistory({ entries, current }: { entries: api.HistoryEntryD
           const { label, icon } = ACTIONS[h.action];
           // A ticket that is no longer theirs has no page to open: go to the event.
           const href = held.has(`${h.eventPolicy}#${h.number}`) ? `/me/tickets/${h.eventPolicy}/${h.number}` : `/events/${h.eventPolicy}`;
+          const tx = explorerUrl("transaction", h.txHash);
           return (
             <li key={`${h.eventPolicy}-${h.number}-${h.txHash}`}>
               <Link href={href}>
@@ -41,6 +43,11 @@ export function TicketHistory({ entries, current }: { entries: api.HistoryEntryD
                 <span className="what">{label}</span>
                 <time dateTime={h.updatedAt}>{day(Date.parse(h.updatedAt))}</time>
               </Link>
+              {tx && (
+                <a className="history-tx" href={tx} target="_blank" rel="noreferrer" aria-label={`${label}: view on Cardanoscan`} title="View on Cardanoscan">
+                  ↗
+                </a>
+              )}
             </li>
           );
         })}

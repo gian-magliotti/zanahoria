@@ -4,9 +4,10 @@
 //  - social login (UTXOS, Google/email): UTXOS creates a non-custodial wallet
 //    and signs the same nonce in its popup;
 //  - in mock mode only, a demo identity (no keys) to try every role locally.
-import type { api, DataSigner } from "zanahoria-shared";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import type { api } from "zanahoria-shared";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { http } from "./api";
+import { googleWallet, rememberedWallet, waitForExtension } from "./reconnect";
 import { startSocialLogin, type PendingSocialLogin } from "./social-login";
 import { CHAIN_MODE, NETWORK, NETWORK_ID, UTXOS_PROJECT_ID } from "./config";
 
@@ -27,7 +28,7 @@ interface Signing {
   /** Raw CIP-30 API or Mesh wallet passed to L3's `createCarrotClient`. */
   txWallet: unknown;
   signData(addr: string, payload: string): Promise<{ signature: string; key: string }>;
-  signTx(tx: string, partialSign?: boolean): Promise<string>;
+  signTx(tx: string): Promise<string>;
   /** UTXOS only: opens the fiat on-ramp to add ADA to this wallet. */
   onramp?: () => Promise<void>;
 }
@@ -41,6 +42,12 @@ interface Cip30Wallet {
 function browserCardano(): Record<string, Cip30Wallet | undefined> | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as unknown as { cardano?: Record<string, Cip30Wallet | undefined> }).cardano;
+}
+
+/** The last transaction sent, until it is dismissed. */
+export interface SentTx {
+  hash: string;
+  state: "sent" | "confirmed" | "slow";
 }
 
 export interface InstalledWallet {
@@ -86,13 +93,49 @@ interface WalletState {
   addFunds: (() => Promise<void>) | null;
   devLogin(pkh: string, displayName?: string): Promise<void>;
   logout(): Promise<void>;
+  /** Connects the signed-in wallet again after a page reload. False if it can't without signing in. */
+  reconnect(): Promise<boolean>;
+  /** That reconnection is running by itself, right after a reload. */
+  restoring: boolean;
+  /** Set while a transaction waits for a click: browsers only open the wallet's window from one. */
+  approval: { approve(): void; cancel(): void } | null;
+  lastTx: SentTx | null;
+  dismissTx(): void;
   refresh(): Promise<void>;
-  /** Signs a payload for QR codes (CIP-30 signData, or a dummy signature for demo identities). */
-  signer: DataSigner;
   /** Signs and submits a tx built by the CarrotClient. Mock mode needs no signature. */
-  submit(txHex: string, opts?: { partial?: boolean }): Promise<string>;
+  submit(txHex: string): Promise<string>;
   /** Adds this wallet's signature to a tx another party will submit (voucher redemption). */
   signPartial(txHex: string): Promise<string>;
+}
+
+function extensionSigning(w: Cip30Wallet, walletApi: Cip30Api, address: string): Signing {
+  return {
+    kind: "extension",
+    name: w.name,
+    address,
+    txWallet: walletApi,
+    signData: (a, p) => walletApi.signData(a, p),
+    // Always "partial": Lace refuses any transaction that also spends from a contract
+    // otherwise. Cardano still rejects it if a signature is missing.
+    signTx: (tx) => walletApi.signTx(tx, true),
+  };
+}
+
+type GoogleWallet = NonNullable<Awaited<ReturnType<typeof googleWallet>>>;
+
+/** UTXOS gives this wallet no way to read the chain: its funds are read through our API. */
+function googleSigning(w: GoogleWallet, address: string, name: string): Signing {
+  return {
+    kind: "social",
+    name,
+    address,
+    txWallet: {
+      getChangeAddress: async () => address,
+      getUtxos: async () => (await import("./chain")).addressUtxos(address),
+    },
+    signData: (a, p) => w.signData(a, p),
+    signTx: (tx) => w.signTx(tx, true),
+  };
 }
 
 const Ctx = createContext<WalletState | null>(null);
@@ -136,14 +179,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       setUser(await http.verify({ address, nonce, signature: sig.signature, key: sig.key, loginType: "extension" }));
       const { setBrowserWallet } = await import("./chain");
       setBrowserWallet(walletApi);
-      setCip30({
-        kind: "extension",
-        name: w.name,
-        address,
-        txWallet: walletApi,
-        signData: (a, p) => walletApi.signData(a, p),
-        signTx: (tx, partial) => walletApi.signTx(tx, Boolean(partial)),
-      });
+      setCip30(extensionSigning(w, walletApi, address));
+      rememberedWallet.set(walletId);
     },
     [],
   );
@@ -158,12 +195,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         const address = await w.cardano.getChangeAddressBech32();
         const email = w.getUser()?.email ?? undefined;
         signing = {
-          kind: "social",
-          name: email ?? "Social wallet",
-          address,
-          txWallet: w.cardano,
-          signData: (a, p) => w.cardano.signData(a, p),
-          signTx: (tx, partial) => w.cardano.signTx(tx, partial),
+          ...googleSigning(w.cardano, address, email ?? "Social wallet"),
           onramp: async () => {
             await w.onramp({ chain: "cardano" });
           },
@@ -192,52 +224,102 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setCip30(null);
   }, []);
 
+  const reconnect = useCallback(async (): Promise<boolean> => {
+    if (!user || user.loginType === "dev") return false;
+    let signing: Signing | null = null;
+    if (user.loginType === "social") {
+      const w = await googleWallet(user.walletAddress);
+      if (w) signing = googleSigning(w, user.walletAddress, user.email ?? "Social wallet");
+    } else {
+      const id = rememberedWallet.get();
+      const w = id ? await waitForExtension(() => browserCardano()?.[id]) : undefined;
+      if (!w) return false;
+      const walletApi = await w.enable();
+      const address = await walletApi.getChangeAddress();
+      // The account chosen in the extension may have changed since: it must be the signed-in one.
+      if ((await walletApi.getNetworkId()) === NETWORK_ID && address.slice(2, 58) === user.walletPkh) {
+        signing = extensionSigning(w, walletApi, address);
+      }
+    }
+    if (!signing) return false;
+    const { setBrowserWallet } = await import("./chain");
+    setBrowserWallet(signing.txWallet);
+    setCip30(signing);
+    return true;
+  }, [user]);
+
+  // A reload keeps the session but loses the wallet: connect it again, once.
+  const tried = useRef(false);
+  const [restoring, setRestoring] = useState(false);
+  useEffect(() => {
+    if (CHAIN_MODE === "mock" || loading || tried.current) return;
+    tried.current = true;
+    if (!user) return;
+    setRestoring(true);
+    void reconnect()
+      .catch(() => false)
+      .finally(() => setRestoring(false));
+  }, [loading, user, reconnect]);
+
   const logout = useCallback(async () => {
     await http.logout();
+    rememberedWallet.clear();
     const { setBrowserWallet } = await import("./chain");
     setBrowserWallet(null);
     setUser(null);
     setCip30(null);
   }, []);
 
-  const signer: DataSigner = useMemo(
-    () => ({
-      signData: async (payloadHex: string) => {
-        if (cip30) return cip30.signData(cip30.address, payloadHex);
-        if (user?.loginType === "dev") return { signature: "demo", key: user.walletPkh };
-        throw new Error("connect your wallet to sign");
-      },
-    }),
-    [cip30, user],
-  );
+  const [approval, setApproval] = useState<WalletState["approval"]>(null);
+  /** The Google wallet signs in a popup, and preparing the transaction can outlast the click that allows one. */
+  const readyToSign = useCallback(async (signing: Signing) => {
+    if (signing.kind !== "social" || navigator.userActivation?.isActive !== false) return;
+    try {
+      await new Promise<void>((approve, reject) => {
+        setApproval({ approve, cancel: () => reject(new Error("You cancelled the signature.")) });
+      });
+    } finally {
+      setApproval(null);
+    }
+  }, []);
+
+  const [lastTx, setLastTx] = useState<SentTx | null>(null);
+  const dismissTx = useCallback(() => setLastTx(null), []);
 
   const submit = useCallback(
-    async (txHex: string, opts?: { partial?: boolean }) => {
-      const { applyWalletSignature, chain } = await import("./chain");
+    async (txHex: string) => {
+      const { applyWalletSignature, chain, waitForTx } = await import("./chain");
       if (CHAIN_MODE === "mock") return chain.submit(txHex);
-      if (!cip30) throw new Error("connect your wallet to sign");
-      const sig = await cip30.signTx(txHex, opts?.partial ?? false);
+      if (!cip30) throw new Error("Your wallet isn't connected. Connect it and try again.");
+      await readyToSign(cip30);
+      const sig = await cip30.signTx(txHex);
       const signedTxHex = await applyWalletSignature(txHex, sig);
-      return chain.submit(signedTxHex);
+      const txHash = await chain.submit(signedTxHex);
+      setLastTx({ hash: txHash, state: "sent" });
+      const ok = await waitForTx(txHash).catch(() => false);
+      setLastTx((t) => (t?.hash === txHash ? { ...t, state: ok ? "confirmed" : "slow" } : t));
+      return txHash;
     },
-    [cip30],
+    [cip30, readyToSign],
   );
 
   const signPartial = useCallback(
     async (txHex: string) => {
       if (CHAIN_MODE === "mock") return txHex;
-      if (!cip30) throw new Error("connect your wallet to sign");
+      if (!cip30) throw new Error("Your wallet isn't connected. Connect it and try again.");
       const { applyWalletSignature } = await import("./chain");
-      const witness = await cip30.signTx(txHex, true);
+      await readyToSign(cip30);
+      const witness = await cip30.signTx(txHex);
       return applyWalletSignature(txHex, witness);
     },
-    [cip30],
+    [cip30, readyToSign],
   );
 
   const value = useMemo<WalletState>(
     () => ({
       user,
       loading,
+      restoring,
       walletName: cip30?.name ?? (user?.loginType === "dev" ? "Demo identity" : null),
       networkWarning,
       connect,
@@ -247,12 +329,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       addFunds: cip30?.onramp ?? null,
       devLogin,
       logout,
+      reconnect,
+      approval,
+      lastTx,
+      dismissTx,
       refresh,
-      signer,
       submit,
       signPartial,
     }),
-    [user, loading, cip30, networkWarning, connect, connectSocial, social, confirmSocial, devLogin, logout, refresh, signer, submit, signPartial],
+    [user, loading, restoring, reconnect, approval, lastTx, dismissTx, cip30, networkWarning, connect, connectSocial, social, confirmSocial, devLogin, logout, refresh, submit, signPartial],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

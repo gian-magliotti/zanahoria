@@ -20,16 +20,19 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { api, type CarrotClient } from "zanahoria-shared";
-import { and, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, or } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { AuthGuard, CurrentUser, type SessionUser } from "../auth/session.js";
+import { TicketCodes } from "../checkins/ticket-code.js";
 import { ZBody, ZParams } from "../common/zod.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { redemptionRequests } from "../db/schema.js";
 import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
 
+/** Extra time for a transaction that was being sent when its request expired. */
+const TAKEN_GRACE_MS = 60_000;
 const OPEN = ["awaiting_owner", "pending", "taken"] as const;
 
 type Row = typeof redemptionRequests.$inferSelect;
@@ -59,6 +62,7 @@ export class RedemptionsService {
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
     @Inject(CONFIG) private readonly cfg: AppConfig,
     @Inject(CLOCK) private readonly now: Clock,
+    @Inject(TicketCodes) private readonly codes: TicketCodes,
   ) {}
 
   private async expireOld() {
@@ -66,7 +70,11 @@ export class RedemptionsService {
       .update(redemptionRequests)
       .set({ status: "expired" })
       .where(
-        and(inArray(redemptionRequests.status, ["awaiting_owner", "pending"]), lte(redemptionRequests.expiresAt, new Date(this.now()))),
+        or(
+          and(inArray(redemptionRequests.status, ["awaiting_owner", "pending"]), lte(redemptionRequests.expiresAt, new Date(this.now()))),
+          // Taken but never completed (the staff's phone died, the network refused it): let the guest ask again.
+          and(eq(redemptionRequests.status, "taken"), lte(redemptionRequests.expiresAt, new Date(this.now() - TAKEN_GRACE_MS))),
+        ),
       );
   }
 
@@ -83,11 +91,7 @@ export class RedemptionsService {
     }
     const parsed = api.parseRedeemCode(req.code);
     if (!parsed) throw new BadRequestException("not a Carrot voucher code");
-    const check = await this.chain.verifyTicketQr(parsed.ticketQr, {
-      now: this.now(),
-      maxAgeMs: this.cfg.qrMaxAgeMs,
-      skewMs: this.cfg.qrSkewMs,
-    });
+    const check = await this.codes.verify(parsed.ticketQr, this.now());
     if (!check.valid) throw new BadRequestException(check.reason);
     if (check.eventPolicy !== policy) throw new BadRequestException("ticket of another event");
     const ticket = await this.chain.getTicket(policy, check.number);

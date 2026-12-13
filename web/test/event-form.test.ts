@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { emptyForm, type EventForm, toInput } from "@/lib/event-form";
+import { api, ticketVouchers } from "zanahoria-shared";
+import { emptyForm, type EventForm, readVouchers, toInput } from "@/lib/event-form";
 import { ada, parseAda, pct } from "@/lib/format";
 
 const NOW = Date.UTC(2026, 11, 11, 12);
@@ -32,13 +33,16 @@ describe("create event form (live Zod validation)", () => {
     const { input } = toInput({ ...valid(), eventDate: "2026-12-20", distributionDate: "2026-12-22" }, org, NOW);
     expect(input!.eventDate).toBe(new Date(2026, 11, 20).getTime());
     expect(input!.distributionDate).toBe(new Date(2026, 11, 22).getTime());
+    const timed = toInput({ ...valid(), eventDate: "2026-12-20T21:30", distributionDate: "2026-12-20T23:00" }, org, NOW).input!;
+    expect(timed.eventDate).toBe(new Date(2026, 11, 20, 21, 30).getTime());
+    expect(timed.distributionDate).toBe(new Date(2026, 11, 20, 23).getTime());
   });
 
   it.each([
     ["price below 2 ADA", { price: "1.5" }, "price"],
     ["no name", { name: " " }, "name"],
     ["event in the past", { eventDate: iso(NOW - DAY) }, "eventDate"],
-    ["event today (00:00 already passed)", { eventDate: iso(NOW) }, "eventDate"],
+    ["event too soon to be confirmed first", { eventDate: iso(NOW) }, "eventDate"],
     ["payout before the event", { distributionDate: iso(NOW + 86_400_000) }, "distributionDate"],
     ["staff over 100%", { staff: [{ pkh: "0b".repeat(28), percent: "60", name: "", role: "" }, { pkh: "0c".repeat(28), percent: "50", name: "", role: "" }] }, "staff"],
     ["bad key hash", { staff: [{ pkh: "nope", percent: "1", name: "", role: "" }] }, "staff"],
@@ -57,5 +61,24 @@ describe("formatting", () => {
     expect(parseAda("abc")).toBeNull();
     expect(ada(2_500_000n)).toBe("₳ 2.5");
     expect(pct(1_250)).toBe("12.5%");
+  });
+});
+
+describe("vouchers", () => {
+  const label = (code: string) => api.decodeVoucherLabel(code);
+  it.each([
+    [{ DRINK: 1 }],
+    [{ DRINK: 2, MERCH: 1 }],
+    [{ DRINK: 20, FOOD: 10 }],
+    [{ DRINK: 3, FOOD: 3, MERCH: 3, PHOTO: 1 }],
+    [{ DRINK: 25 }],
+    [{}],
+  ])("%j: every ticket gets exactly that", (wanted) => {
+    const list = readVouchers(Object.entries(wanted).map(([name, amount]) => ({ name, amount: String(amount) })));
+    if ("error" in list) throw new Error(list.error);
+    for (const n of [1, 2, 3, 57]) {
+      const got = ticketVouchers(list.vouchers, list.vouchersPerTicket, n);
+      expect(Object.fromEntries([...got].map(([c, q]) => [label(c), Number(q)]))).toEqual(wanted);
+    }
   });
 });

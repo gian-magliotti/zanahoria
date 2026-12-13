@@ -112,14 +112,34 @@ export async function pickProvider(
   return last;
 }
 
+async function loadDeployment(opts: RealClientOptions) {
+  const node = await import("zanahoria-off-chain/node");
+  return node.loadCarrotDeployment(opts.deploymentPath) ?? node.loadCarrotDeployment();
+}
+
+export type ContractAddresses = Record<"tickets" | "ticketReference" | "event" | "lot" | "escrow", string>;
+
+/** Null without a deployment. */
+export async function contractAddresses(opts: RealClientOptions): Promise<ContractAddresses | null> {
+  const [{ resolveBundledScripts }, deployment] = await Promise.all([import("zanahoria-off-chain"), loadDeployment(opts)]);
+  if (!deployment) return null;
+  const s = resolveBundledScripts(deployment);
+  return {
+    tickets: s.tickets.address,
+    ticketReference: s.ticketReference.address,
+    event: s.event.address,
+    lot: s.lot.address,
+    escrow: s.escrow.address,
+  };
+}
+
 export async function createRealClient(opts: RealClientOptions, picked?: ProviderUpstream | null): Promise<CarrotClient> {
   const [offChain, node] = await Promise.all([
     import("zanahoria-off-chain"),
     import("zanahoria-off-chain/node"),
   ]);
 
-  const deployment =
-    node.loadCarrotDeployment(opts.deploymentPath) ?? node.loadCarrotDeployment();
+  const deployment = await loadDeployment(opts);
   if (!deployment) {
     throw new Error(
       `CARROT_CHAIN=real needs a Carrot deployment file at "${opts.deploymentPath}". ` +

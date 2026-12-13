@@ -124,6 +124,83 @@ h3,
   margin: 0 auto;
   padding: 0 20px;
 }
+.wallet-off {
+  width: 100%;
+  padding-top: 20px;
+}
+.approval {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.6);
+}
+.approval .card {
+  max-width: 420px;
+}
+.tx-status {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 75;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  width: min(360px, calc(100vw - 40px));
+  background: var(--surface);
+  color: var(--fg);
+  border: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.tx-mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 800;
+  background: var(--carrot-blue);
+}
+.tx-status.confirmed .tx-mark {
+  background: var(--carrot-green);
+}
+.tx-status.sent .tx-mark::before,
+.tx-status.slow .tx-mark::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: tx-spin 0.9s linear infinite;
+}
+@keyframes tx-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.tx-text {
+  display: grid;
+  gap: 2px;
+  padding: 12px 4px 12px 14px;
+  font-size: 0.9rem;
+}
+.tx-text strong {
+  font-size: 1rem;
+}
+.tx-close {
+  align-self: start;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
 main.container {
   flex: 1 0 auto;
   width: 100%;
@@ -354,6 +431,18 @@ textarea:focus {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
 
+.voucher-row {
+  flex-wrap: nowrap;
+  max-width: 480px;
+}
+.voucher-row input {
+  flex: 1;
+  min-width: 0;
+}
+.voucher-row input[type="number"] {
+  flex: 0 0 84px;
+}
+
 /* ---------- badges & stats ---------- */
 .badge {
   display: inline-block;
@@ -538,6 +627,53 @@ th {
   padding: 12px;
   display: grid;
   place-items: center;
+}
+/* Empty shapes while the data arrives (components/skeletons.tsx) */
+.bone {
+  display: block;
+  max-width: 100%;
+  /* One light crosses every shape of the page at the same time. */
+  background: linear-gradient(100deg, var(--bone) 40%, var(--bone-light) 50%, var(--bone) 60%) fixed 0 0 / 200vw 100%;
+  animation: bone 1.6s linear infinite;
+}
+:root {
+  --bone: color-mix(in srgb, var(--fg) 11%, var(--surface));
+  --bone-light: color-mix(in srgb, var(--fg) 24%, var(--surface));
+}
+@keyframes bone {
+  from {
+    background-position: 150vw 0;
+  }
+  to {
+    background-position: -50vw 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bone {
+    animation: none;
+  }
+}
+.skeleton {
+  pointer-events: none;
+  /* A page that loads at once doesn't flash its empty shapes. */
+  animation: skeleton 0.2s ease-out 0.12s backwards;
+}
+@keyframes skeleton {
+  from {
+    opacity: 0;
+  }
+}
+.pass.blank .pass-paper {
+  background: var(--surface);
+  color: var(--fg);
+}
+.pass.blank .pass-holes {
+  position: absolute;
+}
+.qr-bone {
+  width: 280px;
+  aspect-ratio: 1;
+  background: #ddd;
 }
 .countdown {
   height: 8px;
@@ -1046,6 +1182,7 @@ th {
   font-size: 0.75rem;
   border-bottom: var(--border-thin);
 }
+.account-menu a,
 .account-menu button {
   appearance: none;
   border: 0;
@@ -1055,11 +1192,30 @@ th {
   font-weight: 700;
   text-align: left;
   padding: 12px 14px;
+  text-decoration: none;
   cursor: pointer;
 }
-.account-menu button + button {
+.account-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
   border-top: var(--border-thin);
 }
+.account-rename input {
+  flex: 1;
+  min-width: 0;
+}
+.account-rename + button {
+  border-top: var(--border-thin);
+}
+.account-menu > button + button,
+.account-menu > button + a,
+.account-menu > a + button {
+  border-top: var(--border-thin);
+}
+.account-menu a:hover,
 .account-menu button:hover {
   background: var(--carrot-mustard);
   color: var(--carrot-charcoal);
@@ -1798,7 +1954,13 @@ a.pass:hover {
 .history-list li + li {
   border-top: var(--border-thin);
 }
-.history-list a {
+.history-list li {
+  display: flex;
+}
+.history-row,
+.history-list a:not(.history-tx) {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 56px 1fr auto;
   gap: 2px 16px;
@@ -1806,6 +1968,28 @@ a.pass:hover {
   padding: 12px 16px;
   color: inherit;
   text-decoration: none;
+}
+.history-list .tx-amount {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  white-space: nowrap;
+}
+.tx-amount.in {
+  color: #3fae74;
+}
+.history-tx {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  border-left: var(--border-thin);
+  color: inherit;
+  font-weight: 800;
+  text-decoration: none;
+}
+.history-tx:hover {
+  background: var(--carrot-mustard);
+  color: var(--carrot-charcoal);
 }
 .history-list a:hover strong {
   text-decoration: underline;
@@ -2870,24 +3054,6 @@ main:focus {
 .events-empty h2,
 .events-empty p {
   margin: 0;
-}
-.events-past summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  font-weight: 800;
-  cursor: pointer;
-  list-style: none;
-}
-.events-past summary::-webkit-details-marker {
-  display: none;
-}
-.events-past[open] summary .icon {
-  transform: rotate(180deg);
-}
-.events-past .grid {
-  margin-top: 16px;
 }
 .next-event {
   display: grid;

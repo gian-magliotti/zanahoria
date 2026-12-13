@@ -110,6 +110,16 @@ describe("redemption by scanning the guest's QR", () => {
     await alice.post(`/redemptions/${body.id}/sign`).send({ unsignedTx: "84a4" }).expect(410);
   });
 
+  it("a request taken but never completed doesn't block the guest", async () => {
+    const { body } = await (await scan()).expect(201);
+    const alice = await t.as(ALICE);
+    await alice.post(`/redemptions/${body.id}/sign`).send({ unsignedTx: "84a4deadbeef" }).expect(200);
+    await (await t.as(BAR)).post(`/redemptions/${body.id}/take`).expect(200);
+    t.advance(7 * 60_000);
+    expect((await alice.get(`/redemptions/${body.id}`).expect(200)).body.status).toBe("expired");
+    await (await scan()).expect(201);
+  });
+
   it("the tx body changed between signatures → 409", async () => {
     const { body } = await (await scan()).expect(201);
     await (await t.as(ALICE)).post(`/redemptions/${body.id}/sign`).send({ unsignedTx: "84a4deadbeef" }).expect(200);

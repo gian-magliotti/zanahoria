@@ -23,7 +23,9 @@ export function sniffImage(b: Buffer): string | null {
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/db.js";
 import { eventImages, events, staffProfiles } from "../db/schema.js";
-import { CARROT_CLIENT, DB } from "../tokens.js";
+import type { AppConfig } from "../config.js";
+import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
+import { EventsCache } from "./events-cache.js";
 
 /** Column of `events` that points to an uploaded picture; `v` busts the browser cache. */
 export const imageColumn = (kind: api.EventImageKind, policy: string, v: number, basePath: string) =>
@@ -39,7 +41,23 @@ export class EventsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
-  ) {}
+    @Inject(CONFIG) cfg: AppConfig,
+    @Inject(CLOCK) now: Clock,
+  ) {
+    const read = () => this.chain.listEvents();
+    // The mock chain answers at once: nothing to remember.
+    this.cache = cfg.chain === "real" ? new EventsCache(read, now) : new EventsCache(read, now, 0, 0);
+  }
+
+  private readonly cache: EventsCache;
+
+  /** Every event on chain, maybe a moment old. */
+  views = () => this.cache.list();
+
+  /** One event as it is now. Reading it also updates the list. */
+  private async onChain(policy: string): Promise<EventView | null> {
+    return (await this.cache.refresh()).find((e) => e.eventPolicy === policy) ?? null;
+  }
 
   toDto(row: EventRow | null, view: EventView | null, profiles: ProfileRow[]): api.EventDto {
     const policy = row?.eventPolicy ?? view!.eventPolicy;
@@ -77,7 +95,7 @@ export class EventsService {
   /** Every on-chain event, with metadata when the organizer registered it. */
   async list(): Promise<api.EventDto[]> {
     const [views, rows, profiles] = await Promise.all([
-      this.chain.listEvents(),
+      this.cache.list(),
       this.db.select().from(events),
       this.db.select().from(staffProfiles),
     ]);
@@ -94,7 +112,7 @@ export class EventsService {
 
   async get(policy: string): Promise<api.EventDto> {
     const [view, [row], profiles] = await Promise.all([
-      this.chain.getEvent(policy),
+      this.onChain(policy),
       this.db.select().from(events).where(eq(events.eventPolicy, policy)),
       this.db.select().from(staffProfiles).where(eq(staffProfiles.eventPolicy, policy)),
     ]);
@@ -104,7 +122,7 @@ export class EventsService {
 
   /** Registered after the creation tx is confirmed; checked against the chain (EC-L4-04). */
   async register(organizerPkh: string, req: api.RegisterEventRequest): Promise<api.EventDto> {
-    const view = await this.chain.getEvent(req.eventPolicy);
+    const view = await this.onChain(req.eventPolicy);
     if (!view) throw new UnprocessableEntityException("the event does not exist on-chain (yet)");
     if (view.organizer !== organizerPkh) throw new ForbiddenException("only the on-chain organizer can register this event");
     const inserted = await this.db
@@ -126,7 +144,7 @@ export class EventsService {
 
   /** The organizer's pictures (cover or ticket); checked by its first bytes, not by what the client says. */
   async putImage(organizerPkh: string, policy: string, req: api.UploadEventImageRequest, basePath: string): Promise<api.EventDto> {
-    const view = await this.chain.getEvent(policy);
+    const view = await this.onChain(policy);
     if (!view) throw new NotFoundException("event not found");
     if (view.organizer !== organizerPkh) throw new ForbiddenException("only the organizer can change the event photo");
     const [row] = await this.db.select().from(events).where(eq(events.eventPolicy, policy));
@@ -156,7 +174,7 @@ export class EventsService {
   }
 
   async putStaffProfile(organizerPkh: string, policy: string, staffPkh: string, req: api.PutStaffProfileRequest) {
-    const view = await this.chain.getEvent(policy);
+    const view = await this.onChain(policy);
     if (!view) throw new NotFoundException("event not found");
     if (view.organizer !== organizerPkh) throw new ForbiddenException("only the organizer can edit the staff");
     if (!view.staff.some((s) => s.pkh === staffPkh)) {
@@ -175,7 +193,7 @@ export class EventsService {
   }
 
   async staffView(policy: string, pkh: string): Promise<api.StaffViewDto> {
-    const [view, ev] = await Promise.all([this.chain.getStaffView(policy, pkh), this.chain.getEvent(policy)]);
+    const [view, ev] = await Promise.all([this.chain.getStaffView(policy, pkh), this.onChain(policy)]);
     if (!ev) throw new NotFoundException("event not found");
     if (!view) throw new ForbiddenException("you are not staff of this event");
     const [profile] = await this.db

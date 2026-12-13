@@ -5,11 +5,13 @@ import { useState } from "react";
 import { EventArt } from "@/components/art";
 import { EventCard } from "@/components/event-card";
 import { Icon } from "@/components/icons";
-import { Loading, Notice, Progress } from "@/components/ui";
-import { http } from "@/lib/api";
+import { EventCardsSkeleton, NextEventSkeleton } from "@/components/skeletons";
+import { Notice, Progress } from "@/components/ui";
 import { type EventFilter, filterEvents, NO_FILTER, type Sort, ticketsLeft, type When } from "@/lib/event-filter";
 import { ada, date } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { knownEvents } from "@/lib/known-events";
+import { eventsData } from "@/lib/page-data";
 
 const WHEN: { id: When; label: string }[] = [
   { id: "any", label: "Any date" },
@@ -18,10 +20,10 @@ const WHEN: { id: When; label: string }[] = [
 ];
 
 export function EventsView() {
-  const { data, error, loading } = useLoad(() => http.events(), [], { pollMs: 15_000 });
+  const { data, error, loading } = useLoad(eventsData(), [], { pollMs: 15_000, first: knownEvents });
   const [filter, setFilter] = useState<EventFilter>(NO_FILTER);
   const set = (patch: Partial<EventFilter>) => setFilter((f) => ({ ...f, ...patch }));
-  const { upcoming, past } = filterEvents(data ?? [], filter, Date.now());
+  const upcoming = filterEvents(data ?? [], filter, Date.now());
   const filtered = filter.text.trim() !== "" || filter.when !== "any" || filter.available;
   // The next event gets the big card while nobody is searching.
   const next = !filtered && filter.sort === "date" ? upcoming[0] : undefined;
@@ -64,7 +66,12 @@ export function EventsView() {
       </form>
 
       <Notice kind="error">{error}</Notice>
-      {loading && !data ? <Loading what="Loading events" /> : null}
+      {loading && !data && (
+        <>
+          <NextEventSkeleton />
+          <EventCardsSkeleton />
+        </>
+      )}
 
       {next && <NextEvent event={next} />}
 
@@ -92,19 +99,6 @@ export function EventsView() {
             <p>Be the first: create yours in a few minutes.</p>
           )}
         </div>
-      )}
-
-      {past.length > 0 && (
-        <details className="events-past">
-          <summary>
-            Past and cancelled events ({past.length}) <Icon name="down" />
-          </summary>
-          <div className="grid">
-            {past.map((e) => (
-              <EventCard key={e.eventPolicy} event={e} />
-            ))}
-          </div>
-        </details>
       )}
     </div>
   );

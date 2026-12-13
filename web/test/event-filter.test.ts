@@ -15,13 +15,11 @@ const events = [
   ev("Off", { status: "Cancelled" }),
 ];
 const names = (l: api.EventDto[]) => l.map((e) => e.name);
-const run = (f: Partial<typeof NO_FILTER>) => names(filterEvents(events, { ...NO_FILTER, ...f }, now).upcoming);
+const run = (f: Partial<typeof NO_FILTER>) => names(filterEvents(events, { ...NO_FILTER, ...f }, now));
 
 describe("filterEvents", () => {
-  it("separates upcoming from past and cancelled, soonest first", () => {
-    const r = filterEvents(events, NO_FILTER, now);
-    expect(names(r.upcoming)).toEqual(["Soon", "Full", "Late"]);
-    expect(names(r.past)).toEqual(["Off", "Gone"]);
+  it("leaves out past and cancelled events, soonest first", () => {
+    expect(run({})).toEqual(["Soon", "Full", "Late"]);
   });
   it("searches name and place, ignoring accents and case", () => {
     expect(run({ text: "cordoba" })).toEqual(["Soon"]);

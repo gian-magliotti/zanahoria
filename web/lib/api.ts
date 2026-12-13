@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 
 /** Shown when the answer isn't the API's JSON (proxy error page, API down or restarting). */
-export const API_DOWN = "Can't reach the Carrot API right now. Check that it is running and try again.";
+export const API_DOWN = "Can't reach Carrot right now. Check your connection and try again in a minute.";
 
 /** Parses a response body; null when it isn't JSON. */
 export function parseJson(text: string): unknown {
@@ -48,6 +48,24 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
+/**
+ * Saves the name of an event that was just created. The API only accepts events it
+ * sees on chain, and its provider can be a few seconds behind the one that confirmed it.
+ */
+export async function registerNewEvent(body: api.RegisterEventRequest, tries = 12, everyMs = 5_000): Promise<void> {
+  for (let left = tries; ; left--) {
+    try {
+      await http.registerEvent(body);
+      return;
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (e.status === 409) return; // saved by an earlier try
+      if (e.status !== 422 || left <= 1) throw e;
+      await new Promise((r) => setTimeout(r, everyMs));
+    }
+  }
+}
+
 export const http = {
   me: () => call<api.UserDto>("GET", "/me"),
   updateMe: (body: api.UpdateMeRequest) => call<api.UserDto>("PATCH", "/me", body),
@@ -71,6 +89,12 @@ export const http = {
   checkInBatch: (policy: string, body: api.CheckInBatchRequest) =>
     call<api.CheckInBatchResult>("POST", `/events/${policy}/check-ins/batch`, body),
   checkIns: (policy: string) => call<api.CheckInDto[]>("GET", `/events/${policy}/check-ins`),
+  payoutAddress: async (pkh: string) => (await call<api.PayoutAddressDto>("GET", `/users/${pkh}/address`)).address,
+  myTransactions: () => call<api.TransactionDto[]>("GET", "/me/transactions"),
+  /** Tickets on sale that already got in. */
+  usedTickets: async (policy: string) => (await call<api.UsedTicketsDto>("GET", `/events/${policy}/used-tickets`)).numbers,
+  ticketCode: (policy: string, number: number) =>
+    call<api.TicketCodeDto>("GET", `/events/${policy}/check-ins/${number}/code`),
   myCheckIn: (policy: string, number: number) =>
     call<api.CheckInStatusDto>("GET", `/events/${policy}/check-ins/${number}`),
 

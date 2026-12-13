@@ -9,6 +9,8 @@ export default defineConfig({
   resolve: { alias: { "@": here } },
   test: {
     environment: "jsdom",
+    // Loading the Cardano library alone takes 3 s, more on a busy machine.
+    testTimeout: 20_000,
     include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
   },
 });

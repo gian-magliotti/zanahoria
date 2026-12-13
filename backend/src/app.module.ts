@@ -5,7 +5,8 @@ import { AuthGuard } from "./auth/session.js";
 import { meshSignatureVerifier, type SignatureVerifier } from "./auth/verifier.js";
 import { type ChainOverrides, ChainModule } from "./chain/chain.module.js";
 import { DevChainController } from "./chain/dev-chain.controller.js";
-import { CheckInsController, CheckInsService } from "./checkins/checkins.js";
+import { CheckInsController, CheckInsService, UsedTicketsController } from "./checkins/checkins.js";
+import { TicketCodes } from "./checkins/ticket-code.js";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/db.js";
 import { EventsController } from "./events/events.controller.js";
@@ -14,7 +15,7 @@ import { HealthController } from "./health/health.controller.js";
 import { RedemptionsController, RedemptionsService } from "./redemptions/redemptions.js";
 import { DemoSeed } from "./seed.js";
 import { IndexerService } from "./tickets/indexer.service.js";
-import { TicketsController, TicketsService } from "./tickets/tickets.controller.js";
+import { TicketsController, TicketsService, TransactionsController } from "./tickets/tickets.controller.js";
 import { CLOCK, type Clock, CONFIG, DB, SIGNATURE_VERIFIER } from "./tokens.js";
 import { PeopleController, PeopleService } from "./people/people.js";
 
@@ -51,7 +52,9 @@ export class AppModule {
         AuthController,
         EventsController,
         TicketsController,
+        TransactionsController,
         CheckInsController,
+        UsedTicketsController,
         RedemptionsController,
         DevChainController,
         PeopleController,
@@ -63,6 +66,7 @@ export class AppModule {
         IndexerService,
         TicketsService,
         CheckInsService,
+        TicketCodes,
         RedemptionsService,
         DemoSeed,
         PeopleService,
