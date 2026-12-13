@@ -2,6 +2,8 @@
 // (`createCarrotClient`, plan step L3.14). The API only reads the chain
 // (queries, verifyTicketQr): it needs a provider and the deployment, never a
 // signing wallet.
+import { derive, honest } from "./honest-provider.js";
+import { SharedReads, SharingTime } from "./shared-reads.js";
 import { fileURLToPath } from "node:url";
 import type { CarrotClient } from "zanahoria-shared";
 import type { AppConfig } from "../config.js";
@@ -133,7 +135,12 @@ export async function contractAddresses(opts: RealClientOptions): Promise<Contra
   };
 }
 
-export async function createRealClient(opts: RealClientOptions, picked?: ProviderUpstream | null): Promise<CarrotClient> {
+/** `fresh` reads the chain every time; `recent` can answer what was read a moment ago. */
+export async function createRealClients(
+  opts: RealClientOptions,
+  picked?: ProviderUpstream | null,
+  sharing = new SharingTime(),
+): Promise<{ fresh: CarrotClient; recent: CarrotClient }> {
   const [offChain, node] = await Promise.all([
     import("zanahoria-off-chain"),
     import("zanahoria-off-chain/node"),
@@ -157,7 +164,7 @@ export async function createRealClient(opts: RealClientOptions, picked?: Provide
           KOIOS_API_KEY: upstream?.headers.authorization ?? "",
         });
 
-  const provider = node.createProvider(providerConfig);
+  const provider = honest(node.createProvider(providerConfig));
   const network = opts.indexerUrl
     ? await node.resolveNetwork(
         {
@@ -169,9 +176,15 @@ export async function createRealClient(opts: RealClientOptions, picked?: Provide
         provider,
       )
     : opts.network;
-  return offChain.createCarrotClient({
-    provider,
-    network,
-    deployment,
-  });
+  const shared = new SharedReads<Awaited<ReturnType<typeof provider.fetchAddressUTxOs>>>(sharing.ms);
+  const clientOf = (how: "get" | "refresh") =>
+    offChain.createCarrotClient({
+      provider: derive(provider, (address, asset) => shared[how](`${address} ${asset ?? ""}`, () => provider.fetchAddressUTxOs(address, asset))),
+      network,
+      deployment,
+    });
+  return { fresh: clientOf("refresh"), recent: clientOf("get") };
 }
+
+export const createRealClient = async (opts: RealClientOptions, picked?: ProviderUpstream | null): Promise<CarrotClient> =>
+  (await createRealClients(opts, picked)).fresh;

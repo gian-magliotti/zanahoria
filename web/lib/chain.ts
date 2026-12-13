@@ -5,6 +5,7 @@
 // `carrot.deployment.json`, and the connected browser wallet (CIP-30 or UTXOS).
 import { api, type CarrotClient, CarrotError, type PlatformConfig } from "zanahoria-shared";
 import { API_DOWN, parseJson } from "./api";
+import { honest } from "./honest-provider";
 import { payoutAddress } from "./payout-address";
 import {
   CHAIN_MODE,
@@ -62,7 +63,10 @@ type DeploymentResponse = {
 };
 
 let activeWallet: unknown = null;
+/** When this tab last sent a transaction or saw one confirmed. */
+let actedAt = -Infinity;
 let cachedClient: Promise<CarrotClient> | null = null;
+let sharedClient: Promise<CarrotClient> | null = null;
 let cachedDeployment: Promise<ResolvedDeployment> | null = null;
 
 /** Bind or clear the connected browser wallet (CIP-30 API or UTXOS Mesh wallet). */
@@ -75,7 +79,9 @@ export function setBrowserWallet(wallet: unknown | null): void {
 export function resetRealClient(): void {
   activeWallet = null;
   cachedClient = null;
+  sharedClient = null;
   cachedDeployment = null;
+  actedAt = -Infinity;
 }
 
 /**
@@ -128,18 +134,20 @@ async function loadBrowserDeployment(): Promise<ResolvedDeployment> {
  * sends no CORS headers, so the browser can't call it. Mesh takes a base URL in
  * place of Koios's network.
  */
-function providerThroughApi(offChain: OffChain, kind: ProviderKind) {
+function providerThroughApi(offChain: OffChain, kind: ProviderKind, shared: boolean) {
   const origin = typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
-  const url = `${origin}/api/chain/provider`;
-  return kind === "blockfrost"
-    ? offChain.createBlockfrostProvider(url)
-    : offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" });
+  const url = `${origin}/api/chain/provider${shared ? "/shared" : ""}`;
+  return honest(
+    kind === "blockfrost"
+      ? offChain.createBlockfrostProvider(url)
+      : offChain.createCarrotProvider({ kind: "koios", network: url as unknown as "preprod", token: "" }),
+  );
 }
 
 type OffChain = typeof import("zanahoria-off-chain");
 
-const browserProvider = (offChain: OffChain, d: Pick<ResolvedDeployment, "indexerUrl" | "provider">) =>
-  d.indexerUrl ? offChain.createCarrotProvider({ kind: "yaci", url: d.indexerUrl }) : providerThroughApi(offChain, d.provider);
+const browserProvider = (offChain: OffChain, d: Pick<ResolvedDeployment, "indexerUrl" | "provider">, shared = false) =>
+  d.indexerUrl ? offChain.createCarrotProvider({ kind: "yaci", url: d.indexerUrl }) : providerThroughApi(offChain, d.provider, shared);
 
 /**
  * Waits until a sent transaction is in a block, so what comes next sees its result.
@@ -150,7 +158,10 @@ export async function waitForTx(txHash: string, timeoutMs = 180_000, everyMs = 4
   for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((r) => setTimeout(r, everyMs))) {
     // Providers fail or answer nothing until they see the transaction.
     const outputs = await provider.fetchUTxOs(txHash).catch(() => []);
-    if (outputs.length > 0) return true;
+    if (outputs.length > 0) {
+      actedAt = Date.now();
+      return true;
+    }
   }
   return false;
 }
@@ -167,6 +178,8 @@ export interface RealBrowserClientOptions {
   indexerUrl?: string | null;
   providerKind?: ProviderKind;
   network?: "preprod" | "preview" | "mainnet";
+  /** For showing, not for building: answers can be some seconds old (shared by the API). */
+  shared?: boolean;
 }
 
 /**
@@ -187,7 +200,7 @@ export async function initRealBrowserClient(
 
   const net = opts.network ?? NETWORK;
 
-  const provider = browserProvider(offChain, resolved);
+  const provider = browserProvider(offChain, resolved, opts.shared);
 
   const networkInput = resolved.indexerUrl
     ? await offChain.resolveYaciDevnetNetwork(provider)
@@ -216,12 +229,26 @@ function getRealClient(): Promise<CarrotClient> {
   return cachedClient;
 }
 
+function getSharedClient(): Promise<CarrotClient> {
+  sharedClient ??= initRealBrowserClient({ shared: true, wallet: null }).catch((err) => {
+    sharedClient = null;
+    throw err;
+  });
+  return sharedClient;
+}
+
+/** What pages show. Everything else builds or sends transactions, and needs the chain as it is now. */
+const SHOWN = new Set<string>(["listEvents", "getEvent", "getTicket", "getListedTickets", "getPlatformConfig", "quoteBuy", "quoteResale"]);
+/** Whoever just did something sees it at once, instead of what others read before. */
+const OWN_ACTION_MS = 60_000;
+
 function realClientProxy(): CarrotClient {
   return new Proxy({} as CarrotClient, {
     get(_target, prop) {
       if (prop === "then" || typeof prop === "symbol") return undefined;
       return async (...args: unknown[]) => {
-        const client = await getRealClient();
+        if (prop === "submit") actedAt = Date.now();
+        const client = await (SHOWN.has(prop) && Date.now() - actedAt > OWN_ACTION_MS ? getSharedClient() : getRealClient());
         const fn = (client as unknown as Record<string, (...a: unknown[]) => unknown>)[prop];
         if (typeof fn !== "function") {
           throw new CarrotError("VALIDATION_ERROR", `Unsupported CarrotClient method: ${prop}`);

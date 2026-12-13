@@ -24,7 +24,8 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/db.js";
 import { eventImages, events, staffProfiles } from "../db/schema.js";
 import type { AppConfig } from "../config.js";
-import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
+import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB, RECENT_CHAIN } from "../tokens.js";
+import { SharingTime } from "../chain/shared-reads.js";
 import { EventsCache } from "./events-cache.js";
 
 /** Column of `events` that points to an uploaded picture; `v` busts the browser cache. */
@@ -41,18 +42,25 @@ export class EventsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
+    @Inject(RECENT_CHAIN) private readonly recent: CarrotClient,
     @Inject(CONFIG) cfg: AppConfig,
     @Inject(CLOCK) now: Clock,
+    @Inject(SharingTime) sharing: SharingTime,
   ) {
     const read = () => this.chain.listEvents();
     // The mock chain answers at once: nothing to remember.
-    this.cache = cfg.chain === "real" ? new EventsCache(read, now) : new EventsCache(read, now, 0, 0);
+    this.cache = cfg.chain === "real" ? new EventsCache(read, now, sharing.ms) : new EventsCache(read, now, () => 0, 0, 0);
   }
 
   private readonly cache: EventsCache;
 
   /** Every event on chain, maybe a moment old. */
   views = () => this.cache.list();
+
+  /** One event as it was a moment ago: its page asks again and again. */
+  private async recently(policy: string): Promise<EventView | null> {
+    return (await this.cache.current()).find((e) => e.eventPolicy === policy) ?? null;
+  }
 
   /** One event as it is now. Reading it also updates the list. */
   private async onChain(policy: string): Promise<EventView | null> {
@@ -112,7 +120,7 @@ export class EventsService {
 
   async get(policy: string): Promise<api.EventDto> {
     const [view, [row], profiles] = await Promise.all([
-      this.onChain(policy),
+      this.recently(policy),
       this.db.select().from(events).where(eq(events.eventPolicy, policy)),
       this.db.select().from(staffProfiles).where(eq(staffProfiles.eventPolicy, policy)),
     ]);
@@ -193,7 +201,7 @@ export class EventsService {
   }
 
   async staffView(policy: string, pkh: string): Promise<api.StaffViewDto> {
-    const [view, ev] = await Promise.all([this.chain.getStaffView(policy, pkh), this.onChain(policy)]);
+    const [view, ev] = await Promise.all([this.recent.getStaffView(policy, pkh), this.recently(policy)]);
     if (!ev) throw new NotFoundException("event not found");
     if (!view) throw new ForbiddenException("you are not staff of this event");
     const [profile] = await this.db

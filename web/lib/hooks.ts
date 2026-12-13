@@ -51,8 +51,22 @@ export function useLoad<T>(load: (() => Promise<T>) | Source<T>, deps: unknown[]
     setLoading(true);
     void run(open);
     if (!opts.pollMs) return;
-    const id = setInterval(() => void reload(), opts.pollMs);
-    return () => clearInterval(id);
+    // A tab nobody is looking at doesn't ask; it catches up when they come back.
+    let missed = false;
+    const id = setInterval(() => {
+      if (document.hidden) missed = true;
+      else void reload();
+    }, opts.pollMs);
+    const onShow = () => {
+      if (document.hidden || !missed) return;
+      missed = false;
+      void reload();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, opts.pollMs]);
 

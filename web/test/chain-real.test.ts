@@ -88,4 +88,33 @@ describe("real browser chain client (L4.12)", () => {
     // Read-only client without a connected wallet rejects tx builds clearly
     await expect(client.distribute("aa".repeat(28))).rejects.toThrow(ValidationError);
   });
+
+  // Last: it loads the modules again.
+  it("shows what others read a moment ago, but builds with the chain as it is now", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CARROT_CHAIN", "real");
+    vi.resetModules();
+    const web = await import("@/lib/chain");
+    const { createCarrotProvider, hasBundledBlueprint } = await import("zanahoria-off-chain");
+    if (!hasBundledBlueprint()) return;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ network: "preprod", deployment: SAMPLE_DEPLOYMENT, provider: "koios" }));
+    const proto = Object.getPrototypeOf(createCarrotProvider({ kind: "koios", network: "preprod", token: "" }));
+    const asked: string[] = [];
+    vi.spyOn(proto, "fetchAddressUTxOs").mockImplementation(async function (this: unknown) {
+      asked.push((this as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL);
+      return [];
+    });
+    vi.spyOn(proto, "submitTx").mockResolvedValue("ab".repeat(32));
+    const last = () => asked.at(-1);
+
+    await web.chain.getEvent("aa".repeat(28));
+    expect(last()).toBe("http://localhost:3000/api/chain/provider/shared");
+    web.setBrowserWallet({ getChangeAddress: async () => "", getUtxos: async () => [] });
+    await web.chain.buyTicket("aa".repeat(28), { pkh: "bb".repeat(28), address: "" }).catch(() => {});
+    expect(last()).toBe("http://localhost:3000/api/chain/provider");
+    // Whoever just did something has to see it.
+    await web.chain.submit("84");
+    await web.chain.getEvent("aa".repeat(28));
+    expect(last()).toBe("http://localhost:3000/api/chain/provider");
+    vi.unstubAllEnvs();
+  });
 });

@@ -48,12 +48,18 @@ export function WalletStatus() {
       {approval && (
         <div className="approval" role="dialog" aria-modal="true" aria-label="Approve in your wallet">
           <div className="card stack">
-            <h2 className="h3" style={{ margin: 0 }}>Ready to sign</h2>
-            <p style={{ margin: 0 }}>Your wallet opens in a new window to approve it.</p>
+            <h2 className="h3" style={{ margin: 0 }}>{approval.approve ? "Ready to sign" : "Waiting for your wallet"}</h2>
+            <p style={{ margin: 0 }}>
+              {approval.approve
+                ? "Your wallet opens in a new window to approve it."
+                : "Approve it in the window that opened. If it asks, choose the account you signed in with. Closed it? Cancel and try again."}
+            </p>
             <div className="row">
-              <button className="btn primary" type="button" autoFocus onClick={approval.approve}>
-                Open my wallet
-              </button>
+              {approval.approve && (
+                <button className="btn primary" type="button" autoFocus onClick={approval.approve}>
+                  Open my wallet
+                </button>
+              )}
               <button className="btn" type="button" onClick={approval.cancel}>
                 Cancel
               </button>

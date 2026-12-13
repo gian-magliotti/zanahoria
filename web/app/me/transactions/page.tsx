@@ -49,7 +49,7 @@ const Title = () => (
 
 function MyTransactions() {
   const { user } = useWallet();
-  const { data, error, loading } = useLoad(myTransactionsData(user!.walletPkh), [], { pollMs: 30_000 });
+  const { data, error, loading } = useLoad(myTransactionsData(user!.walletPkh), [], { pollMs: 60_000 });
   const all = explorerUrl("address", user?.walletAddress);
   return (
     <div className="stack" style={{ gap: 24 }}>

@@ -21,7 +21,7 @@ import { ZBody, ZParams } from "../common/zod.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { checkIns } from "../db/schema.js";
-import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB } from "../tokens.js";
+import { CARROT_CLIENT, CLOCK, type Clock, CONFIG, DB, RECENT_CHAIN } from "../tokens.js";
 import { TicketCodes } from "./ticket-code.js";
 
 const toDto = (r: typeof checkIns.$inferSelect): api.CheckInDto => ({
@@ -38,6 +38,7 @@ export class CheckInsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
+    @Inject(RECENT_CHAIN) private readonly recent: CarrotClient,
     @Inject(CONFIG) private readonly cfg: AppConfig,
     @Inject(CLOCK) private readonly now: Clock,
     @Inject(TicketCodes) private readonly codes: TicketCodes,
@@ -52,7 +53,8 @@ export class CheckInsService {
 
   /** The owner of a ticket can see whether it already got in (nobody else). */
   async statusForOwner(policy: string, number: number, pkh: string): Promise<api.CheckInStatusDto> {
-    const ticket = await this.chain.getTicket(policy, number);
+    // Their phone asks every few seconds while the code is on screen.
+    const ticket = await this.recent.getTicket(policy, number);
     if (!ticket || ticket.owner !== pkh) throw new ForbiddenException("only the ticket owner can see this");
     const [row] = await this.db
       .select()
@@ -62,7 +64,7 @@ export class CheckInsService {
   }
 
   async assertStaffOrOrganizer(policy: string, pkh: string) {
-    const ev = await this.chain.getEvent(policy);
+    const ev = await this.recent.getEvent(policy);
     if (!ev || (ev.organizer !== pkh && !ev.staff.some((s) => s.pkh === pkh))) {
       throw new ForbiddenException("only the organizer and staff can see check-ins");
     }
@@ -110,7 +112,7 @@ export class CheckInsService {
     const rows = await this.db.select({ number: checkIns.ticketNumber }).from(checkIns).where(eq(checkIns.eventPolicy, policy));
     if (rows.length === 0) return [];
     const used = new Set(rows.map((r) => r.number));
-    return (await this.chain.getListedTickets(policy)).map((t) => t.number).filter((n) => used.has(n));
+    return (await this.recent.getListedTickets(policy)).map((t) => t.number).filter((n) => used.has(n));
   }
 
   async list(policy: string): Promise<api.CheckInDto[]> {

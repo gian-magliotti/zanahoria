@@ -20,7 +20,7 @@ const WHEN: { id: When; label: string }[] = [
 ];
 
 export function EventsView() {
-  const { data, error, loading } = useLoad(eventsData(), [], { pollMs: 15_000, first: knownEvents });
+  const { data, error, loading } = useLoad(eventsData(), [], { pollMs: 30_000, first: knownEvents });
   const [filter, setFilter] = useState<EventFilter>(NO_FILTER);
   const set = (patch: Partial<EventFilter>) => setFilter((f) => ({ ...f, ...patch }));
   const upcoming = filterEvents(data ?? [], filter, Date.now());

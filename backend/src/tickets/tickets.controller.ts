@@ -8,7 +8,7 @@ import type { TicketEventStatus } from "../chain/ticket-events.js";
 import { NoInput } from "../common/zod.js";
 import type { Db } from "../db/db.js";
 import { events, tickets } from "../db/schema.js";
-import { CARROT_CLIENT, DB, WALLET_ACTIVITY } from "../tokens.js";
+import { DB, RECENT_CHAIN, WALLET_ACTIVITY } from "../tokens.js";
 import { EventsService } from "../events/events.service.js";
 import { IndexerService } from "./indexer.service.js";
 
@@ -16,7 +16,7 @@ import { IndexerService } from "./indexer.service.js";
 export class TicketsService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(CARROT_CLIENT) private readonly chain: CarrotClient,
+    @Inject(RECENT_CHAIN) private readonly chain: CarrotClient,
     @Inject(IndexerService) private readonly indexer: IndexerService,
     @Inject(EventsService) private readonly onChain: EventsService,
   ) {}

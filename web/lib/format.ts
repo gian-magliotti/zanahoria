@@ -75,7 +75,6 @@ const BY_MESSAGE: [RegExp, string][] = [
   [/changed concurrently/i, "Someone else just updated this. Please try again."],
   [/^request is (taken|submitted)/i, "This request is already being confirmed."],
   [/^request is /i, "This request is no longer open. Scan the guest's code again."],
-  [/chain provider did not answer/i, CHAIN_DOWN],
   // Cardano, when the transaction is sent
   [/MissingVKeyWitnesses|does not have the secret key/i, "That was signed with another account. Switch your wallet to the one you signed in with and try again."],
   [/OutsideValidityInterval/, "It took too long to sign. Please try again."],
@@ -126,6 +125,7 @@ export const isContention = (e: unknown): boolean =>
 export function errorText(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   const message = rawMessage(e);
+  if (/chain provider did not answer/i.test(message)) return CHAIN_DOWN;
   if (code === "NETWORK") return API_DOWN;
   if (typeof code === "string" && BY_CODE[code]) return BY_CODE[code]!;
   const hit = BY_MESSAGE.find(([re]) => re.test(message));
@@ -137,6 +137,6 @@ export function errorText(e: unknown): string {
   if (e instanceof CarrotError) {
     return ["VALIDATION_ERROR", "INVALID_EVENT_STATE", "UNAUTHORIZED"].includes(e.code) ? sentence(message) : GENERIC;
   }
-  if (e instanceof ApiError) return e.status >= 500 ? GENERIC : sentence(message);
+  if (e instanceof ApiError) return e.status === 503 ? CHAIN_DOWN : e.status >= 500 ? GENERIC : sentence(message);
   return e instanceof Error ? message : GENERIC;
 }

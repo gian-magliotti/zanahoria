@@ -101,6 +101,25 @@ describe("chain/provider", () => {
     await t.http.get("/chain/provider/blocks/latest").expect(429);
   });
 
+  it("shares what pages show for some seconds, never failures nor what builds a transaction", async () => {
+    const read = (route: string) => t.http.post(`/chain/provider/${route}`).send({ _addresses: ["addr_test1abc"] });
+    provider.mockImplementationOnce(async () => new Response("slow down", { status: 429 }));
+    await read("shared/address_info").expect(429);
+    await read("shared/address_info").expect(200);
+    await read("shared/address_info").expect(200);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(sent().url).toBe("https://preprod.koios.rest/api/v1/address_info");
+    await t.http.post("/chain/provider/shared/address_info").send({ _addresses: ["addr_test1other"] }).expect(200);
+    expect(provider).toHaveBeenCalledTimes(3);
+
+    await read("address_info").expect(200);
+    await read("address_info").expect(200);
+    expect(provider).toHaveBeenCalledTimes(5);
+    for (let i = 0; i < 2; i++) await t.http.post("/chain/provider/shared/tx_info").send({ _tx_hashes: ["aa"] }).expect(200);
+    expect(provider).toHaveBeenCalledTimes(7);
+    await t.http.get("/chain/provider/shared/pool_list").expect(404);
+  });
+
   it("refuses other routes and reports a provider that is down", async () => {
     await t.http.get("/chain/provider/pool_list").expect(404);
     await t.http.get("/chain/provider/blocks/latest").expect(404);
